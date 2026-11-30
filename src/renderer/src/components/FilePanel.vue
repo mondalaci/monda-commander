@@ -52,7 +52,7 @@ import ColumnAddButton from '@renderer/components/ColumnAddButton.vue'
 import ColumnDropMarker from '@renderer/components/ColumnDropMarker.vue'
 import HoldRing from '@renderer/components/HoldRing.vue'
 import PlaybackOsd from '@renderer/components/PlaybackOsd.vue'
-import { hideMode } from '@renderer/composables/useHideMode'
+import { hideMode, hideToggleTick } from '@renderer/composables/useHideMode'
 import { pdfView, setPdfFit, setPdfZoom } from '@renderer/composables/usePdfView'
 import { archiveDisplay } from '@shared/archive'
 import { docFormatFor, type DocFormat } from '@shared/doc'
@@ -317,6 +317,40 @@ const quickCdMode = computed(() => props.controller.state.quickCd)
  */
 const thumbnails = computed(
   () => props.controller.state.viewMode === 'thumbnails' && !quickCdMode.value
+)
+
+/**
+ * Whether the mode's icon is in the title bar for a moment rather than for good.
+ * A folder that lists nothing draws no icon, so Alt+. would switch the app-wide
+ * mode in silence there; the icon slides in showing the mode's new state, holds,
+ * and slides back out (`styles/hide.css`). A folder that *does* list something
+ * has the icon already, and the change is visible in it without a flash.
+ */
+const hideFlash = ref(false)
+
+watch(hideToggleTick, () => {
+  // Nothing to show it on in quick cd mode, where the title bar carries the
+  // mode's own name instead of the folder's chips.
+  if (hideListed.value || quickCdMode.value) return
+  hideFlash.value = true
+})
+
+// The flash's own animation ends where it began — nothing wide, nothing opaque —
+// so the icon is taken out on that frame and no timer has to agree with a
+// duration the stylesheet owns.
+function onHideFlashEnd(): void {
+  hideFlash.value = false
+}
+
+// The flash belongs to the folder the key was pressed in, and to the title bar it
+// was drawn in: a navigation during it, the quick cd list taking the title bar
+// over, or the folder's own list turning up ends it — the icon is then either
+// gone with the listing it answered for, or there for good.
+watch(
+  () => [props.controller.state.path, quickCdMode.value, hideListed.value] as const,
+  () => {
+    hideFlash.value = false
+  }
 )
 
 /**
@@ -5732,18 +5766,24 @@ function onRenameBlur(): void {
              mode switched off in a folder that still has a list to apply, and the
              eye-off that says it is on is the title's own color rather than the
              gold the marks and the cursor take, so nothing here competes with a
-             selection further down. -->
+             selection further down. A folder with no list draws no icon at all;
+             the toggle still happens app-wide, so the icon is let in for a moment
+             there instead (`hideFlash`). -->
         <span
-          v-if="hideListed && !quickCdMode"
-          class="flex shrink-0 items-center"
-          :class="hideMode && active ? 'text-fg-bright' : 'text-fg-dim'"
+          v-if="(hideListed || hideFlash) && !quickCdMode"
+          class="hide-badge flex min-w-0 shrink-0 items-center overflow-hidden"
+          :class="[
+            hideMode && active ? 'text-fg-bright' : 'text-fg-dim',
+            hideFlash && !hideListed ? 'hide-badge-flash' : ''
+          ]"
           :title="hideMode ? HIDE_MODE_TOOLTIP : HIDE_MODE_OFF_TOOLTIP"
           aria-hidden="true"
+          @animationend="onHideFlashEnd"
         >
           <svg
             v-if="hideMode"
             viewBox="0 0 24 24"
-            class="h-3.5 w-3.5"
+            class="h-3.5 w-3.5 shrink-0"
             fill="none"
             stroke="currentColor"
             stroke-width="2"
@@ -5758,7 +5798,7 @@ function onRenameBlur(): void {
           <svg
             v-else
             viewBox="0 0 24 24"
-            class="h-3.5 w-3.5"
+            class="h-3.5 w-3.5 shrink-0"
             fill="none"
             stroke="currentColor"
             stroke-width="2"

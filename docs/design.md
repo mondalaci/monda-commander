@@ -660,10 +660,17 @@ real terminal Alt+. is readline's yank-last-arg, and the shell keeps it. The ico
 in the pane title bar is the mode's state — an eye-off while it is on, a dim open
 eye while it is off, each with its own tooltip naming the file and the key — and
 it appears wherever a folder has a list, so turning the mode off leaves a place
-to see and undo that. The eye-off is drawn in the title text's own color
-(`text-fg-bright` on the active pane, `text-fg-dim` on the other), not the gold
-the marks and the cursor take, so it reads as a note about the pane rather than a
-second selection. The name, the key and both tooltips live in
+to see and undo that. Where a folder has no list there is nothing to hang the
+icon on, and Alt+. would switch the app-wide mode in silence — so a toggle lets
+the icon in for a moment there instead: it slides in from the title bar's right
+edge showing the mode's new state, holds about a second and a half, and slides
+back out (`hideToggleTick` in `composables/useHideMode.ts`, `hideFlash` in
+FilePanel, `styles/hide.css`). What the panes watch is that count rather than the
+mode itself, because the remembered mode arrives after the panes are mounted and
+a launch must not flash anything. The eye-off is drawn in the title text's own
+color (`text-fg-bright` on the active pane, `text-fg-dim` on the other), not the
+gold the marks and the cursor take, so it reads as a note about the pane rather
+than a second selection. The name, the key and both tooltips live in
 `src/shared/hide.ts` so the file and the gesture are spelled one way.
 
 ### A row the mode covers leaves by collapsing where it stood

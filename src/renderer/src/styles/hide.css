@@ -19,3 +19,46 @@
   right: 0;
   pointer-events: none;
 }
+
+/*
+ * The hide mode's icon where the folder has no `.mchide` list to hang it on.
+ * Alt+. switches the app-wide mode regardless, and in such a folder there is no
+ * icon to change, so the icon is let in for a moment instead: it slides in from
+ * the title bar's right edge showing the mode's new state, holds, and slides back
+ * out (see FilePanel's `hideFlash`). One animation carries all three, so the
+ * moment it ends — nothing wide, nothing opaque — the icon is taken out on that
+ * frame and no timer has to agree with a duration this file owns.
+ *
+ * Width is the animation, because the icon's arrival is what moves the chips
+ * beside it; the negative margin swallows the title bar's `gap-2` while the icon
+ * is still nothing wide, so they travel the icon's own width rather than jumping
+ * a gap and then sliding. The class is put on only for a folder with no list: an
+ * icon that is there for good appears and leaves without motion, so walking
+ * through folders never makes it flit about.
+ */
+.hide-badge-flash {
+  animation: hide-badge-flash 1800ms ease-in-out both;
+}
+
+@keyframes hide-badge-flash {
+  0% {
+    width: 0;
+    margin-left: -0.5rem;
+    opacity: 0;
+  }
+  12% {
+    width: 0.875rem;
+    margin-left: 0;
+    opacity: 1;
+  }
+  88% {
+    width: 0.875rem;
+    margin-left: 0;
+    opacity: 1;
+  }
+  100% {
+    width: 0;
+    margin-left: -0.5rem;
+    opacity: 0;
+  }
+}

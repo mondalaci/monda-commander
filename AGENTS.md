@@ -444,7 +444,11 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   persisted via `hide:get`/`hide:set` to `userData/hide-mode.json` and read once
   on mount before the first listing. Alt+. is claimed *after* the
   expanded-terminal check. The pane title bar's icon is an eye-off (on) / a dim
-  eye (off), both in the title text's color, never gold.
+  eye (off), both in the title text's color, never gold. Where the folder has no
+  list the icon is not drawn at all, so a toggle slides it in for a moment (~1.8s
+  all told) showing the new state and slides it back out — the panes watch
+  `hideToggleTick`, not `hideMode`, so the remembered mode read at startup
+  flashes nothing.
 - **A row the mode covers leaves by collapsing where it stood** — squeezed out
   while everything below slides up to close the gap; an uncovered row slides back
   down into the room it opens (`lib/hideAnimation.ts`, `styles/hide.css`). Only a
