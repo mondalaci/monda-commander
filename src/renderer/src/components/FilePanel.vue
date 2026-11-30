@@ -1008,7 +1008,9 @@ const PREVIEW_HEIGHT = 64
 const PREVIEW_MAX_WIDTH = 160
 
 /**
- * The strip's two sizes: the plain status bar, and the one holding a preview
+ * The strip's two heights — a *minimum*, because the status bar's words wrap
+ * onto a second line when the pane is too narrow for them and the strip takes
+ * the room that line needs: the plain status bar, and the one holding a preview
  * box — the box's own height plus the gutter it keeps above and below it.
  */
 const FOOTER_HEIGHT = 24
@@ -4798,8 +4800,9 @@ function measureListSlack(): void {
  * shrunken pane with nothing to scroll it back, since the pane growing again is
  * not itself a reason to move.
  *
- * The two are told apart by the footer's own height, which only a strip change
- * moves.
+ * The two are told apart by the footer's own height, which only the strip moves —
+ * its growth, or the line a pane too narrow for its words wraps them onto, which
+ * is also a resize the cursor's row should stay in view through.
  */
 function onListResize(): void {
   measurePageRows()
@@ -6178,265 +6181,273 @@ function onRenameBlur(): void {
 
       <div
         ref="footerEl"
-        class="flex shrink-0 items-center justify-between gap-3 overflow-hidden border-t border-border-subtle bg-surface px-3 text-ui-sm text-fg-dim transition-[height] ease-out"
+        class="flex shrink-0 items-center gap-3 overflow-hidden border-t border-border-subtle bg-surface px-3 text-ui-sm text-fg-dim transition-[min-height] ease-out"
         :style="{
-          height: `${footerTall ? FOOTER_PREVIEW_HEIGHT : FOOTER_HEIGHT}px`,
+          minHeight: `${footerTall ? FOOTER_PREVIEW_HEIGHT : FOOTER_HEIGHT}px`,
           transitionDuration: `${footerTall ? FOOTER_RESIZE_MS : 0}ms`
         }"
       >
-        <div class="flex min-w-0 items-center gap-3">
-          <!-- Shown/hidden with `v-show`, not `v-if`: a video hidden this way is
-               still mounted, which is what lets it fetch its metadata, and so its
-               shape, before the box is allowed on screen. -->
-          <div
-            v-show="previewVisible"
-            ref="previewEl"
-            :style="previewBoxStyle"
-            class="relative flex shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle bg-bg"
-            @wheel="onFooterWheel"
-            @click="onPreviewClick"
-            @dblclick="onPreviewDblclick"
-          >
-            <img
-              v-if="showImage"
-              :src="frame ?? undefined"
-              alt=""
-              draggable="false"
-              class="h-full w-full object-contain"
-              @load="onImageLoad"
-              @error="onImageError"
-            />
-            <!-- One page of a PDF, rasterized by main. It is the shared page, so
-                 stepping it here and in a display keeps the two in agreement; a
-                 display that has taken the file over is the one rendering it, so
-                 this box keeps its space and draws nothing. -->
-            <img
-              v-else-if="showPdf && !transferred"
-              :src="pdfFrame ?? undefined"
-              alt=""
-              draggable="false"
-              class="h-full w-full object-contain"
-              @load="onPdfFooterLoad"
-              @error="onImageError"
-            />
-            <!-- Muted and played once, never looped: a preview is a look at the
-                 clip, not a viewing session, and a looping 4K file would decode
-                 for as long as the cursor happens to rest on the row. -->
-            <video
-              v-else-if="showVideo && !transferred"
-              ref="previewVideo"
-              :src="videoUrl ?? undefined"
-              muted
-              autoplay
-              preload="metadata"
-              class="h-full w-full object-contain"
-              @loadedmetadata="onVideoMetadata"
-              @loadeddata="onVideoStarted"
-              @playing="onVideoStarted"
-              @timeupdate="readVideoClock"
-              @seeked="readVideoClock"
-              @ended="readVideoClock"
-              @error="onVideoError"
-            ></video>
-            <!-- A 3D model, drawn into a canvas rather than read as a picture.
-                 The thumbnail turns on its own; the display, in the other pane,
-                 is where it is handled with the pointer. -->
-            <ModelViewer
-              v-else-if="previewModel && !transferred"
-              :key="previewKeyFor(previewTarget) ?? undefined"
-              :format="previewModel.format"
-              :bytes="previewModel.bytes"
-              @ready="onFooterModelReady"
-              @error="onFooterModelError"
-            />
-            <!-- The play/pause or seek feedback for this thumbnail's own clip. -->
-            <PlaybackOsd
-              v-if="footerOsd"
-              :key="footerOsd.id"
-              :osd="footerOsd"
-              compact
-              @done="footerOsd = null"
-            />
-            <span
-              v-if="showSpinner"
-              class="absolute h-3.5 w-3.5 animate-spin rounded-full border border-fg border-t-transparent"
-            />
-          </div>
+        <!-- Shown/hidden with `v-show`, not `v-if`: a video hidden this way is
+             still mounted, which is what lets it fetch its metadata, and so its
+             shape, before the box is allowed on screen. -->
+        <div
+          v-show="previewVisible"
+          ref="previewEl"
+          :style="previewBoxStyle"
+          class="relative flex shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle bg-bg"
+          @wheel="onFooterWheel"
+          @click="onPreviewClick"
+          @dblclick="onPreviewDblclick"
+        >
+          <img
+            v-if="showImage"
+            :src="frame ?? undefined"
+            alt=""
+            draggable="false"
+            class="h-full w-full object-contain"
+            @load="onImageLoad"
+            @error="onImageError"
+          />
+          <!-- One page of a PDF, rasterized by main. It is the shared page, so
+               stepping it here and in a display keeps the two in agreement; a
+               display that has taken the file over is the one rendering it, so
+               this box keeps its space and draws nothing. -->
+          <img
+            v-else-if="showPdf && !transferred"
+            :src="pdfFrame ?? undefined"
+            alt=""
+            draggable="false"
+            class="h-full w-full object-contain"
+            @load="onPdfFooterLoad"
+            @error="onImageError"
+          />
+          <!-- Muted and played once, never looped: a preview is a look at the
+               clip, not a viewing session, and a looping 4K file would decode
+               for as long as the cursor happens to rest on the row. -->
+          <video
+            v-else-if="showVideo && !transferred"
+            ref="previewVideo"
+            :src="videoUrl ?? undefined"
+            muted
+            autoplay
+            preload="metadata"
+            class="h-full w-full object-contain"
+            @loadedmetadata="onVideoMetadata"
+            @loadeddata="onVideoStarted"
+            @playing="onVideoStarted"
+            @timeupdate="readVideoClock"
+            @seeked="readVideoClock"
+            @ended="readVideoClock"
+            @error="onVideoError"
+          ></video>
+          <!-- A 3D model, drawn into a canvas rather than read as a picture.
+               The thumbnail turns on its own; the display, in the other pane,
+               is where it is handled with the pointer. -->
+          <ModelViewer
+            v-else-if="previewModel && !transferred"
+            :key="previewKeyFor(previewTarget) ?? undefined"
+            :format="previewModel.format"
+            :bytes="previewModel.bytes"
+            @ready="onFooterModelReady"
+            @error="onFooterModelError"
+          />
+          <!-- The play/pause or seek feedback for this thumbnail's own clip. -->
+          <PlaybackOsd
+            v-if="footerOsd"
+            :key="footerOsd.id"
+            :osd="footerOsd"
+            compact
+            @done="footerOsd = null"
+          />
+          <span
+            v-if="showSpinner"
+            class="absolute h-3.5 w-3.5 animate-spin rounded-full border border-fg border-t-transparent"
+          />
+        </div>
 
-          <!-- The space the box will take, before its shape is known. Held at the
-               box's own height so the footer is already the size it will be. -->
-          <span v-if="previewWaiting" class="flex h-16 shrink-0 items-center">
-            <span
-              class="h-3.5 w-3.5 animate-spin rounded-full border border-fg border-t-transparent"
-            />
-          </span>
+        <!-- The space the box will take, before its shape is known. Held at the
+             box's own height so the footer is already the size it will be. -->
+        <span v-if="previewWaiting" class="flex h-16 shrink-0 items-center">
+          <span
+            class="h-3.5 w-3.5 animate-spin rounded-full border border-fg border-t-transparent"
+          />
+        </span>
 
-          <!-- An audio clip has no picture to preview, so its player lives in the
-               plain status bar: play/pause, the position, a seek track and the
-               length. The element itself is hidden and ranged like a clip's. -->
-          <div
-            v-if="showAudio"
-            class="flex min-w-0 shrink-0 items-center gap-2 tabular-nums text-ui-sm text-fg-dim"
-          >
-            <button
-              type="button"
-              class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-dim transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-fg-dim"
-              :aria-label="audioError ? 'Cannot play' : audioPlaying ? 'Pause' : 'Play'"
-              :title="audioError ? 'This audio file cannot be played' : audioPlaying ? 'Pause' : 'Play'"
-              :disabled="audioError"
-              @click="togglePreviewPlayback"
-            >
-              <svg
-                v-if="audioPlaying"
-                viewBox="0 0 24 24"
-                class="h-3 w-3"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path d="M7 5h4v14H7zM13 5h4v14h-4z" />
-              </svg>
-              <svg
-                v-else
-                viewBox="0 0 24 24"
-                class="h-3 w-3"
-                fill="currentColor"
-                aria-hidden="true"
-              >
-                <path d="M8 5v14l11-7z" />
-              </svg>
-            </button>
-            <span class="shrink-0">{{ formatDuration(audioTime) }}</span>
+        <!-- The status bar's words, kept apart from the boxes: the two
+             groups wrap onto another line when the pane is too narrow for
+             both, and the footer grows to hold the line rather than the two
+             overlapping on one. -->
+        <div
+          class="flex min-w-0 flex-1 flex-wrap items-center justify-between gap-x-3 gap-y-0.5"
+        >
+          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+            <!-- An audio clip has no picture to preview, so its player lives in the
+                 plain status bar: play/pause, the position, a seek track and the
+                 length. The element itself is hidden and ranged like a clip's. -->
             <div
-              class="group relative h-4 w-20 shrink-0 cursor-pointer touch-none"
-              role="slider"
-              aria-label="Audio position"
-              :aria-valuemin="0"
-              :aria-valuemax="audioDuration ?? 0"
-              :aria-valuenow="Math.round(audioTime)"
-              @pointerdown="onAudioBarPointerDown"
-              @pointermove="onAudioBarPointerMove"
-              @pointerup="onAudioBarPointerUp"
-              @pointercancel="onAudioBarPointerUp"
+              v-if="showAudio"
+              class="flex min-w-0 shrink-0 items-center gap-2 tabular-nums text-ui-sm text-fg-dim"
             >
+              <button
+                type="button"
+                class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-dim transition-colors hover:bg-hover hover:text-fg disabled:opacity-40 disabled:hover:bg-transparent disabled:hover:text-fg-dim"
+                :aria-label="audioError ? 'Cannot play' : audioPlaying ? 'Pause' : 'Play'"
+                :title="audioError ? 'This audio file cannot be played' : audioPlaying ? 'Pause' : 'Play'"
+                :disabled="audioError"
+                @click="togglePreviewPlayback"
+              >
+                <svg
+                  v-if="audioPlaying"
+                  viewBox="0 0 24 24"
+                  class="h-3 w-3"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M7 5h4v14H7zM13 5h4v14h-4z" />
+                </svg>
+                <svg
+                  v-else
+                  viewBox="0 0 24 24"
+                  class="h-3 w-3"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M8 5v14l11-7z" />
+                </svg>
+              </button>
+              <span class="shrink-0">{{ formatDuration(audioTime) }}</span>
+              <div
+                class="group relative h-4 w-20 shrink-0 cursor-pointer touch-none"
+                role="slider"
+                aria-label="Audio position"
+                :aria-valuemin="0"
+                :aria-valuemax="audioDuration ?? 0"
+                :aria-valuenow="Math.round(audioTime)"
+                @pointerdown="onAudioBarPointerDown"
+                @pointermove="onAudioBarPointerMove"
+                @pointerup="onAudioBarPointerUp"
+                @pointercancel="onAudioBarPointerUp"
+              >
+                <span
+                  class="absolute top-1/2 h-1 w-full -translate-y-1/2 overflow-hidden rounded-full bg-border"
+                >
+                  <span
+                    class="block h-full rounded-full bg-accent-strong"
+                    :style="{ width: audioProgress }"
+                  />
+                </span>
+                <span
+                  class="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-surface bg-accent-strong transition-opacity"
+                  :class="audioScrubbing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
+                  :style="{ left: audioThumbLeft }"
+                />
+              </div>
+              <span class="shrink-0">{{
+                audioDuration !== null ? formatDuration(audioDuration) : '--:--'
+              }}</span>
+              <audio
+                :key="previewKeyFor(previewTarget) ?? 'audio'"
+                ref="previewAudio"
+                :src="audioUrl ?? undefined"
+                preload="metadata"
+                class="hidden"
+                @loadedmetadata="onAudioMetadata"
+                @durationchange="onAudioMetadata"
+                @timeupdate="onAudioTime"
+                @seeked="onAudioTime"
+                @play="onAudioPlay"
+                @pause="onAudioPause"
+                @ended="onAudioEnded"
+                @error="onAudioError"
+              ></audio>
+            </div>
+
+            <!-- Where the clip has got to: its position, a bar for how far that is
+                 through it, and its length — the last two only when the clip is a
+                 whole file whose length is really known. -->
+            <span
+              v-if="showPlayBar"
+              class="flex shrink-0 items-center gap-2 tabular-nums text-ui-sm text-fg-dim"
+            >
+              <span>{{ formatDuration(playTime) }}</span>
               <span
-                class="absolute top-1/2 h-1 w-full -translate-y-1/2 overflow-hidden rounded-full bg-border"
+                v-if="playLength !== null"
+                class="h-1 w-20 overflow-hidden rounded-full bg-border"
               >
                 <span
                   class="block h-full rounded-full bg-accent-strong"
-                  :style="{ width: audioProgress }"
+                  :style="{ width: playProgress }"
                 />
               </span>
+              <span v-if="playLength !== null">{{ formatDuration(playLength) }}</span>
+            </span>
+
+            <!-- Which page of a PDF is in the box: the page, a bar for how far
+                 through the document that is, and the page count. The same answer
+                 a display shows, read from the one place both keep it. -->
+            <span
+              v-if="showPageBar"
+              class="flex shrink-0 items-center gap-2 tabular-nums text-ui-sm text-fg-dim"
+            >
+              <span>{{ pdfPageNumber }}</span>
               <span
-                class="absolute top-1/2 h-2.5 w-2.5 -translate-x-1/2 -translate-y-1/2 rounded-full border border-surface bg-accent-strong transition-opacity"
-                :class="audioScrubbing ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'"
-                :style="{ left: audioThumbLeft }"
-              />
-            </div>
-            <span class="shrink-0">{{
-              audioDuration !== null ? formatDuration(audioDuration) : '--:--'
-            }}</span>
-            <audio
-              :key="previewKeyFor(previewTarget) ?? 'audio'"
-              ref="previewAudio"
-              :src="audioUrl ?? undefined"
-              preload="metadata"
-              class="hidden"
-              @loadedmetadata="onAudioMetadata"
-              @durationchange="onAudioMetadata"
-              @timeupdate="onAudioTime"
-              @seeked="onAudioTime"
-              @play="onAudioPlay"
-              @pause="onAudioPause"
-              @ended="onAudioEnded"
-              @error="onAudioError"
-            ></audio>
+                v-if="pdfPageCount !== null"
+                class="h-1 w-20 overflow-hidden rounded-full bg-border"
+              >
+                <span
+                  class="block h-full rounded-full bg-accent-strong"
+                  :style="{ width: pdfPageProgress }"
+                />
+              </span>
+              <span v-if="pdfPageCount !== null">{{ pdfPageCount }}</span>
+            </span>
+
+            <span v-if="quickCdMode" class="shrink-0 tabular-nums">
+              {{ controller.state.itemCount }} directories
+            </span>
+            <span v-else class="shrink-0 tabular-nums">{{ controller.state.itemCount }} items</span>
           </div>
 
-          <!-- Where the clip has got to: its position, a bar for how far that is
-               through it, and its length — the last two only when the clip is a
-               whole file whose length is really known. -->
-          <span
-            v-if="showPlayBar"
-            class="flex shrink-0 items-center gap-2 tabular-nums text-ui-sm text-fg-dim"
-          >
-            <span>{{ formatDuration(playTime) }}</span>
+          <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
+            <!-- What git thinks of the row under the cursor. The status bar is
+                 where there is room for the words a row's own cell has none for,
+                 and the dot beside them is that row's own mark: filled when the
+                 entry is the thing that changed, a ring when the folder only holds
+                 what did. -->
             <span
-              v-if="playLength !== null"
-              class="h-1 w-20 overflow-hidden rounded-full bg-border"
+              v-if="entryGit"
+              class="flex min-w-0 shrink-0 items-center gap-1.5"
+              :title="markTitle(entryGit.mark, entryGit.count, entryGit.rollup)"
             >
               <span
-                class="block h-full rounded-full bg-accent-strong"
-                :style="{ width: playProgress }"
+                class="h-2 w-2 shrink-0 rounded-full border"
+                :style="dotStyle(entryGit, false)"
               />
+              <span class="max-w-40 truncate">{{
+                markSummary(entryGit.mark, entryGit.count, entryGit.rollup)
+              }}</span>
             </span>
-            <span v-if="playLength !== null">{{ formatDuration(playLength) }}</span>
-          </span>
 
-          <!-- Which page of a PDF is in the box: the page, a bar for how far
-               through the document that is, and the page count. The same answer
-               a display shows, read from the one place both keep it. -->
-          <span
-            v-if="showPageBar"
-            class="flex shrink-0 items-center gap-2 tabular-nums text-ui-sm text-fg-dim"
-          >
-            <span>{{ pdfPageNumber }}</span>
-            <span
-              v-if="pdfPageCount !== null"
-              class="h-1 w-20 overflow-hidden rounded-full bg-border"
-            >
-              <span
-                class="block h-full rounded-full bg-accent-strong"
-                :style="{ width: pdfPageProgress }"
-              />
+            <template v-if="entry && !entry.isParent && !quickCdMode">
+              <span class="tabular-nums">{{ formatMode(entry.mode) }}</span>
+              <!-- Whose the row is, beside what may be done with it — `ls -l`'s own
+                   order. A row with no identity to show (an archive's entry) takes
+                   no span at all, so the group never opens a gap on its own. -->
+              <span v-if="ownerText(entry)" class="tabular-nums">
+                {{ ownerText(entry) }}
+              </span>
+              <span class="tabular-nums" :style="sizeColorStyle(entry)">
+                {{ footerSizeText(entry) }}
+              </span>
+              <span class="tabular-nums" :title="formatExactDate(entry.mtimeMs)">{{
+                formatRelativeDate(entry.mtimeMs)
+              }}</span>
+            </template>
+
+            <span v-if="selectedCount > 0" class="tabular-nums text-selected">
+              {{ selectedCount }} selected · {{ selectedSizeText }}
             </span>
-            <span v-if="pdfPageCount !== null">{{ pdfPageCount }}</span>
-          </span>
-
-          <span v-if="quickCdMode" class="shrink-0 tabular-nums">
-            {{ controller.state.itemCount }} directories
-          </span>
-          <span v-else class="shrink-0 tabular-nums">{{ controller.state.itemCount }} items</span>
-        </div>
-
-        <div class="flex shrink-0 items-center gap-3">
-          <!-- What git thinks of the row under the cursor. The status bar is
-               where there is room for the words a row's own cell has none for,
-               and the dot beside them is that row's own mark: filled when the
-               entry is the thing that changed, a ring when the folder only holds
-               what did. -->
-          <span
-            v-if="entryGit"
-            class="flex min-w-0 shrink-0 items-center gap-1.5"
-            :title="markTitle(entryGit.mark, entryGit.count, entryGit.rollup)"
-          >
-            <span
-              class="h-2 w-2 shrink-0 rounded-full border"
-              :style="dotStyle(entryGit, false)"
-            />
-            <span class="max-w-40 truncate">{{
-              markSummary(entryGit.mark, entryGit.count, entryGit.rollup)
-            }}</span>
-          </span>
-
-          <template v-if="entry && !entry.isParent && !quickCdMode">
-            <span class="hidden tabular-nums lg:inline">{{ formatMode(entry.mode) }}</span>
-            <!-- Whose the row is, beside what may be done with it — `ls -l`'s own
-                 order. A row with no identity to show (an archive's entry) takes
-                 no span at all, so the group never opens a gap on its own. -->
-            <span v-if="ownerText(entry)" class="hidden tabular-nums lg:inline">
-              {{ ownerText(entry) }}
-            </span>
-            <span class="tabular-nums" :style="sizeColorStyle(entry)">
-              {{ footerSizeText(entry) }}
-            </span>
-            <span class="hidden tabular-nums lg:inline" :title="formatExactDate(entry.mtimeMs)">{{
-              formatRelativeDate(entry.mtimeMs)
-            }}</span>
-          </template>
-
-          <span v-if="selectedCount > 0" class="tabular-nums text-selected">
-            {{ selectedCount }} selected · {{ selectedSizeText }}
-          </span>
+          </div>
         </div>
       </div>
     </div>

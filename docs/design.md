@@ -1236,6 +1236,19 @@ collects at the top. Entries with no identity at all still draw nothing in the
 footer's span, because an archive's entries are not files of any filesystem and a
 quick cd bookmark is a path rather than a row.
 
+### The status bar wraps instead of overlapping
+
+The strip's words are two groups — the listing's count and whatever player is up,
+and the cursor row's description — and they share one wrapping line. A pane too
+narrow for both drops the description onto a second line, and the strip takes the
+height that line needs: its height is a minimum rather than a fixed size, so the
+preview's 24→72 growth still animates while a wrapped bar sits a little taller
+than either. What breaks the line is the pane's own width, never the window's —
+which is why the mode, the owner and the date are always drawn. A breakpoint
+measuring the window hides them in a narrow pane of a wide window, precisely
+where the status bar is the only place they show at all; wrapping answers the
+space the pane really has, and the two groups never draw over each other.
+
 ## Git status
 
 ### Git is asked, not reimplemented
@@ -1445,14 +1458,15 @@ way to show a file the renderer has no URL for: the extension->MIME map lives in
 extension says it is, before anything has been read — so stepping between clips
 never collapses the footer and pushes the list back up.
 
-The strip itself moves between its two sizes — the 24px status bar and the 72px
-one carrying a preview box — and only its *growth* is animated, because only that
-can be: a strip shrinking sweeps down over the very rows it is uncovering, so a
-cursor landing there would sit behind it for the length of the animation, and
-keeping the row clear of it instead would leave the listing scrolled up past where
-the cursor's own move put it — a scroll nothing would ever take back. So the strip
-snaps smaller, and the move that measures the listing's room (`scrollRowIntoView`)
-is the one the instant resize decided.
+The strip itself moves between its two heights — the 24px status bar and the 72px
+one carrying a preview box, both of them minimums, since a bar whose words have
+wrapped takes the second line's room — and only its *growth* is animated, because
+only that can be: a strip shrinking sweeps down over the very rows it is
+uncovering, so a cursor landing there would sit behind it for the length of the
+animation, and keeping the row clear of it instead would leave the listing
+scrolled up past where the cursor's own move put it — a scroll nothing would ever
+take back. So the strip snaps smaller, and the move that measures the listing's
+room (`scrollRowIntoView`) is the one the instant resize decided.
 
 Growing sweeps the same way, but the room it takes is room the cursor row needs
 anyway, so there the reveal is the answer: the listing's own change of size is what

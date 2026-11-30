@@ -707,6 +707,15 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   does, since a name reads from its start, and both sort through the listing's
   collator — `alice` before `bob`, not by id.
 
+- **The status bar wraps rather than overlapping, and the pane decides when.** Its
+  words are two groups — the listing's count and any player that is up, and the
+  cursor row's description — on one wrapping line inside the strip: a pane too
+  narrow for both drops the description to a second line, and the strip grows to
+  hold it (its height is a `min-height`, so the preview's 24→72 growth still
+  animates). Mode, owner and date are always drawn: wrapping is what answers a
+  tight pane, never a window breakpoint, which measures the window and hides them
+  in a narrow pane of a wide one.
+
 ### Transfers: a progress dialog, and a pill when backgrounded
 
 - **A copy, move or delete keeps its dialog, showing how far it has got, rather
@@ -826,24 +835,25 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   served as `video/mp4` (`videoMimeFor`). The element mounts only after the cursor
   settles. The hardware video decoder is disabled in `src/main/index.ts`.
 - **Audio plays in the status bar, not in a display.** It has no picture, so the
-  footer stays at its 24px height and the player — play/pause, position, a seek
-  track and the length — sits beside the row. `src/shared/audio.ts` lists only the
-  containers Chromium's audio stack decodes; `mc-media` serves them ranged and
-  main does no transcoding. Enter, Space and a double-click start/stop it; the
-  arrows seek it. Its position is read from the element's clock every frame and
-  carried between readings by the wall clock — a media clock reports in the audio
-  device's own period, so a bar drawn straight from it would step — and the bar
-  slides rather than stepping with `timeupdate`. The playing row carries the same
-  answer in its own right: a 2px hairline along its bottom edge, filled to the
-  played fraction in white on a faint track, so the row the eye is on shows the
-  progress without a glance down at the strip. It is a child of the row, scaled
-  with `scaleX` rather than resized so a frame of playback never re-lays the row
-  out, and it is drawn only once playback has begun (`audioStarted`) so a row the
-  cursor merely passes over stays plain. The wall carries the same hairline on the
-  playing tile's picture box, so the answer belongs to the entry and not to the
-  drawing — the row list and the wall are two drawings of one listing. While the
-  clip plays, the file icon becomes a play triangle — the same one the footer's
-  button draws — in the row and in the tile alike, so the entry reads as the
+  footer stays at the strip's plain height and the player — play/pause, position,
+  a seek track and the length — sits beside the row. `src/shared/audio.ts` lists
+  only the containers Chromium's audio stack decodes; `mc-media` serves them
+  ranged and main does no transcoding. Enter, Space and a double-click start/stop
+  it; the arrows seek it. Its position is read from the element's clock every
+  frame and carried between readings by the wall clock — a media clock reports in
+  the audio device's own period, so a bar drawn straight from it would step — and
+  the bar slides rather than stepping with `timeupdate`. The playing row carries
+  the same answer in its own right: a 2px hairline along its bottom edge, filled
+  to the played fraction in white on a faint track, so the row the eye is on
+  shows the progress without a glance down at the strip. It is a child of the
+  row, scaled with `scaleX` rather than resized so a frame of playback never
+  re-lays the row out, and it is drawn only once playback has begun
+  (`audioStarted`) so a row the cursor merely passes over stays plain. The wall
+  carries the same hairline on the playing tile's picture box, so the answer
+  belongs to the entry and not to the drawing — the row list and the wall are two
+  drawings of one listing. While the clip plays, the file icon becomes a play
+  triangle — the same one the footer's button draws — in the row and in the tile
+  alike, so the entry reads as the
   player's without a glance down at the strip. A clip that plays to its end is put
   back as `Escape` puts it back: the bar and the triangle go and the readout returns
   to zero, so the plain bar is what remains. `Escape` stops the sound and puts the
