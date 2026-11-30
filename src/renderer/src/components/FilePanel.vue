@@ -320,27 +320,42 @@ const thumbnails = computed(
 )
 
 /**
+ * How long the icon stays after the last Alt+. before it slides back out. A
+ * further press restarts the wait, so a run of presses is one visit whose end is
+ * counted from the last one rather than the first.
+ */
+const HIDE_FLASH_HOLD_MS = 1400
+
+/**
  * Whether the mode's icon is in the title bar for a moment rather than for good.
  * A folder that lists nothing draws no icon, so Alt+. would switch the app-wide
- * mode in silence there; the icon slides in showing the mode's new state, holds,
- * and slides back out (`styles/hide.css`). A folder that *does* list something
- * has the icon already, and the change is visible in it without a flash.
+ * mode in silence there; the icon slides in showing the mode's new state, stays a
+ * moment, and slides back out (`styles/hide.css`). A folder that *does* list
+ * something has the icon already, and the change is visible in it without a flash.
  */
 const hideFlash = ref(false)
+
+/**
+ * Whether the icon is on its way out of a flash. The departure has to be named as
+ * the flash's at the moment the element starts leaving, and by then `hideFlash`
+ * is already false — this says so, and is what keeps a navigation's icon from
+ * being animated: only a flash slides in or out.
+ */
+const hideFlashLeaving = ref(false)
+let hideFlashTimer = 0
 
 watch(hideToggleTick, () => {
   // Nothing to show it on in quick cd mode, where the title bar carries the
   // mode's own name instead of the folder's chips.
   if (hideListed.value || quickCdMode.value) return
   hideFlash.value = true
+  hideFlashLeaving.value = false
+  window.clearTimeout(hideFlashTimer)
+  hideFlashTimer = window.setTimeout(() => {
+    hideFlash.value = false
+    hideFlashLeaving.value = true
+  }, HIDE_FLASH_HOLD_MS)
 })
-
-// The flash's own animation ends where it began — nothing wide, nothing opaque —
-// so the icon is taken out on that frame and no timer has to agree with a
-// duration the stylesheet owns.
-function onHideFlashEnd(): void {
-  hideFlash.value = false
-}
 
 // The flash belongs to the folder the key was pressed in, and to the title bar it
 // was drawn in: a navigation during it, the quick cd list taking the title bar
@@ -349,7 +364,9 @@ function onHideFlashEnd(): void {
 watch(
   () => [props.controller.state.path, quickCdMode.value, hideListed.value] as const,
   () => {
+    window.clearTimeout(hideFlashTimer)
     hideFlash.value = false
+    hideFlashLeaving.value = false
   }
 )
 
@@ -4967,6 +4984,7 @@ onBeforeUnmount(() => {
   listObserver?.disconnect()
   listObserver = null
   window.clearTimeout(viewEnterTimer)
+  window.clearTimeout(hideFlashTimer)
   stageAreaObserver?.disconnect()
   stageAreaObserver = null
   stageBarObserver?.disconnect()
@@ -5762,53 +5780,55 @@ function onRenameBlur(): void {
         </button>
         <!-- The mode is otherwise invisible: the rows it covers are simply not
              there, so nothing in the listing says they were left out on purpose.
-             The icon is a state as much as a notice — the dim open eye is the
-             mode switched off in a folder that still has a list to apply, and the
-             eye-off that says it is on is the title's own color rather than the
-             gold the marks and the cursor take, so nothing here competes with a
-             selection further down. A folder with no list draws no icon at all;
-             the toggle still happens app-wide, so the icon is let in for a moment
-             there instead (`hideFlash`). -->
-        <span
-          v-if="(hideListed || hideFlash) && !quickCdMode"
-          class="hide-badge flex min-w-0 shrink-0 items-center overflow-hidden"
-          :class="[
-            hideMode && active ? 'text-fg-bright' : 'text-fg-dim',
-            hideFlash && !hideListed ? 'hide-badge-flash' : ''
-          ]"
-          :title="hideMode ? HIDE_MODE_TOOLTIP : HIDE_MODE_OFF_TOOLTIP"
-          aria-hidden="true"
-          @animationend="onHideFlashEnd"
+             The icon is a state as much as a notice — the eye is crossed out while
+             the mode is on and plain while it is off, the slash drawing itself in
+             and back out (`styles/hide.css`) rather than the icon swapping glyphs
+             — and it is the title's own color rather than the gold the marks and
+             the cursor take, so nothing here competes with a selection further
+             down. A folder with no list draws no icon at all; the toggle still
+             happens app-wide, so the icon is let in for a moment there instead
+             (`hideFlash`). -->
+        <Transition
+          :name="hideFlash || hideFlashLeaving ? 'hide-badge' : 'hide-badge-instant'"
+          @after-leave="hideFlashLeaving = false"
         >
-          <svg
-            v-if="hideMode"
-            viewBox="0 0 24 24"
-            class="h-3.5 w-3.5 shrink-0"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
+          <span
+            v-if="(hideListed || hideFlash) && !quickCdMode"
+            class="flex min-w-0 shrink-0 items-center overflow-hidden"
+            :class="[
+              hideMode && active ? 'text-fg-bright' : 'text-fg-dim',
+              hideFlash && !hideListed ? 'hide-badge-flash' : ''
+            ]"
+            :title="hideMode ? HIDE_MODE_TOOLTIP : HIDE_MODE_OFF_TOOLTIP"
+            aria-hidden="true"
           >
-            <path
-              d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19m-6.72-1.07a3 3 0 1 1-4.24-4.24"
-            />
-            <line x1="1" y1="1" x2="23" y2="23" />
-          </svg>
-          <svg
-            v-else
-            viewBox="0 0 24 24"
-            class="h-3.5 w-3.5 shrink-0"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-          >
-            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
-            <circle cx="12" cy="12" r="3" />
-          </svg>
-        </span>
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3.5 w-3.5 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+            >
+              <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z" />
+              <circle cx="12" cy="12" r="3" />
+              <!-- The strike is one line over the eye rather than a second icon:
+                   it draws itself across when the mode goes on and retracts when
+                   it goes off (`styles/hide.css`), so the change reads as the eye
+                   being crossed out and uncrossed rather than swapped for another
+                   glyph. -->
+              <line
+                class="hide-strike"
+                :class="{ 'hide-strike-on': hideMode }"
+                x1="1"
+                y1="1"
+                x2="23"
+                y2="23"
+              />
+            </svg>
+          </span>
+        </Transition>
       </div>
 
       <div

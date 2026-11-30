@@ -21,44 +21,83 @@
 }
 
 /*
+ * The mode's eye: one icon, whose strike draws itself across when the mode goes on
+ * and retracts when it goes off, rather than the icon swapping for another glyph.
+ * The line is the whole of the change, so the eye stays where it is and only the
+ * slash arrives — the way something is crossed out on paper, and uncrossed the
+ * same way. Its length is √(22² + 22²) ≈ 31.1; the dash is a little longer so the
+ * stroke is whole at the end, and the offset starts at that length, which leaves
+ * nothing drawn.
+ */
+.hide-strike {
+  stroke-dasharray: 32;
+  stroke-dashoffset: 32;
+  transition: stroke-dashoffset 200ms ease-out;
+}
+
+.hide-strike-on {
+  stroke-dashoffset: 0;
+}
+
+/*
  * The hide mode's icon where the folder has no `.mchide` list to hang it on.
  * Alt+. switches the app-wide mode regardless, and in such a folder there is no
- * icon to change, so the icon is let in for a moment instead: it slides in from
- * the title bar's right edge showing the mode's new state, holds, and slides back
- * out (see FilePanel's `hideFlash`). One animation carries all three, so the
- * moment it ends — nothing wide, nothing opaque — the icon is taken out on that
- * frame and no timer has to agree with a duration this file owns.
+ * icon to change, so the icon is let in for a visit instead: it slides in from the
+ * title bar's right edge showing the mode's new state and, a moment after the last
+ * press, slides back out (see FilePanel's `hideFlash`). The arrival and the
+ * departure are the two halves of a `Transition`, and only a visit animates: an
+ * icon that is there for good appears and leaves at once, so walking through
+ * folders never makes it flit about.
  *
  * Width is the animation, because the icon's arrival is what moves the chips
  * beside it; the negative margin swallows the title bar's `gap-2` while the icon
  * is still nothing wide, so they travel the icon's own width rather than jumping
- * a gap and then sliding. The class is put on only for a folder with no list: an
- * icon that is there for good appears and leaves without motion, so walking
- * through folders never makes it flit about.
+ * a gap and then sliding.
  */
-.hide-badge-flash {
-  animation: hide-badge-flash 1800ms ease-in-out both;
+.hide-badge-enter-active {
+  animation: hide-badge-in 180ms ease-out both;
 }
 
-@keyframes hide-badge-flash {
-  0% {
+.hide-badge-leave-active {
+  animation: hide-badge-out 220ms ease-in both;
+}
+
+@keyframes hide-badge-in {
+  from {
     width: 0;
     margin-left: -0.5rem;
     opacity: 0;
   }
-  12% {
+  to {
     width: 0.875rem;
     margin-left: 0;
     opacity: 1;
   }
-  88% {
+}
+
+@keyframes hide-badge-out {
+  from {
     width: 0.875rem;
     margin-left: 0;
     opacity: 1;
   }
-  100% {
+  to {
     width: 0;
     margin-left: -0.5rem;
     opacity: 0;
+  }
+}
+
+/*
+ * Where the icon is only visiting, it is a fresh element, so its strike has no
+ * change of its own to transition from: `@starting-style` gives it the undrawn
+ * line as its very first style, which the transition above then draws in over the
+ * beat the eye takes to slide in. Every later toggle is an ordinary change of the
+ * class, so the strike retracts as readily as it draws — a mode flipped twice in a
+ * row reads both ways.
+ */
+.hide-badge-flash .hide-strike-on {
+  @starting-style {
+    stroke-dashoffset: 32;
   }
 }

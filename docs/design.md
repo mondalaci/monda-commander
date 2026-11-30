@@ -657,21 +657,29 @@ read once on mount before the first listing, so it outlives the window and a
 `.mchide` folder opens the way it was left rather than flashing its contents
 first. The key is claimed *after* the expanded-terminal check on purpose: in a
 real terminal Alt+. is readline's yank-last-arg, and the shell keeps it. The icon
-in the pane title bar is the mode's state — an eye-off while it is on, a dim open
-eye while it is off, each with its own tooltip naming the file and the key — and
-it appears wherever a folder has a list, so turning the mode off leaves a place
-to see and undo that. Where a folder has no list there is nothing to hang the
+in the pane title bar is the mode's state — one eye, its slash drawing itself
+across while the mode is on and retracting while it is off (`styles/hide.css`),
+each state with its own tooltip naming the file and the key — and it appears
+wherever a folder has a list, so turning the mode off leaves a place to see and
+undo that. Where a folder has no list there is nothing to hang the
 icon on, and Alt+. would switch the app-wide mode in silence — so a toggle lets
-the icon in for a moment there instead: it slides in from the title bar's right
-edge showing the mode's new state, holds about a second and a half, and slides
-back out (`hideToggleTick` in `composables/useHideMode.ts`, `hideFlash` in
-FilePanel, `styles/hide.css`). What the panes watch is that count rather than the
-mode itself, because the remembered mode arrives after the panes are mounted and
-a launch must not flash anything. The eye-off is drawn in the title text's own
-color (`text-fg-bright` on the active pane, `text-fg-dim` on the other), not the
-gold the marks and the cursor take, so it reads as a note about the pane rather
-than a second selection. The name, the key and both tooltips live in
-`src/shared/hide.ts` so the file and the gesture are spelled one way.
+the icon in for a visit there instead: it slides in from the title bar's right
+edge showing the mode's new state, stays a moment after the *last* press (each
+press restarts the wait, so a run of them is one visit), and slides back out
+(`hideToggleTick` in `composables/useHideMode.ts`, `hideFlash` and
+`hideFlashLeaving` in FilePanel, `styles/hide.css`). Only a visit animates — the
+transition is named for the flash alone — so an icon that is there for good
+appears and leaves with no motion, and walking through folders never makes it
+flit about. A fresh icon has no slash of its own to transition from, so
+`@starting-style` gives it the undrawn line and the same transition draws it in;
+every later toggle is an ordinary change of the class, so a mode flipped twice in
+a row retracts as readily as it draws. What the panes watch is that count rather
+than the mode itself, because the remembered mode arrives after the panes are
+mounted and a launch must not flash anything. The eye and its slash are drawn
+in the title text's own color (`text-fg-bright` on the active pane, `text-fg-dim`
+on the other), not the gold the marks and the cursor take, so it reads as a note
+about the pane rather than a second selection. The name, the key and both tooltips live
+in `src/shared/hide.ts` so the file and the gesture are spelled one way.
 
 ### A row the mode covers leaves by collapsing where it stood
 
