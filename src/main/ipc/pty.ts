@@ -2,6 +2,7 @@ import { existsSync, readFileSync, readlinkSync } from 'node:fs'
 import * as os from 'node:os'
 import { ipcMain, type WebContents } from 'electron'
 import * as pty from 'node-pty'
+import { isMultiplexerClient, paneCwdOf } from '../multiplexer'
 import type {
   PtyDataEvent,
   PtyExitEvent,
@@ -9,6 +10,12 @@ import type {
   PtyStateEvent,
   PtyStateSnapshot
 } from '@shared/types'
+
+/** See relay/pty.go: a multiplexer is asked once the output settles. */
+const PANE_CWD_DELAY_MS = 120
+
+/** How long "is this a multiplexer's client?" is trusted before it is asked again. */
+const MUX_CHECK_TTL_MS = 250
 
 interface PtySession {
   id: string
@@ -21,6 +28,15 @@ interface PtySession {
    * without a poll, and a remote poll is a round trip per tick.
    */
   sent: PtyStateSnapshot | null
+  /**
+   * What the multiplexer last answered for its pane's directory (see
+   * multiplexer.ts), whether this is one at all, and the timer that asks it.
+   * The client's own cwd never moves, so this is the answer that matters.
+   */
+  paneCwd: string
+  mux: boolean
+  muxAt: number
+  paneTimer: NodeJS.Timeout | null
 }
 
 const sessions = new Map<string, PtySession>()
@@ -71,8 +87,26 @@ function isShellAtPrompt(pid: number): boolean {
   }
 }
 
-function snapshotOf(pid: number): PtyStateSnapshot {
-  return { cwd: readProcessCwd(pid), idle: isShellAtPrompt(pid) }
+function snapshotOf(session: PtySession): PtyStateSnapshot {
+  const cwd =
+    multiplexed(session) && session.paneCwd !== ''
+      ? session.paneCwd
+      : readProcessCwd(session.pid)
+  return { cwd, idle: isShellAtPrompt(session.pid) }
+}
+
+/**
+ * Whether the pty's child is a multiplexer's client, cached for a moment because
+ * a shell may start one at any prompt — and leaving it is what puts /proc's
+ * answer back in charge.
+ */
+function multiplexed(session: PtySession): boolean {
+  const now = Date.now()
+  if (now - session.muxAt < MUX_CHECK_TTL_MS) return session.mux
+  session.muxAt = now
+  session.mux = isMultiplexerClient(session.pid)
+  if (!session.mux) session.paneCwd = ''
+  return session.mux
 }
 
 /**
@@ -81,18 +115,43 @@ function snapshotOf(pid: number): PtyStateSnapshot {
  * so what the view hears of is the state the output left behind.
  */
 function announceState(session: PtySession): void {
+  sendState(session)
+  if (session.mux) schedulePaneCwd(session)
+}
+
+function sendState(session: PtySession): void {
   if (session.owner.isDestroyed()) return
-  const next = snapshotOf(session.pid)
+  const next = snapshotOf(session)
   const sent = session.sent
   if (sent !== null && sent.cwd === next.cwd && sent.idle === next.idle) return
   session.sent = next
   session.owner.send('pty:state', { id: session.id, ...next } satisfies PtyStateEvent)
 }
 
+/**
+ * Ask the multiplexer for its pane's directory once the output settles: a long
+ * command costs one tmux process at its end, not one per chunk.
+ */
+function schedulePaneCwd(session: PtySession): void {
+  if (session.paneTimer !== null) clearTimeout(session.paneTimer)
+  session.paneTimer = setTimeout(() => {
+    session.paneTimer = null
+    void readPaneCwd(session)
+  }, PANE_CWD_DELAY_MS)
+}
+
+async function readPaneCwd(session: PtySession): Promise<void> {
+  const cwd = await paneCwdOf(session.pid)
+  if (cwd !== '') session.paneCwd = cwd
+  if (sessions.get(session.id) !== session) return
+  sendState(session)
+}
+
 function killSession(id: string): void {
   const session = sessions.get(id)
   if (!session) return
   sessions.delete(id)
+  if (session.paneTimer !== null) clearTimeout(session.paneTimer)
   try {
     session.proc.kill()
   } catch {
@@ -120,7 +179,17 @@ export function registerPtyHandlers(): void {
     })
 
     const owner = event.sender
-    const session: PtySession = { id, proc, owner, pid: proc.pid, sent: null }
+    const session: PtySession = {
+      id,
+      proc,
+      owner,
+      pid: proc.pid,
+      sent: null,
+      paneCwd: '',
+      mux: false,
+      muxAt: 0,
+      paneTimer: null
+    }
     sessions.set(id, session)
 
     proc.onData((data) => {
@@ -131,6 +200,7 @@ export function registerPtyHandlers(): void {
 
     proc.onExit(({ exitCode, signal }) => {
       sessions.delete(id)
+      if (session.paneTimer !== null) clearTimeout(session.paneTimer)
       if (owner.isDestroyed()) return
       owner.send('pty:exit', { id, exitCode, signal } satisfies PtyExitEvent)
     })
@@ -166,11 +236,16 @@ export function registerPtyHandlers(): void {
 
   // A one-off read, still answered: it is what a pane asks when it wants the
   // truth rather than the last push (a reconnect, or a poll that stands in for a
-  // missed event).
-  ipcMain.handle('pty:state', (_event, id: string): PtyStateSnapshot => {
+  // missed event). A multiplexer's pane is asked now rather than served from the
+  // last answer the output settled with.
+  ipcMain.handle('pty:state', async (_event, id: string): Promise<PtyStateSnapshot> => {
     const session = sessions.get(id)
     if (!session) return { cwd: null, idle: false }
-    return snapshotOf(session.pid)
+    if (multiplexed(session)) {
+      const cwd = await paneCwdOf(session.pid)
+      if (cwd !== '') session.paneCwd = cwd
+    }
+    return snapshotOf(session)
   })
 }
 

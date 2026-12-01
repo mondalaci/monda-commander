@@ -163,8 +163,11 @@ the promises it starts for exactly this ordering.
 ### `pty:state` is Linux-only
 
 It reads `/proc/<pid>/cwd` for the cwd and `tpgid` in `/proc/<pid>/stat` to tell
-whether the shell is at a prompt. Elsewhere it reports `idle: false`, which
-disables injection rather than guessing.
+whether the shell is at a prompt. A shell that a multiplexer owns is asked of the
+multiplexer instead (see "The shell announces its state"), which is as Linux-only
+as the rest: tmux is found by the sockets in the user's socket directory and the
+client by the tty in `/proc`. Elsewhere it reports `idle: false`, which disables
+injection rather than guessing.
 
 ## Directory listing
 
@@ -3036,6 +3039,23 @@ has just joined has heard nothing. `useShell` applies a push and a poll through 
 same door, and the poll stays as the safety net — 300 ms locally, where a read is a
 pipe write, and 1 s across ssh.
 
+The read is the pty *child's* `/proc`, which is the shell's own directory only
+while the shell is what holds the terminal. A shell that runs a multiplexer — `tmux
+attach` from a login file, as a host's shell often does — hands the pty to the
+multiplexer's client, and that client's directory is the one tmux was started in
+and never moves, however much the shell in its pane `cd`s. So the state a pane
+follows would be frozen where the client started, which reads as "the panel never
+follows the shell". The client is detected (`tmux` in the process title, or a
+`tmux` child of the shell) and the pane's directory is asked of the multiplexer:
+its clients are listed through every socket in the user's tmux socket directory,
+the one whose `client_tty` is our pty is ours, and its `pane_current_path` is the
+answer. A process is not free, so the question is asked once the output settles
+(120 ms), not per chunk, and the detection is cached for 250 ms because a shell may
+start or leave a multiplexer at any prompt — a poll asks at once, since it is the
+safety net for a push that was missed. `src/main/multiplexer.ts` is the local half
+and `relay/pty.go`'s `paneCwdOf` the remote one; both fall back to the child's
+`/proc` directory when no client answers.
+
 ### The connect is a labelled, determinate wait
 
 A remote target's relay is installed on first connect (see "One protocol, three
@@ -3166,11 +3186,15 @@ and a privileged shell is the last thing to leave running with no tab to show it
 local shell has no daemon to live in and no replay buffer in main, so it too stays
 the workspace's own.
 
-`pty:state` cannot answer remotely, because `/proc/<pid>` belongs to the local
-ssh process and not the remote shell. A remote shell's cwd has to come from the
-remote side — OSC 7 from the prompt, or the relay reading its own `/proc` — and
-until it does, the panel ↔ shell sync stays off for a remote target rather than
-syncing to the wrong directory.
+`pty:state` cannot answer remotely from the app's side, because `/proc/<pid>`
+belongs to the local ssh process and not the remote shell: the remote side has to
+answer it, and the relay reads its own `/proc` for it. That read is the *child's*
+directory, though, so a shell that hands the pty to a multiplexer — `tmux attach`
+from a `.bashrc` — leaves the client's `/proc` pointing at the directory tmux was
+started in, wherever the shell in its pane has moved since; the relay asks tmux for
+its client's active pane instead (see "The shell announces its state"). Without an
+answer the panel ↔ shell sync stays off for a remote target rather than syncing to
+the wrong directory.
 
 ### Quick cd and the hide mode follow the connection
 

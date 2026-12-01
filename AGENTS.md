@@ -41,6 +41,10 @@ src/main/imageSize.ts    header-only image dimensions (PNG/JPEG+EXIF/GIF/BMP/ICO
 src/main/identity.ts     an entry's owner and group: uid/gid -> names from
                          /etc/passwd and /etc/group, read once and kept (the
                          number itself where nothing names the id)
+src/main/multiplexer.ts  the directory of a shell a multiplexer owns: whether
+                         the pty child is a tmux client, and the active pane's
+                         path from the client whose tty is our pty (its own
+                         /proc cwd never moves)
 src/main/videoCodec.ts   header-only codec sniff for ISOBMFF (mp4/m4v/mov)
 src/main/media.ts        mc-media scheme: ranged audio/video stream + live ffmpeg transcode
 src/main/pdf.ts          poppler-backed PDF pages: page count and every page's
@@ -265,6 +269,18 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   padding because `overflow: hidden` clips at the padding box.
 - **`pty:state` is Linux-only** (`/proc/<pid>/cwd`, `tpgid`); elsewhere it reports
   `idle: false`, which disables injection rather than guessing.
+- **A shell a multiplexer owns is asked of the multiplexer.** `bash` running
+  `tmux attach` (a host's login file often does it) hands the pty to tmux's client,
+  and that client's `/proc` cwd is where tmux started and never moves while the
+  pane's shell `cd`s — so the panel would sit still for ever. `main/multiplexer.ts`
+  and the relay's `paneCwdOf` detect the client (tmux in the process title, or a
+  tmux child) and take `pane_current_path` from the client whose `client_tty` is
+  our pty, listed through the sockets in the user's tmux socket directory. Asked
+  once the output settles (120ms), not per chunk, and the detection is cached 250ms
+  because a shell may start or leave one at any prompt (a poll asks at once, being
+  the safety net for a missed push); with no client answering, the child's `/proc`
+  directory stands. A daemon that predates this is replaced — `RELAY_VERSION`
+  covers a change in what an answer *means*, not only a new op.
 - **A `cd` typed at the prompt that did not take is said in the pane's notice.**
   The command line is the real shell, so the shell's own complaint lands a row
   above the prompt the collapsed strip shows — `Ctrl+O` is the only way to see it

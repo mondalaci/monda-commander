@@ -17,8 +17,10 @@ import (
 // The protocol version, which the app's RELAY_VERSION (src/main/relay/paths.ts)
 // has to equal: a remote running anything else answers `--version` with a number
 // the app does not accept and is replaced before the connection opens. Adding an
-// operation to the protocol is what bumps it.
-const relayVersion = 9
+// operation to the protocol is what bumps it — and so is a change in what an
+// existing answer means, since a stale daemon answering the old way would be
+// taken as current.
+const relayVersion = 10
 
 type HelloInfo struct {
 	Version      int    `json:"version"`

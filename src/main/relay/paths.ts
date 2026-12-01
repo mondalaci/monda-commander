@@ -6,9 +6,12 @@ import { app } from 'electron'
  * `relayVersion` in `relay/main.go` is the other half of the pair. A remote relay
  * whose `--version` answers anything else is replaced before the connection opens
  * (see deploy.ts), so a stale relay from an earlier build is never talked to with
- * a newer protocol; adding an operation to the protocol is what bumps it.
+ * a newer protocol; adding an operation to the protocol is what bumps it, and so
+ * is a change to what an existing answer means — a daemon that read `/proc` of a
+ * multiplexer's client, and so reported a directory that never moved, must not
+ * survive an app that asks the multiplexer instead.
  */
-export const RELAY_VERSION = 9
+export const RELAY_VERSION = 10
 
 /**
  * The relay binary's location. Root needs an absolute path (pkexec does not do a

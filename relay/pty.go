@@ -11,10 +11,13 @@ package main
 // "The connection is long-lived; the protocol is its guest".
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -32,6 +35,18 @@ const ptyScrollbackBytes = 256 * 1024
 // How long a session that has exited is kept after its end, so a client that
 // reconnects can still learn the exit and read the last of its output.
 const exitedSessionTTL = 10 * time.Minute
+
+// A multiplexer's pane directory is read by asking it, which costs a process, so
+// it is read once the output has settled (a command finished, a prompt came
+// back) rather than on every chunk of a long one.
+const paneCwdDelay = 120 * time.Millisecond
+
+// How long the question "is this a multiplexer client?" is trusted before it is
+// asked again, since the shell may start or leave one at any prompt.
+const muxCheckTTL = 250 * time.Millisecond
+
+// A tmux answer that takes longer than this is no answer at all.
+const tmuxTimeout = time.Second
 
 type PtySession struct {
 	id   string
@@ -53,6 +68,16 @@ type PtySession struct {
 	stateSent bool
 	sentCwd   string
 	sentIdle  bool
+
+	// A shell that runs a multiplexer — `tmux` in practice — leaves a client
+	// holding the pty, and the client's own /proc cwd stays where the
+	// multiplexer was started while the shell in its pane moves about. The
+	// pane's directory can only be asked of the multiplexer: paneCwd is its last
+	// answer, mux/muxAt cache whether this is a client at all. Guarded by mu.
+	paneCwd  string
+	mux      bool
+	muxAt    time.Time
+	muxTimer *time.Timer
 }
 
 var (
@@ -287,19 +312,104 @@ func killPty(id string) {
 	if session == nil {
 		return
 	}
+	session.mu.Lock()
+	if session.muxTimer != nil {
+		session.muxTimer.Stop()
+		session.muxTimer = nil
+	}
+	session.mu.Unlock()
 	_ = session.cmd.Process.Kill()
 	_ = session.ptmx.Close()
 }
 
 // ptyState reads the same /proc facts the local app reads: the shell's cwd and
 // whether it owns the terminal's foreground process group. The pty belongs to
-// the relay, so the pid is the relay's child, not a local ssh process.
+// the relay, so the pid is the relay's child, not a local ssh process — and when
+// that child is a multiplexer's client, the pane's directory is asked of the
+// multiplexer instead, because the client's own never moves.
 func ptyState(id string) (string, bool) {
 	session := findPty(id)
 	if session == nil {
 		return "", false
 	}
-	return stateOf(session)
+
+	session.mu.Lock()
+	cwd, idle, mux := currentState(session)
+	pid := 0
+	if session.cmd.Process != nil {
+		pid = session.cmd.Process.Pid
+	}
+	session.mu.Unlock()
+
+	// A client that asks wants the truth now, not the answer of the last time
+	// the output settled.
+	if mux && pid != 0 {
+		if fresh := paneCwdOf(pid); fresh != "" {
+			cwd = fresh
+			session.mu.Lock()
+			session.paneCwd = fresh
+			session.mu.Unlock()
+		}
+	}
+	return cwd, idle
+}
+
+// currentState is the /proc read with the multiplexer's answer preferred when
+// the child is a client of one. Called with the session's mu held.
+func currentState(session *PtySession) (string, bool, bool) {
+	cwd, idle := stateOf(session)
+	mux := multiplexed(session)
+	if mux && session.paneCwd != "" {
+		cwd = session.paneCwd
+	}
+	return cwd, idle, mux
+}
+
+// multiplexed answers whether the pty's child is a multiplexer's client, cached
+// for a moment because a shell may start one at any prompt, and leaving it is
+// what puts /proc's answer back in charge. Called with mu held.
+func multiplexed(session *PtySession) bool {
+	if session.cmd.Process == nil {
+		return false
+	}
+	if time.Since(session.muxAt) < muxCheckTTL {
+		return session.mux
+	}
+	session.muxAt = time.Now()
+	session.mux = isMuxClient(session.cmd.Process.Pid)
+	if !session.mux {
+		session.paneCwd = ""
+	}
+	return session.mux
+}
+
+// isMuxClient reports whether the process is a multiplexer's client, or is
+// running one: `bash` is the pty's child and `tmux attach` its child, and a
+// shell that execs the client is the client itself. tmux names itself in its
+// process title ("tmux: client"), so the name is a prefix rather than a word.
+func isMuxClient(pid int) bool {
+	if strings.HasPrefix(commOf(pid), "tmux") {
+		return true
+	}
+	children, err := os.ReadFile(fmt.Sprintf("/proc/%d/task/%d/children", pid, pid))
+	if err != nil {
+		return false
+	}
+	for _, field := range strings.Fields(string(children)) {
+		child, err := strconv.Atoi(field)
+		if err == nil && strings.HasPrefix(commOf(child), "tmux") {
+			return true
+		}
+	}
+	return false
+}
+
+func commOf(pid int) string {
+	comm, err := os.ReadFile(fmt.Sprintf("/proc/%d/comm", pid))
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(comm))
 }
 
 // stateOf is the read itself, for a session already in hand.
@@ -337,7 +447,18 @@ func stateOf(session *PtySession) (string, bool) {
 // that output left behind — the app's panel follows the shell without polling
 // across the network for it. The second return says whether anything was sent.
 func announceState(session *PtySession) bool {
-	cwd, idle := stateOf(session)
+	cwd, idle, mux := currentState(session)
+	changed := sendState(session, cwd, idle)
+	if mux {
+		schedulePaneCwd(session)
+	}
+	return changed
+}
+
+// sendState is the compare-and-send half, under mu. A detached session still
+// remembers what it last told, and attachPty resets that, so a client that has
+// just joined is told even though nothing moved.
+func sendState(session *PtySession, cwd string, idle bool) bool {
 	if session.stateSent && session.sentCwd == cwd && session.sentIdle == idle {
 		return false
 	}
@@ -355,6 +476,105 @@ func announceState(session *PtySession) bool {
 	return true
 }
 
+// schedulePaneCwd asks the multiplexer for its pane's directory once the output
+// settles, under mu. A chunk that keeps arriving pushes the read back, so a long
+// command costs one tmux process at its end, not one per chunk.
+func schedulePaneCwd(session *PtySession) {
+	if session.muxTimer != nil {
+		session.muxTimer.Stop()
+	}
+	session.muxTimer = time.AfterFunc(paneCwdDelay, func() { readPaneCwd(session) })
+}
+
+// readPaneCwd is the multiplexer's answer, delivered to the client as state.
+func readPaneCwd(session *PtySession) {
+	pid := 0
+	session.mu.Lock()
+	session.muxTimer = nil
+	if session.cmd.Process != nil {
+		pid = session.cmd.Process.Pid
+	}
+	session.mu.Unlock()
+
+	cwd := ""
+	if pid != 0 {
+		cwd = paneCwdOf(pid)
+	}
+
+	session.mu.Lock()
+	defer session.mu.Unlock()
+	if cwd != "" {
+		session.paneCwd = cwd
+	}
+	next, idle, _ := currentState(session)
+	sendState(session, next, idle)
+}
+
+// paneCwdOf asks the multiplexer whose client holds this pty for the directory
+// of that client's active pane. The client is found by the tty it was given —
+// our pty — and the server by the sockets in the tmux socket directory, since
+// more than one may exist.
+func paneCwdOf(pid int) string {
+	tty, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/0", pid))
+	if err != nil || !strings.HasPrefix(tty, "/dev/") {
+		return ""
+	}
+	binary, err := exec.LookPath("tmux")
+	if err != nil {
+		return ""
+	}
+	for _, socket := range tmuxSockets(pid) {
+		out, err := tmuxRead(binary, "-S", socket, "list-clients", "-F", "#{client_tty}\t#{pane_current_path}")
+		if err != nil {
+			continue
+		}
+		for _, line := range strings.Split(string(out), "\n") {
+			client, dir, found := strings.Cut(line, "\t")
+			if found && client == tty && dir != "" {
+				return dir
+			}
+		}
+	}
+	return ""
+}
+
+// tmuxSockets is where the servers of this user keep their sockets. A server is
+// started with the environment of whoever asked first, so TMUX_TMPDIR comes
+// from the shell's own rather than from the relay's.
+func tmuxSockets(pid int) []string {
+	dir := filepath.Join(tmuxTmpDir(pid), fmt.Sprintf("tmux-%d", os.Getuid()))
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return nil
+	}
+	sockets := make([]string, 0, len(entries))
+	for _, entry := range entries {
+		if entry.Type()&fs.ModeSocket == 0 {
+			continue
+		}
+		sockets = append(sockets, filepath.Join(dir, entry.Name()))
+	}
+	return sockets
+}
+
+func tmuxTmpDir(pid int) string {
+	environ, err := os.ReadFile(fmt.Sprintf("/proc/%d/environ", pid))
+	if err == nil {
+		for _, entry := range strings.Split(string(environ), "\x00") {
+			if value := strings.TrimPrefix(entry, "TMUX_TMPDIR="); value != entry && value != "" {
+				return value
+			}
+		}
+	}
+	return os.TempDir()
+}
+
+func tmuxRead(binary string, args ...string) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), tmuxTimeout)
+	defer cancel()
+	return exec.CommandContext(ctx, binary, args...).Output()
+}
+
 func killAllPtys() {
 	ptyMu.Lock()
 	sessions := make([]*PtySession, 0, len(ptyByID))
@@ -364,6 +584,12 @@ func killAllPtys() {
 	ptyByID = map[string]*PtySession{}
 	ptyMu.Unlock()
 	for _, session := range sessions {
+		session.mu.Lock()
+		if session.muxTimer != nil {
+			session.muxTimer.Stop()
+			session.muxTimer = nil
+		}
+		session.mu.Unlock()
 		_ = session.cmd.Process.Kill()
 		_ = session.ptmx.Close()
 	}
