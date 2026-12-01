@@ -3,6 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type * as MonacoApi from 'monaco-editor'
 import type { FileContent } from '@shared/types'
 import { languageFor, loadMonaco } from '@renderer/lib/monaco'
+import { highlightLanguage, SHIKI_THEME_ID } from '@renderer/lib/shiki'
 import { editorWrap, toggleEditorWrap } from '@renderer/composables/useEditorWrap'
 import { EDITOR_WRAP_OFF_TOOLTIP, EDITOR_WRAP_ON_TOOLTIP } from '@shared/editorWrap'
 import {
@@ -345,9 +346,17 @@ onMounted(async () => {
   const element = host.value
   if (!element) return
 
+  // The language is the file's name (and, failing that, its shebang), and Shiki
+  // has to have that language's grammar before the model is made — otherwise the
+  // first paint is plain text and the colours arrive a moment later. A language
+  // Shiki does not have simply keeps Monaco's own tokenizer.
+  const language = languageFor(monaco, props.content.path, props.content.text)
+  await highlightLanguage(monaco, language)
+  if (disposed) return
+
   model = monaco.editor.createModel(
     props.content.text,
-    languageFor(monaco, props.content.path, props.content.text),
+    language,
     monaco.Uri.file(props.content.path)
   )
 
@@ -357,7 +366,7 @@ onMounted(async () => {
     // only persistence is an explicit Ctrl+S through fs:write.
     readOnly: !editable.value,
     domReadOnly: !editable.value,
-    theme: 'vs-dark',
+    theme: SHIKI_THEME_ID,
     automaticLayout: true,
     fontFamily: monoFontStack(),
     fontSize: 12,

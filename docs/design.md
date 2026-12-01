@@ -1919,6 +1919,18 @@ own labels and ignore the click handlers a diagram can carry. A diagram that wil
 not parse is a syntax error in the reader's own source, so it is shown as that
 source with a note — a document is not made unreadable by one broken fence.
 
+A **code fence** gets the same highlighter the editor does. Marked leaves
+`pre > code.language-x` exactly as the author wrote it, which renders as one flat
+colour — bad in a viewer that colours the same language properly two keystrokes
+away. `colourFences` asks `highlightCode` (`lib/shiki.ts`) for the fence's
+language, and the block keeps the card the markdown styles already give it because
+Shiki is asked for `structure: 'inline'` — inline colours, no wrapper `<pre>` of its
+own, no background. A fence nothing knows (```nonsense) stays plain rather than
+borrowing a neighbour's colours, and the grammar arrives as a lazy chunk exactly as
+it does for a file. The HTML is generated from the fence's *escaped* text, so it
+goes in as markup the way `drawFences` mounts a diagram, not as document content
+DOMPurify was there to judge.
+
 A markdown document's **front matter** is the one part of the file that is not
 prose, and treating it as prose is exactly what the format punishes: an opening
 `---` is also a setext heading underline, so a blog post's `date:` and `title:`
@@ -2615,9 +2627,75 @@ its absence how a distribution ships it (`/etc/profile`, `/etc/zsh/zshrc`), and
 which name belongs to which shell is read from GitHub's Linguist, the reference
 list for it. The shebang side follows `/usr/bin/env` past its own options and the
 `VAR=value` assignments it accepts, so `#!/usr/bin/env VAR=x python3` is python too.
-What neither table can help with is a language Monaco ships no tokenizer for at all
-— TOML, Makefile, vim — which is a limit of the grammar set, not of the guess: a
-Cargo.toml stays plaintext rather than borrow the ini tokenizer's colours.
+
+### Shiki is the highlighter
+
+**The grammar set is Shiki's, not Monaco's.** Monaco ships 81 hand-written Monarch
+grammars — no TOML, no Makefile, no CMake, no Nix, no Vue, no Haskell — and its own
+TextMate-based colouring lives in the extensions of VS Code, which Monaco does not
+have. Shiki runs those TextMate grammars (the ones VS Code itself uses) over ~200
+languages, and its `languages.setTokensProvider` integration point is the same one
+Monarch uses, so it *replaces* Monaco's tokenizer for a language rather than sitting
+beside it. `lib/shiki.ts` is the only module that knows Shiki exists.
+
+**The name tables above decide the language id, and Shiki colours it.** A file's
+name still resolves through Monaco's registry and the curated table, and
+`installShiki` adds the formats Monaco has never had (TOML, Makefile, CMake, Nix,
+Vue, Svelte, Zig, Haskell, Erlang, Groovy, vimrc, nginx.conf, `.env`, Jinja, …) with
+their extensions and filenames, so `languageFor` needs no second resolver. Seven
+Monaco ids Shiki spells differently are mapped (`dockerfile` → `docker`, `shell` →
+its `shellscript`, `proto` → `protobuf`, `msdax` → `dax`, `sol`, `mysql`/`pgsql`/
+`redshift` → `sql`, `restructuredtext` → `rst`, `systemverilog` →
+`system-verilog`); a Monaco id Shiki has no grammar for (`cameligo`, `qsharp`,
+`redis`, `st` and a dozen esoteric others) loads nothing and keeps Monaco's own
+tokenizer.
+
+**The JavaScript regex engine, not Oniguruma.** TextMate grammars are written for
+Oniguruma, which Shiki can run as WebAssembly — but compiling wasm needs
+`wasm-unsafe-eval` in `script-src`, and the renderer's CSP is deliberately
+`'self'`. Shiki's JavaScript engine transpiles the same grammars to native
+`RegExp` at load instead: no wasm, no CSP change, and every built-in grammar is
+supported on it. Speed is not the argument in either direction — measured on a
+193-line file, Shiki's JS engine tokenized in 0.6 ms and Oniguruma in 1.1 ms, and
+Monarch is in the same range.
+
+**The theme is `dark-plus` — VS Code's own dark theme — inherited over `vs-dark`.**
+The mapping is `@shikijs/monaco`'s `textmateThemeToMonacoTheme`, with one change:
+`inherit: true`. Without it Monaco drops `vs-dark` for good, and every language left
+on Monarch's tokenizer goes grey; with it, the two palettes coexist because they
+*are* the same VS Code dark family, and `dark-plus` is exactly what `vs-dark`
+approximates, so nothing about the editor's look moves. `installShiki` defines a
+`vs-dark` stand-in for the theme id before its first await, so an editor can never
+ask for a theme that does not exist.
+
+**Colours cross the bridge as scopes.** Shiki hands back a token's *colour index*,
+which Monaco cannot take; the provider maps each colour and font style back to the
+theme rule that carries it (first rule wins) and gives Monaco that scope name. The
+round trip is colour-exact by construction but scope-lossy — a TOML string comes
+back as `markup.deleted`, because Dark+ gives both the same colour — which is
+irrelevant to a viewer that only paints, and is what `@shikijs/monaco`'s
+`shikiToMonaco` does too. That package's function is not called as-is: it registers
+a provider for *every* loaded language on every call and patches
+`monaco.editor.create`/`setTheme` to install itself, which is wrong for a page that
+loads grammars as files arrive (and cannot carry the Monaco/Shiki id mismatch), so
+`lib/shiki.ts` writes the provider out — thirty lines, with the package's mapping
+helpers.
+
+**One grammar chunk per language, fetched on demand.** `lib/shikiLanguages.ts` is a
+generated table of 360 dynamic imports (Shiki ships a module for every name its
+grammars answer to: `js` beside `javascript`, `py`, `sh`, `yml`, `dockerfile`,
+`makefile`), so the bundler emits a chunk each and nothing is fetched until a file
+or a fence asks for it. A module carries the grammars its language embeds and
+itself last (`vue` brings HTML, CSS, JSON and TypeScript), and the id Shiki
+registers under is that last grammar's name — which is how `dockerfile` loads
+`docker`. Shiki itself is imported dynamically inside `loadShiki`, so the module's
+own chunk is a thin wrapper and the engine, core and theme land beside Monaco's
+chunk rather than in the renderer's startup chunk.
+
+**A failure to start is a degraded viewer, not a broken one.** Every entry point is
+caught: a grammar that will not import leaves that language on Monarch's tokenizer,
+an editor whose theme was never upgraded gets the `vs-dark` stand-in, and a fence
+nothing knows stays plain.
 
 ## The terminal
 

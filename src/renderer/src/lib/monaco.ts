@@ -4,6 +4,7 @@ import cssWorker from 'monaco-editor/languages/features/css/css.worker?worker'
 import htmlWorker from 'monaco-editor/languages/features/html/html.worker?worker'
 import jsonWorker from 'monaco-editor/languages/features/json/json.worker?worker'
 import tsWorker from 'monaco-editor/languages/features/typescript/ts.worker?worker'
+import { installShiki } from '@renderer/lib/shiki'
 
 let pending: Promise<typeof MonacoApi> | null = null
 
@@ -20,11 +21,14 @@ let pending: Promise<typeof MonacoApi> | null = null
  * (the internal URLs point into `node_modules` and would not survive the
  * build). It must be installed before the first editor is created, which is why
  * it is set as part of resolving the import.
+ *
+ * The module is handed out only once Shiki has been installed into it, so the
+ * first viewer can name a theme and a language and find both there.
  */
 export function loadMonaco(): Promise<typeof MonacoApi> {
   if (pending) return pending
 
-  pending = import('monaco-editor').then((monaco) => {
+  pending = import('monaco-editor').then(async (monaco) => {
     const environment = {
       getWorker(_moduleId: string, label: string): Worker {
         switch (label) {
@@ -47,6 +51,13 @@ export function loadMonaco(): Promise<typeof MonacoApi> {
       }
     }
     ;(self as unknown as { MonacoEnvironment: typeof environment }).MonacoEnvironment = environment
+    // The highlighter: Shiki's theme, and the languages Monaco has never had. A
+    // Shiki that will not start is not an editor that will not open — the viewer
+    // falls back to Monaco's own tokenizers and `vs-dark` rather than refusing
+    // the file.
+    await installShiki(monaco).catch((error: unknown) => {
+      console.error('Shiki did not start; the viewer falls back to Monaco', error)
+    })
     return monaco
   })
 
@@ -355,6 +366,10 @@ function languageForShebang(monaco: typeof MonacoApi, text: string): string | nu
  * whose first line states its language outright. Since the viewer is handed the
  * file's text anyway, that line costs nothing to read, and this can only add
  * colour.
+ *
+ * The id it answers with is a *Monaco* language id, because that is what the
+ * editor takes; which grammar colours it is `lib/shiki.ts`'s business, and a
+ * language Shiki has no grammar for keeps Monaco's own tokenizer.
  */
 export function languageFor(
   monaco: typeof MonacoApi,

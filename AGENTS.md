@@ -170,6 +170,10 @@ src/renderer/src/lib/model.ts         three.js loaders: a model's bytes -> one s
                                       object (mesh formats), with the neutral
                                       material a bare STL/PLY is shaded in
 src/renderer/src/lib/monaco.ts        lazy monaco import + worker wiring + language
+src/renderer/src/lib/shiki.ts         the highlighter: Shiki's theme, the Monaco
+                                      bridge, and one grammar at a time
+src/renderer/src/lib/shikiLanguages.ts  generated: a lazy grammar import per Shiki
+                                      language
 src/renderer/src/lib/fileIcon.ts      per-entry icon: name/extension -> 24x24 svg
                                       (FILENAME_ICONS, EXTENSION_ICONS, fallback text)
 src/renderer/src/lib/gitMark.ts       git status -> per-row marks, folder roll-ups,
@@ -1099,6 +1103,14 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   two bounded edges and a drag pans both ways. The SVG's own
   `width`/`height`/`max-width` are discarded in favour of its viewBox, so the
   zoom is a true proportion of the drawing.
+- **A code fence is coloured by the same highlighter the viewer uses.** Marked
+  leaves `pre > code.language-x` flat; `colourFences` in `MarkdownViewer.vue` asks
+  `highlightCode` (`lib/shiki.ts`) for the fence's language and swaps in Shiki's
+  inline-colour HTML — the block keeps the card the markdown styles give it. Run
+  after the mermaid fences (whose `<pre>` is gone by then), awaited before `ready`,
+  and skipped for a fence nothing knows, which stays plain rather than borrowing a
+  neighbour's colours. The HTML is generated from escaped text, not document
+  content, so it goes in as markup the way `drawFences` mounts a diagram.
 - **A document's own references are resolved by `shared/doc.ts`.** A relative
   image is read through the pane's target (`fs:read-image`) and handed to the
   `<img>` as a `data:` URL — inside an archive too — so a screenshot beside the
@@ -1254,6 +1266,15 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   name matches as a whole name, a dotted tail (`bash.bashrc`) or a bare head
   (`Dockerfile.dev`), and `/usr/bin/env` is followed past its options and
   `VAR=value` assignments.
+- **Shiki is the highlighter** (`lib/shiki.ts`): the TextMate grammars VS Code uses,
+  ~200 languages, installed over Monaco with `setTokensProvider` — the same door
+  Monarch uses — so a language with a Shiki grammar is coloured by Shiki and one
+  without keeps Monaco's tokenizer. The JavaScript regex engine is deliberate
+  (Oniguruma is WebAssembly, and the CSP has no `wasm-unsafe-eval`), `dark-plus` is
+  the theme and it **inherits** `vs-dark` so the leftover Monarch languages stay
+  coloured, and the grammars are one lazy chunk each (`lib/shikiLanguages.ts`, a
+  generated table). Fence highlighting in the document viewer is the same
+  highlighter (`highlightCode`).
 - **The changed-line view is diffed in the renderer and shown interleaved**,
   against a HEAD baseline main reads (`git:file-base`, `git show HEAD:<rel>`):
   `lib/diff.ts` is a plain LCS over the two files' lines with the common

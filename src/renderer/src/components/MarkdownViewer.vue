@@ -4,6 +4,7 @@ import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { FAILSAFE_SCHEMA, load as loadYaml } from 'js-yaml'
 import { injectTargetApi } from '@renderer/lib/targetContext'
+import { highlightCode } from '@renderer/lib/shiki'
 import { archiveDisplay } from '@shared/archive'
 import { resolveDocRef, splitFrontMatter, type DocFormat, type FrontMatter } from '@shared/doc'
 
@@ -454,6 +455,30 @@ async function drawFences(host: HTMLElement, token: number): Promise<void> {
 }
 
 /**
+ * Code fences. Marked leaves `pre > code.language-x` exactly as the author wrote
+ * it, which reads as one flat colour; Shiki colours the block in the language
+ * the fence names, in the same grammar set the viewer's editor uses. Run after
+ * the mermaid fences, whose `<pre>` is gone by then, and skipped for a fence
+ * nothing knows — a block in an invented language stays plain rather than
+ * borrowing another's colours.
+ *
+ * The HTML is Shiki's own, built from escaped text, so it goes in as markup: it
+ * is the same kind of generated output `drawFences` mounts, not document content
+ * that DOMPurify was there to judge.
+ */
+async function colourFences(host: HTMLElement, token: number): Promise<void> {
+  const blocks = Array.from(host.querySelectorAll<HTMLElement>('pre > code[class*="language-"]'))
+  for (const code of blocks) {
+    const fence = /language-([^\s]+)/.exec(code.className)?.[1]
+    if (fence === undefined) continue
+    const html = await highlightCode(code.textContent ?? '', fence)
+    if (token !== renderToken) return
+    if (html === null) continue
+    code.innerHTML = html
+  }
+}
+
+/**
  * Resolve a document's own images through the pane's target, so a relative
  * `![shot](img/shot.png)` shows the picture beside the file (inside an archive
  * too, where main reads the entry) rather than a broken box. Anything the app
@@ -757,6 +782,8 @@ async function render(): Promise<void> {
       await resolveImages(host, token)
       if (token !== renderToken) return
       await drawFences(host, token)
+      if (token !== renderToken) return
+      await colourFences(host, token)
     }
   } catch (error) {
     if (token !== renderToken) return
