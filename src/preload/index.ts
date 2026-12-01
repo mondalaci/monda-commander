@@ -48,6 +48,8 @@ const api: McApi = {
     read: (target: string): Promise<Result<FileContent>> => ipcRenderer.invoke('fs:read', target),
     readImage: (target: string): Promise<Result<ImagePreview>> =>
       ipcRenderer.invoke('fs:read-image', target),
+    docImage: (url: string): Promise<Result<ImagePreview>> =>
+      ipcRenderer.invoke('fs:doc-image', url),
     imageSize: (target: string): Promise<PixelSize | null> =>
       ipcRenderer.invoke('fs:image-size', target),
     thumbnail: (target: string, max: number): Promise<Result<ImagePreview>> =>

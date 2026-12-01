@@ -27,6 +27,7 @@ import {
   registerMediaScheme
 } from './media'
 import { killAllThumbnails, registerThumbnailHandlers } from './thumbnail'
+import { registerDocImageHandlers } from './docImage'
 
 // The hardware video decoder hands its frames to the compositor as DMA-BUFs,
 // and a Linux session that cannot import those (a VM, a driver without a working
@@ -111,6 +112,7 @@ registerPdfHandlers()
 registerPdfViewHandlers()
 registerModelHandlers()
 registerThumbnailHandlers()
+registerDocImageHandlers()
 
 const gotLock = app.requestSingleInstanceLock()
 if (!gotLock) {

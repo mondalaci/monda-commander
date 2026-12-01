@@ -116,6 +116,9 @@ function remoteFs(target: Target): McFsApi {
         data: { dataUrl: `data:${meta.mime ?? 'application/octet-stream'};base64,${base64}` } satisfies ImagePreview
       }
     },
+    // A picture a document names by URL is not on the target's disk, so main
+    // fetches it here, as it does for a local pane.
+    docImage: (url) => window.mc.fs.docImage(url),
     imageSize: async (path) => {
       const response = await request(id, 'fs:imageSize', { path })
       return response.ok ? ((response.data as PixelSize | null) ?? null) : null

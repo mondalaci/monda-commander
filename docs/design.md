@@ -1960,9 +1960,15 @@ References inside a document are the document's own, not the pane's: a relative
 `shot.png` belongs beside the markdown file, in an archive entry as much as on
 disk, which is what `resolveDocRef` in `shared/doc.ts` answers for both shapes of
 path. An image is read through the target's `fs:read-image` (so it travels the
-same road as any other picture) and swapped in as a `data:` URL; an absolute URL
-is left alone rather than fetched, because the renderer's CSP is the app's and a
-document should not be able to widen it. Headings get GitHub-style slugs so a
+same road as any other picture) and swapped in as a `data:` URL. A picture
+addressed by URL (`![shot](https://…)`) is not handed to the `<img>` as it stands,
+because the renderer's CSP is the app's and a document should not be able to widen
+it — but main is not under that policy, so `fs:doc-image` (`src/main/docImage.ts`)
+fetches it there: `http:` and `https:` only, timed, capped at 16 MiB and shrunk
+past 2 MiB, cached by URL so a live document's keystrokes do not re-download a
+screenshot. The display does not wait for one — a reveal must not be held hostage
+by someone else's server — so the box shows its alt text until the picture lands.
+Headings get GitHub-style slugs so a
 table of contents written as `#anchors` works; a page link goes to the system's
 browser through `fs:open-external`, which accepts only `http`, `https` and
 `mailto` — a document must not be able to make the app launch an arbitrary local

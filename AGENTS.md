@@ -85,6 +85,9 @@ src/main/model.ts        the model reader (pure: no Electron except the two IPC
                          document (STEP/IGES/.fcstd) meshed to STL through FreeCAD
                          (MC_FREECAD), probed once and cached; fs:read-model,
                          fs:can-render-model
+src/main/docImage.ts     a picture a document addresses by URL: fetched by main
+                         (the renderer's CSP has no img-src for the web), timed,
+                         capped, shrunk and cached; fs:doc-image
 src/preload/index.ts     contextBridge -> window.mc (implements McApi)
 src/shared/types.ts      DirEntry/DirListing/Result/ImagePreview/PixelSize/Pty* types
 src/shared/api.ts        McApi interface (the preload contract)
@@ -1130,7 +1133,12 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **A document's own references are resolved by `shared/doc.ts`.** A relative
   image is read through the pane's target (`fs:read-image`) and handed to the
   `<img>` as a `data:` URL — inside an archive too — so a screenshot beside the
-  file shows; an absolute URL or a missing sibling is left as its alt text. A
+  file shows; a missing sibling is left as its alt text. A picture the document
+  addresses by URL is fetched by **main** instead (`fs:doc-image`,
+  `src/main/docImage.ts`), because the renderer's CSP has no `img-src` for the
+  web and a document must not be able to widen it: `http:`/`https:` only, timed,
+  capped at 16 MiB and shrunk past 2 MiB, cached by URL, and never waited for —
+  the display reveals with the alt text and the picture fills in when it lands. A
   `#fragment` scrolls to the heading (headings are given GitHub-style slugs), a
   page goes to the system's browser through `fs:open-external` (only
   `http`/`https`/`mailto` are accepted), and a relative link is followed **in the

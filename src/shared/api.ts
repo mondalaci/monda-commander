@@ -72,6 +72,15 @@ export interface McFsApi {
    */
   readImage(target: string): Promise<Result<ImagePreview>>
   /**
+   * A picture a document addresses by URL — `![shot](https://…)` — as a `data:`
+   * URL, for the same reason a picture beside the document is read that way: the
+   * renderer's CSP has no `img-src` for the web, so a document must not be able
+   * to widen it. Only `http:` and `https:` are fetched, by main, timed, capped
+   * and cached. Read on the local machine whatever the pane's target is: the
+   * picture is not on the target's disk.
+   */
+  docImage(url: string): Promise<Result<ImagePreview>>
+  /**
    * The pixel dimensions in an image's header, read without decoding it, so a
    * pane can reserve a preview of the right shape before reading the image
    * itself. Null when the target is not a previewable image, or when its header

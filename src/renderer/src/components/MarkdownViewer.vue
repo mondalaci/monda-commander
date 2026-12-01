@@ -479,10 +479,28 @@ async function colourFences(host: HTMLElement, token: number): Promise<void> {
 }
 
 /**
+ * The URL an image reference names on the web, or null when it names a file
+ * beside the document. A protocol-relative `//host/pic.png` is a page's address
+ * too, and is taken as `https:` — what a browser would do with it from a
+ * document that is not itself served over the web.
+ */
+function remoteImageUrl(reference: string): string | null {
+  const raw = reference.trim()
+  if (/^https?:\/\//i.test(raw)) return raw
+  if (raw.startsWith('//')) return `https:${raw}`
+  return null
+}
+
+/**
  * Resolve a document's own images through the pane's target, so a relative
  * `![shot](img/shot.png)` shows the picture beside the file (inside an archive
  * too, where main reads the entry) rather than a broken box. Anything the app
- * cannot read — an absolute URL, a missing file — is left as its alt text.
+ * cannot read — a missing file — is left as its alt text.
+ *
+ * A picture addressed by URL is fetched by main instead, because the renderer's
+ * CSP deliberately has no `img-src` for the web. It is *not* waited for: the
+ * display must not hold its reveal on someone else's server, so the box shows
+ * its alt text until the picture lands.
  */
 async function resolveImages(host: HTMLElement, token: number): Promise<void> {
   const images = Array.from(host.querySelectorAll('img'))
@@ -490,6 +508,16 @@ async function resolveImages(host: HTMLElement, token: number): Promise<void> {
     images.map(async (image) => {
       const source = image.getAttribute('src')
       if (source === null || source.startsWith('data:')) return
+
+      const remote = remoteImageUrl(source)
+      if (remote !== null) {
+        // Taken off the element at once: left as written, the renderer would try
+        // to load it itself and only be refused by the policy.
+        image.removeAttribute('src')
+        void showRemoteImage(image, remote, token)
+        return
+      }
+
       const resolved = resolveDocRef(props.path, source)
       if (resolved === null) {
         image.removeAttribute('src')
@@ -511,6 +539,27 @@ async function resolveImages(host: HTMLElement, token: number): Promise<void> {
       }
     })
   )
+}
+
+/**
+ * Put a picture main fetched for a document into its `<img>`. The URL is the
+ * cache's key as much as a path is, so a re-typeset document — every keystroke
+ * of a live one — asks main again but does not pay the network again.
+ */
+async function showRemoteImage(
+  image: HTMLImageElement,
+  url: string,
+  token: number
+): Promise<void> {
+  let dataUrl = imageCache.get(url)
+  if (dataUrl === undefined) {
+    const result = await api.fs.docImage(url)
+    dataUrl = result.ok ? result.data.dataUrl : null
+    remember(imageCache, url, dataUrl, IMAGE_CACHE_MAX)
+  }
+  if (token !== renderToken) return
+  if (dataUrl !== null) image.src = dataUrl
+  else image.classList.add('md-image-missing')
 }
 
 /** GitHub's heading slug: lower case, words joined by dashes, punctuation gone. */
