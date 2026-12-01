@@ -6,6 +6,7 @@ import type {
   PtyDataEvent,
   PtyExitEvent,
   PtySpawnOptions,
+  PtyStateEvent,
   PtyStateSnapshot
 } from '@shared/types'
 
@@ -14,6 +15,12 @@ interface PtySession {
   proc: pty.IPty
   owner: WebContents
   pid: number
+  /**
+   * The cwd/prompt state the view was last told, so a chunk of output that
+   * changes neither says nothing. A push is what lets the panel follow the shell
+   * without a poll, and a remote poll is a round trip per tick.
+   */
+  sent: PtyStateSnapshot | null
 }
 
 const sessions = new Map<string, PtySession>()
@@ -64,6 +71,24 @@ function isShellAtPrompt(pid: number): boolean {
   }
 }
 
+function snapshotOf(pid: number): PtyStateSnapshot {
+  return { cwd: readProcessCwd(pid), idle: isShellAtPrompt(pid) }
+}
+
+/**
+ * Tell the view where the shell is and whether it is at a prompt, if that is
+ * news to it. Called after output is delivered (and once when the shell starts),
+ * so what the view hears of is the state the output left behind.
+ */
+function announceState(session: PtySession): void {
+  if (session.owner.isDestroyed()) return
+  const next = snapshotOf(session.pid)
+  const sent = session.sent
+  if (sent !== null && sent.cwd === next.cwd && sent.idle === next.idle) return
+  session.sent = next
+  session.owner.send('pty:state', { id: session.id, ...next } satisfies PtyStateEvent)
+}
+
 function killSession(id: string): void {
   const session = sessions.get(id)
   if (!session) return
@@ -95,11 +120,13 @@ export function registerPtyHandlers(): void {
     })
 
     const owner = event.sender
-    sessions.set(id, { id, proc, owner, pid: proc.pid })
+    const session: PtySession = { id, proc, owner, pid: proc.pid, sent: null }
+    sessions.set(id, session)
 
     proc.onData((data) => {
       if (owner.isDestroyed()) return
       owner.send('pty:data', { id, data } satisfies PtyDataEvent)
+      announceState(session)
     })
 
     proc.onExit(({ exitCode, signal }) => {
@@ -107,6 +134,10 @@ export function registerPtyHandlers(): void {
       if (owner.isDestroyed()) return
       owner.send('pty:exit', { id, exitCode, signal } satisfies PtyExitEvent)
     })
+
+    // The shell is announced before it has printed anything, so the panel knows
+    // where it starts and that it is at a prompt without waiting for a poll.
+    announceState(session)
 
     owner.once('destroyed', () => killSessionsFor(owner))
   })
@@ -133,13 +164,13 @@ export function registerPtyHandlers(): void {
 
   ipcMain.on('pty:kill', (_event, id: string) => killSession(id))
 
+  // A one-off read, still answered: it is what a pane asks when it wants the
+  // truth rather than the last push (a reconnect, or a poll that stands in for a
+  // missed event).
   ipcMain.handle('pty:state', (_event, id: string): PtyStateSnapshot => {
     const session = sessions.get(id)
     if (!session) return { cwd: null, idle: false }
-    return {
-      cwd: readProcessCwd(session.pid),
-      idle: isShellAtPrompt(session.pid)
-    }
+    return snapshotOf(session.pid)
   })
 }
 

@@ -2,7 +2,9 @@ import { spawn } from 'node:child_process'
 import { existsSync, readFileSync } from 'node:fs'
 import type { RelayProgress } from '@shared/api'
 import type { Target } from '@shared/target'
+import { PermanentRelayError } from './errors'
 import { RELAY_VERSION, relayBinaryPath } from './paths'
+import { sshArgs } from './ssh'
 
 /**
  * A remote target is only useful if its relay is there and the same version as
@@ -10,6 +12,14 @@ import { RELAY_VERSION, relayBinaryPath } from './paths'
  * and checks the installed relay's `--version`, and a mismatch or a missing file
  * uploads the built binary to `~/.monda/monda-relay` before the real connection
  * opens.
+ *
+ * This is the *slow* path, and it is deliberately off the common one. A daemon
+ * that is already running tells the connection its own version in its `hello`
+ * answer, so a host that is up to date costs no bootstrap at all (see
+ * `registry.launch`); this runs when that answer is missing or stale, which is
+ * exactly when an ssh of its own is needed. It is still one invocation for both
+ * questions rather than one each, and every invocation shares the one
+ * authenticated connection (see `ssh.ts`).
  *
  * A failure is never hidden: an unreachable host, a refused key or a read-only
  * home comes back as the ssh error, which the pane shows, rather than as a
@@ -21,36 +31,37 @@ import { RELAY_VERSION, relayBinaryPath } from './paths'
  * noise and "Permission denied, please try again." several times before the line
  * that actually says why, so the raw stderr is a mouthful; this names the cause in
  * a few words.
+ *
+ * `sshFailureReason` is the same reading with "did ssh itself fail?" as the
+ * question, for a caller that has to decide whether a second attempt is worth
+ * making: an unreachable host or a refused key will not become reachable by
+ * asking again, while a missing relay binary will.
  */
+const FAILURES: ReadonlyArray<readonly [RegExp, string]> = [
+  [/permission denied/i, 'Permission denied — the key was rejected'],
+  [/could not resolve hostname/i, 'Could not resolve the hostname'],
+  [/connection refused/i, 'Connection refused'],
+  [/host key verification failed/i, 'Host key verification failed'],
+  [/timed out|timeout/i, 'Timed out']
+]
+
+export function sshFailureReason(stderr: string): string | null {
+  for (const [pattern, reason] of FAILURES) {
+    if (pattern.test(stderr)) return reason
+  }
+  return null
+}
+
 function sshReason(stderr: string): string {
   const text = stderr.replace(/\s+/g, ' ').trim()
-  if (/permission denied/i.test(text)) return 'Permission denied — the key was rejected'
-  if (/could not resolve hostname/i.test(text)) return 'Could not resolve the hostname'
-  if (/connection refused/i.test(text)) return 'Connection refused'
-  if (/host key verification failed/i.test(text)) return 'Host key verification failed'
-  if (/timed out|timeout/i.test(text)) return 'Timed out'
+  const failure = sshFailureReason(text)
+  if (failure !== null) return failure
   if (text === '') return 'ssh failed'
   return text.length > 160 ? `${text.slice(0, 160)}…` : text
 }
 
 function quote(value: string): string {
   return "'" + value.replaceAll("'", "'\\''") + "'"
-}
-
-function sshArgs(target: Target, command: string): string[] {
-  const port = target.port ? ['-p', String(target.port)] : []
-  return [
-    '-T',
-    '-o',
-    'ConnectTimeout=10',
-    '-o',
-    'ServerAliveInterval=15',
-    '-o',
-    'ServerAliveCountMax=3',
-    ...port,
-    `${target.user}@${target.host}`,
-    command
-  ]
 }
 
 interface SshResult {
@@ -77,29 +88,134 @@ function sshRun(target: Target, command: string, stdin?: Buffer): Promise<SshRes
   })
 }
 
+/**
+ * Where the relay lives on the host. An absolute `relayPath` is used as it is;
+ * anything else — including a bare `~/.monda/monda-relay` — is placed under the
+ * home directory the host reported, because the app cannot assume the path a
+ * remote shell would expand.
+ */
+function remotePathFor(target: Target, home: string): string {
+  const given = target.relayPath?.trim()
+  if (given && given.startsWith('/')) return given
+  return `${home}/.monda/monda-relay`
+}
+
+/**
+ * The marker that makes the answer readable: ssh's stdout on a login shell is
+ * the shell's, and a profile that prints something of its own would otherwise
+ * read as the home directory. Everything before the marker is ignored, and a
+ * missing marker is a failure to reach the host rather than an empty `$HOME`.
+ */
+const HOME_MARKER = 'monda-home '
+
+/**
+ * The one bootstrap command: it answers both questions in a single round trip,
+ * then hands the rest of the channel to the relay's `--version`. A relay that is
+ * missing, not executable or too old answers with no version line (and a
+ * non-zero code for the first two), which is what says to install it.
+ */
+function probeCommand(target: Target): string {
+  const given = target.relayPath?.trim()
+  const binary =
+    given && given.startsWith('/') ? quote(given) : '"$HOME/.monda/monda-relay"'
+  return `printf '${HOME_MARKER}%s\\n' "$HOME"; exec ${binary} --version`
+}
+
+/** The protocol a locally run relay answers with, or null when it cannot say. */
+function askVersion(binary: string): Promise<number | null> {
+  return new Promise((resolve) => {
+    let output = ''
+    let settled = false
+    let timer: ReturnType<typeof setTimeout> | undefined
+    const child = spawn(binary, ['--version'], { stdio: ['ignore', 'pipe', 'ignore'] })
+    const finish = (version: number | null): void => {
+      if (settled) return
+      settled = true
+      if (timer !== undefined) clearTimeout(timer)
+      resolve(version)
+    }
+    timer = setTimeout(() => {
+      child.kill()
+      finish(null)
+    }, 3000)
+    child.stdout?.on('data', (chunk: Buffer) => (output += chunk.toString()))
+    child.on('error', () => finish(null))
+    child.on('close', () => {
+      const match = /version (\d+)/.exec(output)
+      finish(match ? Number(match[1]) : null)
+    })
+  })
+}
+
+let bundledVersion: number | null | undefined
+
+/**
+ * The protocol the relay binary *this app would upload* speaks — asked of the
+ * binary itself rather than assumed from `RELAY_VERSION`, because the two can
+ * disagree: the constant is compiled into main, the binary is a file that a
+ * version bump has to rebuild (`npm run build:relay`) and a package has to carry.
+ * Uploading one that answers an older number never comes up, so it is checked
+ * here, before an ssh is spent and 4 MB are written to the host. Memoized: the
+ * file does not change under a running app.
+ *
+ * Null means the binary would not answer at all — a platform that cannot execute
+ * it, a broken build — and the bootstrap carries on, because the ssh probe below
+ * reports that in the host's own words.
+ */
+export async function bundledRelayVersion(): Promise<number | null> {
+  if (bundledVersion !== undefined) return bundledVersion
+  const binary = relayBinaryPath()
+  bundledVersion = existsSync(binary) ? await askVersion(binary) : null
+  return bundledVersion
+}
+
+function homeFrom(stdout: string): string | null {
+  for (const line of stdout.split('\n')) {
+    if (line.startsWith(HOME_MARKER)) {
+      const home = line.slice(HOME_MARKER.length).trim()
+      return home === '' ? null : home
+    }
+  }
+  return null
+}
+
+/**
+ * Refuse a relay binary this build cannot use, before it is launched or shipped.
+ *
+ * Asked of every target, local root included: a binary that answers another
+ * protocol is the app's own fault and works nowhere, and it is cheaper to say so
+ * than to launch it over pkexec, or upload it to a host and ask it again.
+ */
+export async function assertBundledRelay(): Promise<void> {
+  if (!existsSync(relayBinaryPath())) {
+    throw new Error('The relay binary is missing — run `npm run build:relay`')
+  }
+  const bundled = await bundledRelayVersion()
+  if (bundled !== null && bundled !== RELAY_VERSION) {
+    throw new PermanentRelayError(
+      `This build speaks protocol ${RELAY_VERSION} but its relay is ${bundled} — rebuild it with \`npm run build:relay\``
+    )
+  }
+}
+
 export async function ensureRemoteRelay(
   target: Target,
   onProgress?: (progress: RelayProgress) => void
 ): Promise<void> {
   const binary = relayBinaryPath()
-  if (!existsSync(binary)) {
-    throw new Error('The relay binary is missing — run `npm run build:relay`')
+  await assertBundledRelay()
+
+  onProgress?.({ phase: `Contacting ${target.host}…`, value: 0.55 })
+  const probe = await sshRun(target, probeCommand(target))
+  const home = homeFrom(probe.stdout)
+  if (home === null) {
+    throw new Error(`Could not reach ${target.user}@${target.host}: ${sshReason(probe.stderr)}`)
   }
 
-  onProgress?.({ phase: `Contacting ${target.host}…`, value: 0.3 })
-  const home = await sshRun(target, 'printf %s "$HOME"')
-  if (home.code !== 0 || home.stdout.trim() === '') {
-    throw new Error(`Could not reach ${target.user}@${target.host}: ${sshReason(home.stderr)}`)
-  }
-  const remotePath =
-    target.relayPath && target.relayPath.startsWith('/')
-      ? target.relayPath
-      : `${home.stdout.trim()}/.monda/monda-relay`
+  if (probe.code === 0 && probe.stdout.includes(`version ${RELAY_VERSION}`)) return
 
-  const check = await sshRun(target, `${quote(remotePath)} --version`)
-  if (check.code === 0 && check.stdout.includes(`version ${RELAY_VERSION}`)) return
-
-  onProgress?.({ phase: 'Installing relay…', value: 0.55 })
+  onProgress?.({ phase: 'Installing relay…', value: 0.7 })
+  const remotePath = remotePathFor(target, home)
   const dir = remotePath.slice(0, remotePath.lastIndexOf('/'))
   const quotedPath = quote(remotePath)
   const upload = `mkdir -p ${quote(dir)} && cat > ${quotedPath}.tmp && chmod +x ${quotedPath}.tmp && mv ${quotedPath}.tmp ${quotedPath}`

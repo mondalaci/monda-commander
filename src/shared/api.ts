@@ -21,6 +21,7 @@ import type {
   PtyDataEvent,
   PtyExitEvent,
   PtySpawnOptions,
+  PtyStateEvent,
   PtyStateSnapshot,
   PdfInfo,
   PdfPageText,
@@ -253,6 +254,12 @@ export interface McPtyApi {
   resize(id: string, cols: number, rows: number): void
   kill(id: string): void
   state(id: string): Promise<PtyStateSnapshot>
+  /**
+   * A shell whose cwd or prompt state changed. The push is the panel's ordinary
+   * way of following the shell; `state` remains for a one-off read and as the
+   * fallback a slow poll makes, so a missed event cannot leave the panel behind.
+   */
+  onState(handler: (event: PtyStateEvent) => void): () => void
   onData(handler: (event: PtyDataEvent) => void): () => void
   onExit(handler: (event: PtyExitEvent) => void): () => void
 }
@@ -440,6 +447,10 @@ export interface McRemoteEvent {
   message?: string
   /** For a `pty:data` event replayed on attach: the view it is meant for. */
   view?: string
+  /** For a `pty:state` event: the shell's directory, absent when it has none. */
+  cwd?: string
+  /** For a `pty:state` event: whether the shell owns the terminal's foreground. */
+  idle?: boolean
 }
 
 /**

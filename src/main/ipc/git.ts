@@ -234,7 +234,12 @@ async function readStatus(repo: RepoInfo): Promise<Result<GitStatus>> {
   }
 }
 
-async function statusFor(dir: string): Promise<Result<GitStatus>> {
+/**
+ * The work tree's status for a directory, including the cheap negative answers
+ * (no git, not a repository). Exported for the listing handler, which carries the
+ * answer in the listing itself so a pane's marks cost no round trip of their own.
+ */
+export async function statusFor(dir: string): Promise<Result<GitStatus>> {
   if (!(await gitAvailable())) return notARepo<GitStatus>()
 
   const repo = await resolveRepo(dir)

@@ -9,7 +9,7 @@ import {
   type Ref
 } from 'vue'
 import { useDirectory, type PaneController, type PaneEntry } from '@renderer/composables/useDirectory'
-import { createShell, type Shell } from '@renderer/composables/useShell'
+import { createShell, REMOTE_POLL_MS, type Shell } from '@renderer/composables/useShell'
 import { createTargetApi, type TargetApi } from '@renderer/lib/targetApi'
 import { homeDir } from '@renderer/composables/useQuickCd'
 import {
@@ -102,7 +102,13 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     // running with no tab to show it.
     const shared = target.kind === 'ssh'
     const sessionId = shared ? `session:${target.id}` : id
-    const shell = createShell(sessionId, targetApi.pty, { persistent: shared })
+    // A shell on a host is followed by the relay's pushes, so its fallback poll
+    // may be slow — a poll there is a round trip. A local shell's poll is a pipe
+    // write, so it stays quick.
+    const shell = createShell(sessionId, targetApi.pty, {
+      persistent: shared,
+      ...(shared ? { pollMs: REMOTE_POLL_MS } : {})
+    })
 
     const activeSide = ref<PanelSide>('left')
     const columnsSwapped = ref(false)

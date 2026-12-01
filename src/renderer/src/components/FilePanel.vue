@@ -77,7 +77,6 @@ import {
 } from '@shared/pdf'
 import { MEDIA_SCHEME } from '@shared/video'
 import type {
-  DiskUsage as DiskUsageInfo,
   ModelData,
   PaneEditor,
   PdfPageText,
@@ -196,29 +195,12 @@ const api = injectTargetApi()
 
 /**
  * How full this pane's filesystem is, drawn in the title bar left of the hide
- * icon. It is re-read whenever the pane lands somewhere new or its listing is
- * refreshed (a transfer that fills the disk should move the meter), and a token
- * keeps a slow answer for a directory already left from landing on the new one.
+ * icon. It arrives with the listing (`DirListing.disk`), read on the machine the
+ * filesystem is on at the same moment as the rows, so it moves whenever the pane
+ * lands somewhere or re-lists — a transfer that fills the disk moves the meter —
+ * without a request of its own, which on a remote pane would be a round trip.
  */
-const diskUsage = ref<DiskUsageInfo | null>(null)
-let diskUsageToken = 0
-
-async function loadDiskUsage(path: string): Promise<void> {
-  const token = ++diskUsageToken
-  if (!path) {
-    diskUsage.value = null
-    return
-  }
-  const result = await api.fs.diskUsage(path)
-  if (token !== diskUsageToken) return
-  diskUsage.value = result.ok ? result.data : null
-}
-
-watch(
-  () => [props.controller.state.path, props.controller.state.allEntries] as const,
-  () => void loadDiskUsage(props.controller.state.path),
-  { immediate: true }
-)
+const diskUsage = computed(() => props.controller.state.disk)
 
 const listEl = ref<HTMLUListElement | null>(null)
 const footerEl = ref<HTMLElement | null>(null)

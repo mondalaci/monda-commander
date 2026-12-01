@@ -9,6 +9,7 @@ import { HIDE_MARKER } from '@shared/hide'
 import { imageMimeFor } from '@shared/image'
 import { identityOf } from '../identity'
 import { readImageSize } from '../imageSize'
+import { statusFor as gitStatusFor } from './git'
 import {
   archiveDirSize,
   canArchive,
@@ -24,6 +25,7 @@ import type {
   DeleteOutcome,
   DirEntry,
   DirListing,
+  ListingEntries,
   DirSize,
   DiskUsage,
   EntryKind,
@@ -500,6 +502,48 @@ async function mountPointFor(target: string): Promise<string | null> {
   return best
 }
 
+/**
+ * How long a listing waits for a work tree's status before answering without it.
+ * A status read is usually a few milliseconds; in a work tree large enough that
+ * it is not, the rows are worth more than the marks, and the pane asks git again
+ * on its own — main's read is deduplicated and cached, so that second ask joins
+ * the read already in flight rather than starting another.
+ */
+const GIT_BUDGET_MS = 400
+
+/** The value a read settles with when it misses its budget. */
+const LATE = Symbol('late')
+
+function within<T>(promise: Promise<T>, ms: number): Promise<T | typeof LATE> {
+  let timer: ReturnType<typeof setTimeout>
+  const late = new Promise<typeof LATE>((resolve) => {
+    timer = setTimeout(() => resolve(LATE), ms)
+  })
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer))
+}
+
+/**
+ * How full the filesystem holding a path is. `statfs` answers in blocks, so the
+ * block size turns them into bytes; `bavail` is what a non-root writer may still
+ * use, while `bfree` is every free block including the reserved ones `df`'s
+ * "used" subtracts. A path inside an archive is answered for the archive file
+ * itself — that is the disk extracting into it would fill — which is also what
+ * makes this usable from the listing, where the path may be an archive location.
+ */
+async function diskUsageFor(target: string): Promise<DiskUsage> {
+  const probe = isArchivePath(target)
+    ? (splitArchivePath(target) as { archive: string }).archive
+    : target
+  const stats = await fs.statfs(probe)
+  const blockSize = stats.bsize
+  return {
+    total: blockSize * stats.blocks,
+    used: blockSize * (stats.blocks - stats.bfree),
+    free: blockSize * stats.bavail,
+    mount: await mountPointFor(probe)
+  }
+}
+
 async function readEntry(dir: string, name: string): Promise<DirEntry> {
   const full = path.join(dir, name)
 
@@ -640,8 +684,11 @@ export async function removeHiddenName(dir: string, name: string): Promise<strin
  * trimmed, so a Windows line ending or a stray space still matches the entry it
  * names. A folder called `.mchide` is not the file, and an unreadable one — a
  * dangling symlink, a permission — lists nothing.
+ *
+ * The work-tree status and the disk occupancy a listing also carries are the
+ * handler's to answer, not this reader's: it is about what the folder holds.
  */
-export async function listDirectory(input: string): Promise<DirListing> {
+export async function listDirectory(input: string): Promise<ListingEntries> {
   const dir = path.resolve(input)
   const dirents = await fs.readdir(dir, { withFileTypes: true })
 
@@ -1118,9 +1165,37 @@ export function registerFsHandlers(): void {
     try {
       if (isArchivePath(dir)) {
         const { archive, inner } = splitArchivePath(dir) as { archive: string; inner: string }
-        return { ok: true, data: await listArchive(archive, inner) }
+        // An archive holds no repository, but it does sit on a filesystem, so
+        // the occupancy is still the pane's to draw.
+        const [listing, disk] = await Promise.all([
+          listArchive(archive, inner),
+          diskUsageFor(dir).catch(() => null)
+        ])
+        return { ok: true, data: { ...listing, git: null, gitPending: false, disk } }
       }
-      return { ok: true, data: await listDirectory(dir) }
+      // The three answers a pane needs when it lands somewhere — what is here,
+      // what git says about it, and how full the disk is — are read together and
+      // travel in one answer, so a remote pane spends one round trip on all of
+      // them rather than three. Git and the disk are side information: a work
+      // tree too broken to read, or a filesystem that will not answer, costs the
+      // pane those marks and that meter and not its listing.
+      const [listing, git, disk] = await Promise.all([
+        listDirectory(dir),
+        within(gitStatusFor(dir), GIT_BUDGET_MS),
+        diskUsageFor(dir).catch(() => null)
+      ])
+      const settled = git !== LATE && git.ok ? git.data : null
+      return {
+        ok: true,
+        data: {
+          ...listing,
+          git: settled,
+          // A status that missed its budget is the one answer that is not final:
+          // the pane asks for it rather than showing no marks.
+          gitPending: git === LATE,
+          disk
+        }
+      }
     } catch (error) {
       return { ok: false, error: toFsError(error) }
     }
@@ -1249,31 +1324,15 @@ export function registerFsHandlers(): void {
     pending.resolve(choice === 'overwrite' ? 'overwrite' : 'skip')
   })
 
-  // How full the filesystem holding a pane's path is. `statfs` answers in
-  // blocks, so the block size turns them into bytes; `bavail` is what a
-  // non-root writer may still use, while `bfree` is every free block including
-  // the reserved ones `df`'s "used" subtracts. A path inside an archive is
-  // answered for the archive file itself — that is the disk extracting into it
-  // would fill.
+  // How full the filesystem holding a pane's path is. The pane's title bar draws
+  // it, and its listing carries the same reading (see `fs:list`); this is for the
+  // callers that ask about a path on its own.
   ipcMain.handle('fs:disk-usage', async (_event, target: string): Promise<Result<DiskUsage>> => {
     if (typeof target !== 'string' || target.length === 0) {
       return { ok: false, error: { code: 'EINVAL', message: 'No path to measure' } }
     }
-    const probe = isArchivePath(target)
-      ? (splitArchivePath(target) as { archive: string }).archive
-      : target
     try {
-      const stats = await fs.statfs(probe)
-      const blockSize = stats.bsize
-      return {
-        ok: true,
-        data: {
-          total: blockSize * stats.blocks,
-          used: blockSize * (stats.blocks - stats.bfree),
-          free: blockSize * stats.bavail,
-          mount: await mountPointFor(probe)
-        }
-      }
+      return { ok: true, data: await diskUsageFor(target) }
     } catch (error) {
       return { ok: false, error: toFsError(error) }
     }

@@ -22,6 +22,7 @@ import type {
   PtyDataEvent,
   PtyExitEvent,
   PtySpawnOptions,
+  PtyStateEvent,
   PdfInfo,
   PdfPageText,
   PdfViewState,
@@ -126,6 +127,11 @@ const api: McApi = {
       ipcRenderer.send('pty:resize', id, cols, rows),
     kill: (id: string) => ipcRenderer.send('pty:kill', id),
     state: (id: string) => ipcRenderer.invoke('pty:state', id),
+    onState: (handler: (event: PtyStateEvent) => void) => {
+      const listener = (_event: IpcRendererEvent, payload: PtyStateEvent) => handler(payload)
+      ipcRenderer.on('pty:state', listener)
+      return () => ipcRenderer.off('pty:state', listener)
+    },
     onData: (handler: (event: PtyDataEvent) => void) => {
       const listener = (_event: IpcRendererEvent, payload: PtyDataEvent) => handler(payload)
       ipcRenderer.on('pty:data', listener)

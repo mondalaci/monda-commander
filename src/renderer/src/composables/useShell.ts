@@ -1,5 +1,6 @@
 import { ref, type Ref } from 'vue'
 import type { McPtyApi } from '@shared/api'
+import type { PtyStateSnapshot } from '@shared/types'
 
 /**
  * One shell session. A workspace owns exactly one, so the app can run several
@@ -10,7 +11,17 @@ import type { McPtyApi } from '@shared/api'
  * so Enter on the command line is a real Enter and everything stateful (cwd,
  * history, pipes) works for free.
  */
-const POLL_INTERVAL_MS = 300
+
+/**
+ * How often the shell's state is read when nothing has pushed it. The relay and
+ * main both announce a change as it happens (a command starting, a prompt coming
+ * back, a `cd` taking effect), so this is the safety net behind that push, not
+ * the way the panel normally follows the shell: a remote poll costs a round trip
+ * per shell per tick, and its answer is stale when it lands. A local read is
+ * nearly free, so its fallback stays quick.
+ */
+const LOCAL_POLL_MS = 300
+export const REMOTE_POLL_MS = 1000
 const MAX_BUFFER_LENGTH = 200_000
 
 export interface Shell {
@@ -64,9 +75,10 @@ export interface Shell {
 export function createShell(
   id: string,
   api: McPtyApi,
-  options: { persistent?: boolean } = {}
+  options: { persistent?: boolean; pollMs?: number } = {}
 ): Shell {
   const persistent = options.persistent ?? false
+  const pollMs = options.pollMs ?? LOCAL_POLL_MS
   /**
    * This view's name, for a shell shared with other tabs on the same host: the
    * catch-up replayed when the shell is attached is addressed to one view, so an
@@ -101,19 +113,26 @@ export function createShell(
     for (const listener of dataListeners) listener(data)
   }
 
-  async function refreshState(): Promise<void> {
-    if (!started.value) return
-
-    const snapshot = await api.state(id)
+  /**
+   * What the shell's state is now, from either a push or a poll. The panel's
+   * cwd sync and the "is it at a prompt" gate both read these two refs, so the
+   * two sources must land here rather than each setting them its own way.
+   */
+  function applyState(snapshot: PtyStateSnapshot): void {
     idle.value = snapshot.idle
     if (snapshot.cwd && snapshot.cwd !== cwd.value) cwd.value = snapshot.cwd
+  }
+
+  async function refreshState(): Promise<void> {
+    if (!started.value) return
+    applyState(await api.state(id))
   }
 
   function beginPolling(): void {
     if (pollTimer !== null) return
     pollTimer = window.setInterval(() => {
       void refreshState()
-    }, POLL_INTERVAL_MS)
+    }, pollMs)
   }
 
   function stopPolling(): void {
@@ -144,6 +163,13 @@ export function createShell(
       handleData(event.data)
     })
 
+    // The shell's own announcements: a command started, a prompt came back, a
+    // `cd` took effect. The poll behind this only covers what a push cannot.
+    const onStateDisposer = api.onState((event) => {
+      if (event.id !== id) return
+      applyState(event)
+    })
+
     const onExitDisposer = api.onExit((event) => {
       if (event.id !== id) return
       if (cancelled) return
@@ -155,6 +181,7 @@ export function createShell(
     function stopListening(): void {
       cancelled = true
       onDataDisposer()
+      onStateDisposer()
       onExitDisposer()
       detachListeners = null
     }
@@ -177,7 +204,9 @@ export function createShell(
     startPromise = created.then(() => {
       if (cancelled) return
       started.value = true
-      cwd.value = spawnCwd
+      // A state the shell announced as it started is the truth; the spawn
+      // directory is only the answer when nothing has said otherwise.
+      if (!cwd.value) cwd.value = spawnCwd
       beginPolling()
     })
 

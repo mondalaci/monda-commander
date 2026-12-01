@@ -2875,6 +2875,89 @@ connect the app reads the remote `$HOME`, checks the relay's `--version`, and
 uploads the built binary to `~/.monda/monda-relay` if it is missing or stale — so
 a version bump carries the relay to every host.
 
+### Connecting costs one handshake, and a listing one round trip
+
+A terminal pays one ssh handshake and then runs everything on the host. The app
+used to pay three — `$HOME`, `--version`, then the channel — each with its own TCP
+connect, key exchange and authentication, and then one round trip for every
+question it asked. Measured from this machine to a host 44 ms away, one ssh was
+0.72 s and each request 44 ms, so a first listing took about 2.3 s against a
+terminal's 0.72 s. Three things were wrong, and each is now the other way round.
+
+**One authenticated connection.** Every ssh the app runs shares OpenSSH's
+multiplexing (`ControlMaster=auto`, `ControlPath=…/%C`, `ControlPersist`), with the
+control sockets in a private `0700` directory under the temporary directory rather
+than in the user's `~/.ssh` — the app must never adopt, or disturb, a connection
+the user's own shells are using. `%C` is OpenSSH's hash of exactly the fields that
+decide sharing (remote host, port, user, local host), so the path cannot disagree
+with ssh's own decision. An invocation on a live master costs one round trip
+instead of a handshake: 0.09 s instead of 0.72 s here. The master outlives the
+client that started it — verified by killing the client and checking `-O check` —
+which is what makes a reconnect cheap, and `closeSharedConnection` ends it when a
+target is removed.
+
+**The daemon answers for itself.** The bootstrap ssh exists to answer one
+question, "is the relay on this host current?", and the daemon can answer it in
+`hello`, which carries `version`. So the connection is opened first and asked, and
+only a daemon that is missing, dead or of another version takes the bootstrap path
+(`ensureRemoteRelay`), which diagnoses the host, installs the relay and dials once
+more. `--connect` is a plain proxy to the daemon rather than a speaker of the
+protocol, so running a stale one is harmless: the daemon answers, and its answer
+says what to do. A refused key or an unresolvable host is recognised in ssh's own
+stderr and reported rather than retried, so a typo does not cost two
+`ConnectTimeout`s.
+
+**The bootstrap is one ssh, not two.** It prints `$HOME` behind a marker (a login
+shell's stdout is the shell's) and then execs the relay's `--version` on the same
+channel: one round trip for both answers. The upload that follows, when the relay
+is missing or stale, is the one time a second invocation is genuinely needed, and
+it joins the same connection too.
+
+**The binary is checked before it is uploaded.** `RELAY_VERSION` is compiled into
+main; the binary is a file that a version bump has to rebuild and a package has to
+carry, and the two can disagree. A host's answer can never be better than the
+binary it is given, so the app asks its own binary what it speaks
+(`bundledRelayVersion`) before spending an ssh and 4 MB: a disagreement is refused
+on the spot, naming the rebuild. That failure is *permanent* — the connection does
+not re-dial a mistake it made itself, or it would re-upload the same wrong binary
+every ten seconds — while every network failure keeps its backoff. A later
+gesture still retries, so a fixed build comes up without a restart.
+
+On the same link that is 0.81 s to a listing instead of ~2.3 s, and ~0.15 s to a
+second workspace on a host already connected.
+
+### A listing carries the marks and the meter
+
+A pane asks three things when it lands somewhere: what is here (`fs:list`), what
+git says about it (`git:status`), and how full the disk is (`fs:disk-usage`). All
+three used to be requests, so a remote pane spent three round trips on one screen,
+and its git dots and disk meter arrived a round trip behind its rows. They are now
+one answer: `DirListing` carries `git` and `disk`, filled by main from the same
+functions its IPC handlers use and by the relay from the same Go ones, read
+concurrently with the directory rather than after it. The pane applies them on
+navigation and on refresh; `git:status` remains for the `git:changed` path, where
+there is no listing to carry it. Both are side information: a work tree git cannot
+read, or a filesystem that will not answer, costs the pane the marks and the meter
+and never its listing.
+
+The status has a budget (400 ms), because rows waiting on a pathological work
+tree's status read would be a worse trade than marks arriving a moment later:
+`gitPending` says the read was still going when the listing had to be answered,
+and the pane then asks `git:status` on its own — the old path — which in main
+joins the read already in flight rather than starting another.
+
+### The shell announces its state; the panel does not poll for it
+
+The panel follows the shell through `pty:state` — the cwd, and whether the shell
+owns the terminal's foreground process group — and that used to be a request every
+300 ms for every shell. Across ssh that is a round trip per tick, and its answer
+is already stale when it lands, so a `cd` typed at the prompt moved the pane some
+350 ms later. Main and the relay now push it: the state is read after each chunk
+of output and sent only when it changed, and once on attach, because a client that
+has just joined has heard nothing. `useShell` applies a push and a poll through the
+same door, and the poll stays as the safety net — 300 ms locally, where a read is a
+pipe write, and 1 s across ssh.
+
 ### The connect is a labelled, determinate wait
 
 A remote target's relay is installed on first connect (see "One protocol, three

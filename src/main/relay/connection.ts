@@ -1,4 +1,5 @@
 import { RelayClient } from './client'
+import { PermanentRelayError } from './errors'
 import type { RelayProgress } from '@shared/api'
 import type { Target } from '@shared/target'
 
@@ -92,7 +93,10 @@ export class TargetConnection {
       },
       (error: unknown) => {
         this.connecting = null
-        this.scheduleReconnect()
+        // A failure the app causes itself is not retried: it would re-upload the
+        // same stale relay every ten seconds and never come up. The error is
+        // still the caller's, so a pane shows it and a button retries it.
+        if (!(error instanceof PermanentRelayError)) this.scheduleReconnect()
         throw error
       }
     )
@@ -187,6 +191,10 @@ export class TargetConnection {
     client.onEvent('fs:changed', (event) => this.callbacks.onEvent(event))
     client.onEvent('git:changed', (event) => this.callbacks.onEvent(event))
     client.onEvent('pty:data', (event) => this.notePtyData(event))
+    // Where a shell is and whether it is at a prompt, announced as it changes
+    // rather than asked for: the panel follows the shell on these, and a poll
+    // would be a round trip per shell per tick.
+    client.onEvent('pty:state', (event) => this.callbacks.onEvent(event))
     client.onEvent('pty:exit', (event) => {
       if (typeof event.id === 'string') this.forgetPty(event.id)
       this.callbacks.onEvent(event)

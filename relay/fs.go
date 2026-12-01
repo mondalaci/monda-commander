@@ -43,6 +43,17 @@ type DirListing struct {
 	Parent      *string    `json:"parent"`
 	Entries     []DirEntry `json:"entries"`
 	HiddenNames []string   `json:"hiddenNames"`
+	// Git and Disk are read with the listing rather than as separate requests: a
+	// remote pane asks for all three at the same moment, and each request is one
+	// round trip. Both are side information — a tree git cannot read, or a
+	// filesystem that will not answer, costs the pane those marks and that meter
+	// and not its listing.
+	Git *GitStatus `json:"git"`
+	// GitPending says a repository was found but its status was still being read
+	// when the listing had to be answered: the pane asks git on its own then,
+	// which is what it always did, rather than waiting on a slow status read.
+	GitPending bool       `json:"gitPending"`
+	Disk       *DiskUsage `json:"disk"`
 }
 
 type FileContent struct {
@@ -267,13 +278,43 @@ func readHiddenNames(file string) []string {
 	return parseHiddenNames(string(data))
 }
 
+// How long a listing waits for a work tree's status before answering without it.
+// A status read is usually a few milliseconds; in a tree where it is not, the
+// rows are worth more than the marks, and the pane asks git again on its own.
+const listingGitBudget = 400 * time.Millisecond
+
 func listDirectory(input string) (*DirListing, error) {
 	dir, err := filepath.Abs(input)
 	if err != nil {
 		return nil, err
 	}
+
+	// The work tree's status and the disk's occupancy are read alongside the
+	// directory, not after it: on a remote the three would otherwise be three
+	// round trips, and the marks and the meter would land a frame behind the rows.
+	// The status is given a budget, though — a tree whose status read is slow must
+	// not hold up the rows — and the answer says so when it ran out.
+	statusCh := make(chan *GitStatus, 1)
+	go func() {
+		if status, statusErr := gitStatus(dir); statusErr == nil {
+			statusCh <- status
+			return
+		}
+		statusCh <- nil
+	}()
+	var disk *DiskUsage
+	var waited sync.WaitGroup
+	waited.Add(1)
+	go func() {
+		defer waited.Done()
+		if usage, usageErr := diskUsage(dir); usageErr == nil {
+			disk = usage
+		}
+	}()
+
 	dirents, err := os.ReadDir(dir)
 	if err != nil {
+		waited.Wait()
 		return nil, err
 	}
 	entries := make([]DirEntry, 0, len(dirents))
@@ -292,6 +333,17 @@ func listDirectory(input string) (*DirListing, error) {
 			break
 		}
 	}
+	waited.Wait()
+
+	// Wait for git, but not indefinitely: the listing is worth more than the marks.
+	var git *GitStatus
+	gitPending := false
+	select {
+	case git = <-statusCh:
+	case <-time.After(listingGitBudget):
+		gitPending = true
+	}
+
 	parent := filepath.Dir(dir)
 	var parentPtr *string
 	if parent != dir {
@@ -302,6 +354,9 @@ func listDirectory(input string) (*DirListing, error) {
 		Parent:      parentPtr,
 		Entries:     entries,
 		HiddenNames: hidden,
+		Git:         git,
+		GitPending:  gitPending,
+		Disk:        disk,
 	}, nil
 }
 

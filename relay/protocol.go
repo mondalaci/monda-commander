@@ -82,6 +82,12 @@ type Event struct {
 	// Offset is the session output offset just past this pty:data chunk, so a
 	// client can remember where it is and resume there after a reconnect.
 	Offset int64 `json:"offset,omitempty"`
+	// Cwd and Idle are a pty:state event's news: the shell's directory and
+	// whether it owns the terminal's foreground process group. Pushed when they
+	// change (and once on attach) so the app does not have to ask every 300ms,
+	// which on a remote link is a round trip per shell per tick.
+	Cwd  *string `json:"cwd,omitempty"`
+	Idle *bool   `json:"idle,omitempty"`
 }
 
 // Conn frames one duplex stream. Reads happen on one goroutine; writes may come

@@ -52,15 +52,36 @@ function toBase64(bytes: Uint8Array): string {
   return btoa(binary)
 }
 
+/**
+ * The home directory, asked once per target and remembered here. It does not
+ * change under the app, and on a remote it is a round trip: the second pane of a
+ * workspace, and every later tab on the same host, would otherwise pay for the
+ * same answer again. A failure is not remembered — an empty answer is what a
+ * dropped connection looks like, and the next ask should try again.
+ */
+const homes = new Map<string, Promise<string>>()
+
+function cachedHome(id: string, ask: () => Promise<string>): Promise<string> {
+  const known = homes.get(id)
+  if (known !== undefined) return known
+  const pending = ask().then((home) => {
+    if (home === '') homes.delete(id)
+    return home
+  })
+  homes.set(id, pending)
+  return pending
+}
+
 function remoteFs(target: Target): McFsApi {
   const id = target.id
   const request = window.mc.remote.request
 
   return {
-    home: async () => {
-      const response = await request(id, 'fs:home', {})
-      return response.ok ? String(response.data ?? '') : ''
-    },
+    home: () =>
+      cachedHome(id, async () => {
+        const response = await request(id, 'fs:home', {})
+        return response.ok ? String(response.data ?? '') : ''
+      }),
     list: async (dir) => toResult<DirListing>(await request(id, 'fs:list', { path: dir })),
     dirSize: async (path) => toResult<DirSize>(await request(id, 'fs:dirSize', { path })),
     diskUsage: async (path) => toResult<DiskUsage>(await request(id, 'fs:diskUsage', { path })),
@@ -221,6 +242,17 @@ function remotePty(target: Target): McPtyApi {
       if (!response.ok) return { cwd: null, idle: false } satisfies PtyStateSnapshot
       const data = (response.data ?? {}) as { cwd?: string | null; idle?: boolean }
       return { cwd: data.cwd ?? null, idle: Boolean(data.idle) } satisfies PtyStateSnapshot
+    },
+    onState: (handler) => {
+      return window.mc.remote.onEvent((event) => {
+        if (event.targetId !== id || event.type !== 'pty:state') return
+        if (typeof event.id !== 'string') return
+        handler({
+          id: event.id,
+          cwd: typeof event.cwd === 'string' ? event.cwd : null,
+          idle: Boolean(event.idle)
+        })
+      })
     },
     onData: (handler) => {
       return window.mc.remote.onEvent((event) => {

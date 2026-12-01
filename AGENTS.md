@@ -54,11 +54,17 @@ src/main/ipc/git.ts      IPC: git:status, git:file-base, git:watch, git:unwatch,
                          the relay); commit stages all (add -A) and pushes with
                          GIT_TERMINAL_PROMPT=0
 src/main/gitStatus.ts    the `status --porcelain=v2` reader (pure: no Electron)
-src/main/ipc/pty.ts      IPC: pty:create/write/resize/kill/state; pushes pty:data, pty:exit
-                         (the local path; a remote shell's pty lives in the relay)
+src/main/ipc/pty.ts      IPC: pty:create/write/resize/kill/state; pushes pty:data,
+                         pty:exit, pty:state (the local path; a remote shell's pty
+                         lives in the relay)
 src/main/relay/registry.ts  the targets and the connection behind each non-local
                          one. ssh launches `monda-relay --connect` (the daemon
-                         proxy), root stays an in-process relay
+                         proxy), root stays an in-process relay. A launch is
+                         verified by `hello` before it is handed out, so the
+                         bootstrap ssh runs only for a stale or missing relay
+src/main/relay/ssh.ts    the one ssh argv: multiplexing (ControlMaster, %C,
+                         ControlPersist) and compression, shared by the bootstrap
+                         and the channel so they join one authenticated connection
 src/main/relay/connection.ts  one target's relay connection: re-dials a dropped
                          ssh with a backoff, re-attaches every pty session at its
                          last output offset, emits target:status
@@ -241,10 +247,11 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   (the cursor against the remembered prompt end), which is what keeps the arrows
   on the line rather than on the clip after a history recall.
 - **The panel and the shell keep their cwd in sync in both directions**, which
-  needs a guard: the shell's cwd is polled (300ms), so `pendingPush` in
-  `useWorkspace.ts` marks the path we asked for so stale reads cannot bounce the
-  panel back, and injection is gated on `pty:state` reporting the shell is at a
-  prompt.
+  needs a guard: the shell announces its cwd and prompt state as they change
+  (`pty:state`, pushed by main and by the relay; see "The shell announces its
+  state"), so `pendingPush` in `useWorkspace.ts` marks the path we asked for so a
+  read in flight cannot bounce the panel back, and injection is gated on
+  `pty:state` reporting the shell is at a prompt.
 - **Panel→shell sync types a real `cd` into a real prompt**, so the injected line
   erases its own echo (`printf '\033[1A\033[2K'`), deletes its own history entry
   (`history -d "$HISTCMD"`, guarded on `$BASH_VERSION`) and is *not*
@@ -310,11 +317,36 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   leave running with no tab to show it. A local shell likewise has no daemon and no
   replay buffer in main. Both are per-workspace and `pty:kill` on tab close;
   persistence and the per-host session name are the *ssh* property.
+- **Connecting costs one handshake, not three.** Every ssh the app runs
+  (`src/main/relay/ssh.ts`) shares one authenticated connection —
+  `ControlMaster`/`ControlPath=…/%C`/`ControlPersist`, sockets in a private temp
+  directory, never `~/.ssh`, because the app must not adopt the user's own
+  sessions. The daemon is asked `hello` before anything is installed: its
+  `version` is the check the bootstrap ssh used to make, so a current host opens
+  with no bootstrap at all, and only a missing, dead or stale daemon runs
+  `ensureRemoteRelay`, which is one ssh for both `$HOME` and `--version`.
+  Measured on a 44 ms link: 0.81 s to a first listing against ~2.3 s, and ~0.15 s
+  to a second workspace on a connected host. Reasoning in
+  [`docs/design.md`](docs/design.md), "Connecting costs one handshake".
+- **The bundled relay is asked its own version before it is uploaded.** A
+  `RELAY_VERSION` bump without `npm run build:relay` (or a package carrying an old
+  binary) is the app's own fault, so `bundledRelayVersion` refuses it before any
+  ssh or 4 MB, and the failure is a `PermanentRelayError`: `TargetConnection` does
+  not re-dial it (that would re-upload the same binary every ten seconds), while
+  every network failure keeps its backoff. A later gesture still retries.
 - **`relayVersion` (`relay/main.go`) and `RELAY_VERSION` (`src/main/relay/paths.ts`)
   move together**; adding a protocol operation is what bumps them.
 
 ### Directory listing
 
+- **A listing carries its marks and its meter.** `DirListing.git` and
+  `DirListing.disk` are read with the rows — main and the relay both fill them,
+  concurrently with the directory rather than after it — so a pane's git dots and
+  the title bar's occupancy bar arrive with the listing instead of a round trip
+  behind it. `git:status` is left for `git:changed`, where no listing carries it.
+  The status has a budget (`GIT_BUDGET_MS`, `listingGitBudget`); a work tree slow
+  enough to miss it comes back with `gitPending`, and the pane asks git for the
+  marks on its own, so a pathological repository never holds up its own rows.
 - **A pane's directory is watched, not polled.** Main refcounts watchers per
   webContents id, *not* per directory (two panes can share one). Notifications are
   debounced (200ms trailing, never later than 750ms after a burst's first event).

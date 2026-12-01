@@ -47,6 +47,12 @@ type PtySession struct {
 	exited   bool
 	exitCode int
 	signal   *int
+
+	// The last cwd/idle pair announced to the client, so a chunk that changes
+	// nothing says nothing. Guarded by mu, like the sink they were sent to.
+	stateSent bool
+	sentCwd   string
+	sentIdle  bool
 }
 
 var (
@@ -124,6 +130,9 @@ func readPtyOutput(session *PtySession) {
 			if session.sink != nil {
 				_ = session.sink.SendEvent(Event{Type: "pty:data", ID: session.id, Data: string(buf[:n]), Offset: offset})
 			}
+			// A command started, a prompt came back, or a `cd` took effect: the
+			// client hears of it now rather than on its next poll.
+			announceState(session)
 			session.mu.Unlock()
 		}
 		if err != nil {
@@ -188,6 +197,9 @@ func attachPty(conn *Conn, id uint32, ptyID string, offset int64) {
 	session.mu.Lock()
 	data, from, lost := session.out.since(offset)
 	session.sink = conn
+	// This client has heard no state yet, so the one below is news to it even if
+	// the session has not moved since the last one was told.
+	session.stateSent = false
 	next := session.out.next
 	exited := session.exited
 	code := session.exitCode
@@ -200,6 +212,7 @@ func attachPty(conn *Conn, id uint32, ptyID string, offset int64) {
 		"exitCode": code,
 		"signal":   signal,
 	}}, data)
+	announceState(session)
 	session.mu.Unlock()
 }
 
@@ -283,7 +296,15 @@ func killPty(id string) {
 // the relay, so the pid is the relay's child, not a local ssh process.
 func ptyState(id string) (string, bool) {
 	session := findPty(id)
-	if session == nil || session.cmd.Process == nil {
+	if session == nil {
+		return "", false
+	}
+	return stateOf(session)
+}
+
+// stateOf is the read itself, for a session already in hand.
+func stateOf(session *PtySession) (string, bool) {
+	if session.cmd.Process == nil {
 		return "", false
 	}
 	pid := session.cmd.Process.Pid
@@ -308,6 +329,30 @@ func ptyState(id string) (string, bool) {
 		}
 	}
 	return cwd, idle
+}
+
+// announceState tells the attached client where the shell is and whether it is
+// at a prompt, if that is news. Called under the session's lock after output is
+// appended (and once on attach), so the state a client hears of is the state
+// that output left behind — the app's panel follows the shell without polling
+// across the network for it. The second return says whether anything was sent.
+func announceState(session *PtySession) bool {
+	cwd, idle := stateOf(session)
+	if session.stateSent && session.sentCwd == cwd && session.sentIdle == idle {
+		return false
+	}
+	session.stateSent = true
+	session.sentCwd = cwd
+	session.sentIdle = idle
+	if session.sink == nil {
+		return false
+	}
+	var cwdPtr *string
+	if cwd != "" {
+		cwdPtr = &cwd
+	}
+	_ = session.sink.SendEvent(Event{Type: "pty:state", ID: session.id, Cwd: cwdPtr, Idle: &idle})
+	return true
 }
 
 func killAllPtys() {

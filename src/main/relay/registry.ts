@@ -1,11 +1,13 @@
-import { existsSync, promises as fs } from 'node:fs'
+import { promises as fs } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { app } from 'electron'
 import { RelayClient } from './client'
 import { TargetConnection } from './connection'
-import { ensureRemoteRelay } from './deploy'
-import { relayBinaryPath } from './paths'
+import { assertBundledRelay, ensureRemoteRelay, sshFailureReason } from './deploy'
+import { PermanentRelayError } from './errors'
+import { relayBinaryPath, RELAY_VERSION } from './paths'
+import { closeSharedConnection, sshArgs } from './ssh'
 import type { RelayProgress } from '@shared/api'
 import { LOCAL_TARGET_ID, ROOT_TARGET_ID, type Target } from '@shared/target'
 
@@ -91,17 +93,12 @@ export class TargetRegistry {
       ...(input.relayPath?.trim() ? { relayPath: input.relayPath.trim() } : {})
     }
 
-    // Reach it before it is remembered: install the relay if it is not there, and
-    // wait for a `hello` so a host that answers ssh but not the protocol is a
-    // failure too. A target that cannot be reached is never saved, and the reason
-    // is what the caller shows — a typo does not become a permanent entry.
+    // Reach it before it is remembered: the launch verifies the host's relay
+    // (installing it if it is not there, and asking `hello` so a host that
+    // answers ssh but not the protocol is a failure too). A target that cannot
+    // be reached is never saved, and the reason is what the caller shows — a typo
+    // does not become a permanent entry.
     const client = await this.launch(target, onProgress)
-    onProgress?.({ phase: 'Verifying…', value: 0.92 })
-    const hello = await client.request('hello', {})
-    if (!hello.ok) {
-      client.close()
-      throw new Error(hello.error?.message ?? 'The relay did not answer')
-    }
 
     // The connection adopts the client that was just verified rather than
     // dialling the host a second time.
@@ -117,6 +114,9 @@ export class TargetRegistry {
     this.connections.get(id)?.close()
     this.connections.delete(id)
     this.targets.delete(id)
+    // Nothing else will use the host now, so its shared ssh connection goes too
+    // rather than sitting authenticated until its persistence runs out.
+    closeSharedConnection(target)
     await this.persist()
   }
 
@@ -176,10 +176,21 @@ export class TargetRegistry {
   }
 
   /**
-   * Launch — and, for a remote, install — the relay behind a target. A failure
-   * here is thrown rather than hidden: the connection re-dials with a backoff,
-   * and the caller's first attempt is turned into the error the pane shows, so
-   * an unreachable host is a message and not an empty panel.
+   * Launch the relay behind a target, verified before it is handed out.
+   *
+   * A remote daemon reports its own protocol version in its `hello` answer, so
+   * the common case costs no bootstrap ssh at all: the connection is opened and
+   * asked, and a daemon that is current is ready one round trip after the
+   * handshake. `--connect` is a plain proxy to that daemon rather than the relay
+   * itself, so even a stale one may be launched safely — the daemon answers, and
+   * its answer is what says whether anything has to be installed. Everything else
+   * (a missing binary, a daemon that is down or another version) takes the
+   * bootstrap path, which names the host's own failure or installs the relay, and
+   * then dials once more.
+   *
+   * A failure is thrown rather than hidden: the connection re-dials with a
+   * backoff, and the caller's first attempt is turned into the error the pane
+   * shows, so an unreachable host is a message and not an empty panel.
    */
   private async launch(
     target: Target,
@@ -194,15 +205,60 @@ export class TargetRegistry {
           value: progress.value
         }))
 
-    if (target.kind === 'ssh') {
-      await ensureRemoteRelay(target, report)
-    } else if (!existsSync(relayBinaryPath())) {
-      throw new Error('The relay binary is missing — run `npm run build:relay`')
+    if (target.kind === 'root') {
+      // Root runs this machine's binary over pkexec, so the same check applies:
+      // a relay of another protocol is no good here either.
+      await assertBundledRelay()
+      report({ phase: 'Starting relay…', value: 0.8 })
+      return this.dial(target)
     }
 
+    report({ phase: 'Connecting…', value: 0.5 })
+    const client = this.dial(target)
+    if (await this.isCurrent(client)) return client
+
+    // The ssh itself can be what failed — a refused key, a host that does not
+    // resolve, a timeout. Asking the host again would only spend another
+    // ConnectTimeout to learn the same thing, so that answer is the error. A
+    // relay that is merely missing leaves ssh's own stderr saying so, which is
+    // not a connection failure and is what the bootstrap is for.
+    const failure = sshFailureReason(client.lastStderr)
+    client.close()
+    if (failure !== null) {
+      throw new Error(`Could not reach ${target.user}@${target.host}: ${failure}`)
+    }
+
+    await ensureRemoteRelay(target, report)
     report({ phase: 'Starting relay…', value: 0.8 })
+    const retried = this.dial(target)
+    if (!(await this.isCurrent(retried))) {
+      retried.close()
+      // The relay was just installed from this app's own binary and still does
+      // not speak this protocol. Asking again would only repeat the install.
+      throw new PermanentRelayError(
+        `The relay on ${target.user}@${target.host} is not speaking protocol ${RELAY_VERSION} after it was installed`
+      )
+    }
+    return retried
+  }
+
+  /** Spawn the relay's channel for a target, whichever kind it is. */
+  private dial(target: Target): RelayClient {
     const { command, args } = this.launchFor(target)
     return new RelayClient(target, command, args)
+  }
+
+  /**
+   * Whether the relay behind a client is the one this app speaks to. This is the
+   * protocol version check — the same number the bootstrap compares with
+   * `--version`, asked of the daemon that would actually serve the requests
+   * instead of of the file on disk.
+   */
+  private async isCurrent(client: RelayClient): Promise<boolean> {
+    const hello = await client.request('hello', {})
+    if (!hello.ok) return false
+    const info = (hello.data ?? {}) as { version?: number }
+    return info.version === RELAY_VERSION
   }
 
   private forward(targetId: string, event: Record<string, unknown>): void {
@@ -215,7 +271,6 @@ export class TargetRegistry {
       // an always-on privileged server, which the session-scoped launch avoids.
       return { command: 'pkexec', args: [relayBinaryPath(), '--stdio'] }
     }
-    const port = target.port ? ['-p', String(target.port)] : []
     // The same path deploy.ts put the binary at: an absolute `relayPath` if one
     // was given, otherwise the per-user install the deploy wrote. Never a bare
     // `monda-relay`, which would only exist if the user installed it by hand.
@@ -226,22 +281,7 @@ export class TargetRegistry {
     // `--connect` reaches the persistent daemon on the host (starting it if it
     // is not up) rather than being the relay itself, which is what lets a
     // dropped channel be redialled without taking the sessions with it.
-    return {
-      command: 'ssh',
-      args: [
-        '-T',
-        '-o',
-        'ConnectTimeout=10',
-        '-o',
-        'ServerAliveInterval=15',
-        '-o',
-        'ServerAliveCountMax=3',
-        ...port,
-        `${target.user}@${target.host}`,
-        remoteRelay,
-        '--connect'
-      ]
-    }
+    return { command: 'ssh', args: sshArgs(target, `${remoteRelay} --connect`) }
   }
 
   private savedFile(): string {

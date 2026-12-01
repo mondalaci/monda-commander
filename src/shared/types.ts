@@ -83,7 +83,36 @@ export interface DirListing {
    * directory again.
    */
   hiddenNames: string[]
+  /**
+   * The work tree's status, read in the same answer as the listing. A pane asks
+   * for both at the same moment (its rows, and the marks on them) and a remote
+   * answer costs a round trip each, so they travel together: the dots arrive
+   * with the rows instead of a round trip behind them. Null outside a
+   * repository, inside an archive, and wherever git cannot be asked.
+   */
+  git: GitStatus | null
+  /**
+   * True when a repository was found but its status was still being read when
+   * the listing had to be answered — a work tree big enough that a status read is
+   * not quick. The pane then asks for it on its own (`git:status`), as it always
+   * used to: rows that are waiting on a slow status read are worse than marks
+   * that arrive a moment after them.
+   */
+  gitPending: boolean
+  /**
+   * How full the filesystem holding this directory is, read alongside the
+   * listing for the same reason — the pane's title bar draws it, and it used to
+   * be a second request every time the pane landed somewhere or re-listed.
+   */
+  disk: DiskUsage | null
 }
+
+/**
+ * What a reader of a directory answers: the listing itself. The work-tree status
+ * and the disk occupancy are the caller's to add, because a reader of a directory
+ * (or of an archive) knows nothing about either.
+ */
+export type ListingEntries = Omit<DirListing, 'git' | 'gitPending' | 'disk'>
 
 /**
  * One entry a repository's status has something to say about — the mirror of a
@@ -457,4 +486,14 @@ export interface PtyExitEvent {
 export interface PtyStateSnapshot {
   cwd: string | null
   idle: boolean
+}
+
+/**
+ * A shell's state as it changes, pushed rather than asked for: a command started,
+ * a prompt came back, a `cd` took effect. The panel follows the shell on these,
+ * so following it across a network costs no polling — a remote poll is a round
+ * trip per shell every tick, and its answer is already stale when it lands.
+ */
+export interface PtyStateEvent extends PtyStateSnapshot {
+  id: string
 }

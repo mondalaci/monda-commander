@@ -18,7 +18,7 @@ import (
 // has to equal: a remote running anything else answers `--version` with a number
 // the app does not accept and is replaced before the connection opens. Adding an
 // operation to the protocol is what bumps it.
-const relayVersion = 7
+const relayVersion = 9
 
 type HelloInfo struct {
 	Version      int    `json:"version"`

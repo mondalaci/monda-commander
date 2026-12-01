@@ -48,6 +48,8 @@ export class RelayClient {
   private buffer: Buffer = Buffer.alloc(0)
   private closed = false
   private writeQueue: Promise<void> = Promise.resolve()
+  /** The tail of the child's stderr, kept only to say why a launch failed. */
+  private stderrTail = ''
 
   /** Called once when the connection ends, so the registry can forget it. */
   onClose: (() => void) | null = null
@@ -56,15 +58,25 @@ export class RelayClient {
     this.target = target
     this.process = spawn(command, args, { stdio: ['pipe', 'pipe', 'pipe'] })
     this.process.stdout?.on('data', (chunk: Buffer) => this.onData(chunk))
-    this.process.stderr?.on('data', () => {
+    this.process.stderr?.on('data', (chunk: Buffer) => {
       // The relay's diagnostics are not protocol bytes; dropping them keeps the
-      // frame stream clean. A debugging build can pipe them to a log instead.
+      // frame stream clean. The tail is kept for the registry: when a launch
+      // fails, ssh's own words ("Permission denied", "Could not resolve
+      // hostname") are the only explanation there is.
+      this.stderrTail = (this.stderrTail + chunk.toString()).slice(-4096)
     })
     // A process that exits for any reason — a bad host, a missing binary, an
     // ssh that refused — must fail the requests in flight *and* every request
     // after it, instead of leaving a pane waiting on an answer that cannot come.
-    this.process.on('exit', () => this.die('The relay connection ended'))
+    // `close` rather than `exit`: the last of stderr must be in hand before the
+    // failure is reported, since that is what says what went wrong.
+    this.process.on('close', () => this.die('The relay connection ended'))
     this.process.on('error', (error) => this.die(error.message))
+  }
+
+  /** What the child wrote to stderr, which for ssh is why it could not go on. */
+  get lastStderr(): string {
+    return this.stderrTail
   }
 
   onEvent(type: string, handler: RelayEventHandler): () => void {

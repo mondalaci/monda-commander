@@ -13,7 +13,7 @@ import { compileMask } from '@renderer/lib/selectMask'
 import { nextViewMode, stepThumbScale, THUMB_SCALE_DEFAULT_STEP, type ViewMode } from '@shared/viewMode'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import { shouldExecute } from '@renderer/lib/executable'
-import type { DirEntry, PanelSide } from '@shared/types'
+import type { DirEntry, DiskUsage, GitStatus, PanelSide } from '@shared/types'
 
 export type PaneEntry = DirEntry & { isParent?: boolean }
 
@@ -207,6 +207,12 @@ export interface PaneState {
    * (and on navigation) so a later change replays the animation.
    */
   fresh: Set<string>
+  /**
+   * How full the filesystem holding this directory is, as the listing carried
+   * it. The pane title bar draws it, and it arrives with the rows rather than as
+   * a request of its own (see `DirListing.disk`).
+   */
+  disk: DiskUsage | null
   /**
    * What git thinks of this directory, when it is inside a work tree: the
    * changed entries and the folders holding them, both keyed by absolute path so
@@ -697,6 +703,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     error: null,
     renaming: null,
     fresh: new Set<string>(),
+    disk: null,
     git: null,
     dirSizes: new Map<string, number>(),
     sizing: new Set<string>(),
@@ -1050,11 +1057,11 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
-   * What git thinks of this directory, read after the listing lands rather than
-   * before it. The two are independent — a status read is another process and a
-   * walk of the whole work tree — so a pane that waited for both would show
-   * nothing at all until the slower answered, and the marks arriving a frame
-   * after the rows is exactly how a preview's shape already settles.
+   * What git thinks of a directory is read *with* the listing rather than after
+   * it: main and the relay answer `fs:list` with the work tree's status in it
+   * (`DirListing.git`), because a remote pane would otherwise spend a second
+   * round trip before its marks appeared a frame behind its rows. This applies
+   * that answer — and the `git:changed` path re-reads through `loadGit` below.
    *
    * Reads are sequenced rather than merely awaited: a pane navigated twice in
    * quick succession would otherwise let the first answer, for a directory it
@@ -1070,6 +1077,37 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    */
   let gitRoot: string | null = null
 
+  function applyGit(status: GitStatus | null | undefined): void {
+    if (!status) {
+      gitRoot = null
+      state.git = null
+      return
+    }
+    gitRoot = status.root
+    state.git = markRaw(buildGitView(status))
+  }
+
+  /**
+   * Take the work-tree status a listing brought. It is applied straight away when
+   * it came with the rows; when the read missed the listing's budget — a work
+   * tree big enough that a status read is not quick — it is asked for on its own
+   * instead, and the marks arrive a moment after the rows as they always did.
+   */
+  function takeListingGit(status: GitStatus | null | undefined, pending: boolean | undefined): void {
+    applyGit(status ?? null)
+    if (pending === true) {
+      void loadGit()
+      return
+    }
+    watchCurrentRepo()
+  }
+
+  /**
+   * A re-read asked for by the work tree itself — a stage, a commit, a checkout,
+   * or a write anywhere in it — where there is no listing to carry the answer.
+   * The state is applied through the same door as a listing's, so the marks, the
+   * folder roll-ups and the watcher cannot disagree between the two paths.
+   */
   async function loadGit(): Promise<void> {
     // Git has nothing to say about what an archive holds, and the location is not
     // a directory git could be asked about — so inside an archive the pane shows
@@ -1086,13 +1124,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     const result = await api.git.status(state.path)
     if (mine !== gitSeq) return
 
-    if (result.ok) {
-      gitRoot = result.data.root
-      state.git = markRaw(buildGitView(result.data))
-    } else {
-      gitRoot = null
-      state.git = null
-    }
+    applyGit(result.ok ? result.data : null)
     watchCurrentRepo()
   }
 
@@ -1283,6 +1315,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     state.parent = result.data.parent
     state.allEntries = result.data.entries
     state.hideNames = new Set(result.data.hiddenNames)
+    // `?? null` covers an answer from a relay that predates the field, so a host
+    // still running an older daemon shows no meter rather than an empty one.
+    state.disk = result.data.disk ?? null
     const rows = buildRows()
     state.allRows = rows
     state.entries = rows
@@ -1304,7 +1339,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     sizePrior.clear()
     clearFresh()
     watchCurrent()
-    void loadGit()
+    takeListingGit(result.data.git, result.data.gitPending)
   }
 
   function indexOfPath(rows: PaneEntry[], target: string): number {
@@ -1351,6 +1386,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     state.parent = result.data.parent
     state.allEntries = result.data.entries
     state.hideNames = new Set(result.data.hiddenNames)
+    // `?? null` covers an answer from a relay that predates the field, so a host
+    // still running an older daemon shows no meter rather than an empty one.
+    state.disk = result.data.disk ?? null
     const rows = buildRows()
     state.allRows = rows
     applyFilter(resolveAnchor(filteredRows(), beforeVisible, previous, focusPath))
@@ -1364,7 +1402,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     pruneSelection()
     markFresh(diffEntries(before, rows))
     watchCurrent()
-    void loadGit()
+    takeListingGit(result.data.git, result.data.gitPending)
   }
 
   function reconnect(): Promise<void> {

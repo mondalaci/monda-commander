@@ -2,7 +2,7 @@ import { spawn, type ChildProcess, type StdioOptions } from 'node:child_process'
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import { joinArchivePath, normalizeInner } from '@shared/archive'
-import type { DirEntry, DirListing } from '@shared/types'
+import type { DirEntry, ListingEntries } from '@shared/types'
 
 /**
  * Reading archives by asking `7z`, one memoized probe away from nothing — the
@@ -374,8 +374,14 @@ function listArgs(archive: string): string[] {
  * from the entry paths as well as read from explicit records, because zip often
  * stores no record for an intermediate directory at all — a `sub/deep` file
  * implies both `sub` and `sub/deep` without either appearing on its own.
+ *
+ * An archive holds no repository, so the caller — which knows the file the
+ * archive is — answers the status and the disk occupancy a listing carries.
  */
-export async function listArchive(archive: string, inner: string): Promise<DirListing> {
+export async function listArchive(
+  archive: string,
+  inner: string
+): Promise<ListingEntries> {
   const abs = path.resolve(archive)
   const where = normalizeInner(inner)
   const view = await loadView(abs)
