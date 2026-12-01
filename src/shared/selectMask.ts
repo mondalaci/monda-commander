@@ -1,6 +1,6 @@
 /**
- * The mask a commander's Select/Unselect group asks for: a shell pattern matched
- * against an entry's *name*, which is all the dialog's field ever promises. `*`
+ * The mask a commander's Select/Unselect group and Find file ask for: a shell
+ * pattern matched against an entry's *name*, which is all either field promises. `*`
  * stands for any run of characters and `?` for exactly one; a `[...]` set is
  * passed through as a set (with `!` or `^` negating it), and everything else is
  * literal — so the dot in `*.tar.gz` is a dot and not the regex engine's "any
@@ -8,7 +8,8 @@
  *
  * The pattern is compiled once and the returned function is what the pane runs
  * over its rows, so a listing of a few thousand names costs one regex rather
- * than one per entry.
+ * than one per entry. Main compiles the same file for its host-side find; the
+ * relay's `compileGlob` in `relay/find.go` ports these exact rules.
  */
 export function compileMask(mask: string, caseSensitive: boolean): (name: string) => boolean {
   let source = ''

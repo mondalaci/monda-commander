@@ -190,6 +190,10 @@ export class TargetConnection {
 
     client.onEvent('fs:changed', (event) => this.callbacks.onEvent(event))
     client.onEvent('git:changed', (event) => this.callbacks.onEvent(event))
+    // Find file's batches, while the host is still walking: the same event
+    // channel the watches use, because a remote search is one request and many
+    // answers rather than a request per directory.
+    client.onEvent('find:hit', (event) => this.callbacks.onEvent(event))
     client.onEvent('pty:data', (event) => this.notePtyData(event))
     // Where a shell is and whether it is at a prompt, announced as it changes
     // rather than asked for: the panel follows the shell on these, and a poll

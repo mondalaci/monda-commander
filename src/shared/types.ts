@@ -115,6 +115,63 @@ export interface DirListing {
 export type ListingEntries = Omit<DirListing, 'git' | 'gitPending' | 'disk'>
 
 /**
+ * Find file's question: where to start, what name to match, optional text a file
+ * must contain, and the three choices the dialog's checkboxes make. The search
+ * runs on the machine the tree is on — main for a local pane, the relay for a
+ * remote one — so this is what travels over the bridge and the protocol.
+ */
+export interface FindOptions {
+  /** The directory the walk begins in, resolved to an absolute path. */
+  start: string
+  /**
+   * The name to match: a shell pattern (`*`, `?`, `[abc]`) or a plain substring
+   * when `patterns` is off. An empty mask means every name.
+   */
+  mask: string
+  /** Text a regular file must contain, or empty for a name-only search. */
+  content: string
+  /** Whether `mask` is a shell pattern rather than a substring. */
+  patterns: boolean
+  /** Whether the walk descends into subdirectories. */
+  recursive: boolean
+  /** Whether names and content are compared case-sensitively. */
+  caseSensitive: boolean
+}
+
+/**
+ * One entry a search found, with the listing it was read from. That `dir` is
+ * what a reveal navigates to — for an entry inside an archive it is the
+ * NUL-joined location, so nothing rebuilds a path by cutting a string.
+ */
+export interface FindHit {
+  entry: DirEntry
+  dir: string
+}
+
+/** A batch of matches streamed back while the host is still walking. */
+export interface FindHitsEvent {
+  /** The search the batch belongs to. */
+  id: string
+  hits: FindHit[]
+  /** How many matches the walk has reported so far, this batch included. */
+  found: number
+}
+
+/** What a search answers when it ends: why it ended, and how far it got. */
+export interface FindOutcome {
+  /** Matches reported. */
+  found: number
+  /** Directories listed. */
+  dirs: number
+  /** Files and other non-directories looked at. */
+  files: number
+  /** True when the user stopped it. */
+  stopped: boolean
+  /** True when the result limit ended it rather than the tree. */
+  limit: boolean
+}
+
+/**
  * One entry a repository's status has something to say about — the mirror of a
  * record in `git status --porcelain=v2`. `index` and `worktree` are git's own two
  * status characters, in git's own order, with `.` left in place for the side that

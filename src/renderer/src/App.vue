@@ -7,6 +7,7 @@ import SelectGroup from '@renderer/components/SelectGroup.vue'
 import ConfirmCommit from '@renderer/components/ConfirmCommit.vue'
 import ConfirmDelete from '@renderer/components/ConfirmDelete.vue'
 import ConfirmDiscard from '@renderer/components/ConfirmDiscard.vue'
+import FindFile from '@renderer/components/FindFile.vue'
 import TerminalPane from '@renderer/components/TerminalPane.vue'
 import WorkspaceTabs from '@renderer/components/WorkspaceTabs.vue'
 import TitleBar from '@renderer/components/TitleBar.vue'
@@ -51,6 +52,7 @@ import { playSwapAnimation } from '@renderer/lib/swapAnimation'
 import type {
   ConflictChoice,
   FileContent,
+  FindOptions,
   FsError,
   PaneEditor,
   PanelSide
@@ -379,6 +381,37 @@ const selectGroup = ref<{
 const selectGroupMemory = { mask: '*', filesOnly: true, caseSensitive: true }
 
 /**
+ * The Find file dialog (Alt+?). It asks a question about the active pane's own
+ * folder; the pane is where the answer appears. The dialog is modal, so the pane
+ * it was opened over cannot move under the question.
+ */
+const findOpen = ref(false)
+
+function requestFind(): void {
+  if (findOpen.value) return
+  // A pane that has not read its first listing has no folder to ask about.
+  if (!activePane.value.state.path) return
+  findOpen.value = true
+}
+
+function closeFind(): void {
+  if (!findOpen.value) return
+  findOpen.value = false
+  focusPanes()
+}
+
+/**
+ * Start the search the dialog asked for. The matches take the active pane's
+ * listing — the pane is the results panel — so the dialog closes here and the
+ * pane's own title and notice report how the search stands.
+ */
+function runFind(options: FindOptions): void {
+  findOpen.value = false
+  activePane.value.startFind(options)
+  focusPanes()
+}
+
+/**
  * The pane that is displaying another pane's media, or null when none is. Enter
  * on an image or a video puts the app in this mode: the cursor stays where it
  * is — in the pane that asked — and the *other* pane becomes a display for
@@ -551,6 +584,14 @@ watch(stageTarget, (target) => {
  */
 function activateRow(side: PanelSide, again: boolean, force = false): void {
   const pane = side === 'left' ? left.value : right.value
+
+  // A find result is not a preview: Enter (or a double-click) reveals the folder
+  // the entry is in, the way mc's results panel does, rather than opening media
+  // in the other pane. `activate` is the reveal, and navigating leaves the mode.
+  if (pane.state.find !== null) {
+    void pane.activate(force)
+    return
+  }
 
   // Shift+Enter is the escape hatch from every native handling: the file goes to
   // the system default application whether the app would have displayed it,
@@ -927,6 +968,7 @@ function restoreFocus(): void {
   // the keyboard back from it when the window is focused again.
   if (docEdit.value !== null) return
   if (paneMenu.value !== null) return
+  if (findOpen.value) return
   if (
     deleteTargets.value.length > 0 ||
     copyJob.value !== null ||
@@ -1023,7 +1065,9 @@ function pasteEntryPath(): void {
   if (activePane.value.state.quickCd) return
   const entry = activePane.value.current()
   if (!entry || entry.isParent) return
-  shell.value.sendInput(shellQuote(closeDirectory(activePane.value.state.path)))
+  // A find result's folder is the listing it came from, not the search's root.
+  const dir = entry.findParent ?? activePane.value.state.path
+  shell.value.sendInput(shellQuote(closeDirectory(dir)))
 }
 
 /**
@@ -1083,7 +1127,11 @@ function revealInOtherPane(): void {
   const pane = activePane.value
   const entry = pane.current()
   if (!entry) return
-  const target = entry.kind === 'directory' ? entry.path : pane.state.path
+  // A find result's folder is the listing it came from, not the search's root.
+  const target =
+    entry.kind === 'directory'
+      ? entry.path
+      : (entry.findParent ?? pane.state.path)
   void inactivePane.value.navigateTo(target)
   pane.moveCursor(1)
 }
@@ -1778,6 +1826,12 @@ async function confirmMove(destination: string): Promise<void> {
  */
 function requestMkdir(): void {
   if (!activePane.value.state.path) return
+  // The pane is showing a tree's matches, not a folder; a folder made in the
+  // search's root would not appear among them. Leave the results first.
+  if (activePane.value.state.find !== null) {
+    activePane.value.state.error = 'Leave the find results to create a directory'
+    return
+  }
   mkdirOpen.value = true
 }
 
@@ -2196,7 +2250,11 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
   const acting: PaneMenuItem[] = [
     { kind: 'action', label: 'Copy to the other pane…', hint: 'F5', run: requestCopy },
     { kind: 'action', label: 'Move to the other pane…', hint: 'F6', run: requestMove },
-    { kind: 'action', label: 'Rename', hint: 'Shift+F6', run: () => pane.beginRename() },
+    // A find result is not a row of the pane's folder, so an in-place rename has
+    // no listing to land in; F6's dialog still renames by moving.
+    ...(pane.state.find === null
+      ? [{ kind: 'action' as const, label: 'Rename', hint: 'Shift+F6', run: () => pane.beginRename() }]
+      : []),
     { kind: 'action', label: 'Delete…', hint: 'F8', run: requestDelete }
   ]
 
@@ -2233,20 +2291,26 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
   // ago and is wanted back. That is the mode-off case by construction, since a
   // covered row has no place in the listing to open a menu on while the mode is
   // on; the check is what says so rather than leaving it to be inferred.
-  if (pane.state.hideNames.has(entry.name)) {
-    if (!hideMode.value) {
+  //
+  // A find result's folder is not the pane's folder, and the pane only holds the
+  // listing's own hide names, so the list is not offered over results: the item
+  // would write the name into the wrong directory.
+  if (pane.state.find === null) {
+    if (pane.state.hideNames.has(entry.name)) {
+      if (!hideMode.value) {
+        belonging.push({
+          kind: 'action',
+          label: `Remove from ${HIDE_MARKER}`,
+          run: () => void unhideEntry(pane, entry)
+        })
+      }
+    } else {
       belonging.push({
         kind: 'action',
-        label: `Remove from ${HIDE_MARKER}`,
-        run: () => void unhideEntry(pane, entry)
+        label: `Hide (add to ${HIDE_MARKER})`,
+        run: () => void hideEntry(pane, entry)
       })
     }
-  } else {
-    belonging.push({
-      kind: 'action',
-      label: `Hide (add to ${HIDE_MARKER})`,
-      run: () => void hideEntry(pane, entry)
-    })
   }
 
   /**
@@ -2256,7 +2320,9 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
    * an add, or as a remove when it is already listed. An archive location is no
    * directory a shell could go back to, so it is left out.
    */
-  const quickCdTarget = folder ? entry.path : pane.state.path
+  const quickCdTarget = folder
+    ? entry.path
+    : (pane.state.find !== null && entry.findParent) || pane.state.path
   if (quickCdTarget && !isArchivePath(quickCdTarget)) {
     if (isQuickCd(quickCdTarget)) {
       belonging.push({
@@ -2666,6 +2732,13 @@ function handlePaneKey(event: KeyboardEvent): void {
     // Escape is the gesture that takes back whatever is running. Stopping it
     // first keeps the notice below as the last thing Escape has to leave.
     if (stopAllSizeWalks()) return
+    // Find results are a mode with a walk behind them: the first Escape stops
+    // the walk and keeps what it found, the next gives the listing back.
+    if (pane.state.find !== null) {
+      if (pane.state.find.scanning) pane.stopFind()
+      else pane.leaveFind()
+      return
+    }
     // The pane's notice is the last thing Escape has to leave: a refused F3/F4
     // (a binary file), a failed copy or a directory that would not list. It
     // stays until dismissed or replaced, and this is the way to put it away.
@@ -2819,6 +2892,17 @@ function onKeydown(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       consume(event)
       targetPickerOpen.value = false
+    }
+    return
+  }
+
+  // Find file is as modal as the target picker: its fields and checkboxes own the
+  // keys, and Escape closes it. Nothing below — a pane's cursor, a tab shortcut —
+  // runs behind it.
+  if (findOpen.value) {
+    if (event.key === 'Escape') {
+      consume(event)
+      closeFind()
     }
     return
   }
@@ -3204,7 +3288,10 @@ function onKeydown(event: KeyboardEvent): void {
 
   if (isRefresh) {
     consume(event)
-    void activePane.value.refresh()
+    // Ctrl+R over find results asks the same question again; over a listing it
+    // re-reads the directory.
+    if (activePane.value.state.find !== null) activePane.value.restartFind()
+    else void activePane.value.refresh()
     return
   }
 
@@ -3299,6 +3386,23 @@ function onKeydown(event: KeyboardEvent): void {
   if (isColumnEditToggle) {
     consume(event)
     activePane.value.toggleColumnEdit()
+    return
+  }
+
+  // Alt+? is midnight commander's own Find file (its man page's `Alt-?`): a
+  // search of the pane's folder by name, and by content when one is given. It is
+  // the panes' gesture — the folder it searches is the one under them — and,
+  // claimed down here with the other Alt keys, a real terminal keeps its own
+  // Alt+? for the mc running in it.
+  const isFindFile =
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    (event.key === '?' || (event.code === 'Slash' && event.shiftKey))
+
+  if (isFindFile) {
+    consume(event)
+    requestFind()
     return
   }
 
@@ -3713,6 +3817,17 @@ onBeforeUnmount(() => {
       :y="paneMenu.y"
       @choose="choosePaneMenuItem"
       @close="closePaneMenu"
+    />
+
+    <!-- Find file (Alt+?): the commander's own dialog, asked of the active pane's
+         folder. Starting a search closes it and puts the matches in that pane,
+         which is the results panel from then on. -->
+    <FindFile
+      v-if="findOpen"
+      :key="activeWorkspace.id"
+      :start="activePanePath"
+      @run="runFind"
+      @cancel="closeFind"
     />
 
     <!-- The transfers in front, each its own dialog: a copy or move the user

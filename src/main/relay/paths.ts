@@ -11,7 +11,7 @@ import { app } from 'electron'
  * multiplexer's client, and so reported a directory that never moved, must not
  * survive an app that asks the multiplexer instead.
  */
-export const RELAY_VERSION = 10
+export const RELAY_VERSION = 11
 
 /**
  * The relay binary's location. Root needs an absolute path (pkexec does not do a

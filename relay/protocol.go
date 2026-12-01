@@ -49,6 +49,14 @@ type Request struct {
 	// the client sends the last offset it applied and is replayed what follows.
 	Since int64 `json:"since,omitempty"`
 
+	// Find file's question. Patterns is whether Mask is a shell pattern;
+	// Content is text a regular file must contain.
+	Mask          string `json:"mask,omitempty"`
+	Content       string `json:"content,omitempty"`
+	Patterns      bool   `json:"patterns,omitempty"`
+	Recursive     bool   `json:"recursive,omitempty"`
+	CaseSensitive bool   `json:"caseSensitive,omitempty"`
+
 	// Filled by the reader for operations whose payload follows as a BLOB
 	// frame. Never encoded in the JSON frame itself.
 	Blob []byte `json:"-"`
@@ -88,6 +96,9 @@ type Event struct {
 	// which on a remote link is a round trip per shell per tick.
 	Cwd  *string `json:"cwd,omitempty"`
 	Idle *bool   `json:"idle,omitempty"`
+	// A find:hit event's batch of matches, and how many have been found so far.
+	Hits  []FindHit `json:"hits,omitempty"`
+	Found int       `json:"found,omitempty"`
 }
 
 // Conn frames one duplex stream. Reads happen on one goroutine; writes may come

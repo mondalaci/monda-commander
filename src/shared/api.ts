@@ -8,6 +8,10 @@ import type {
   DirSizeProgress,
   DiskUsage,
   FileContent,
+  FindHit,
+  FindHitsEvent,
+  FindOptions,
+  FindOutcome,
   FsChangeEvent,
   GitChangeEvent,
   GitCommitResult,
@@ -59,6 +63,21 @@ export interface McFsApi {
    * busy after the gesture that asked for it has been taken back.
    */
   cancelDirSize(): void
+  /**
+   * Find file: walk a tree on the machine that owns it and stream the matches
+   * back as `onFindHits` batches. `id` names the search, so a stop can reach it
+   * and a pane can tell its own batches from a second pane's. The promise settles
+   * when the walk ends; a stopped search answers `stopped`, not an error, and only
+   * an unreadable starting directory is a failure.
+   */
+  find(id: string, options: FindOptions): Promise<Result<FindOutcome>>
+  /** Ask the search named `id` to stop at its next entry or batch. */
+  cancelFind(id: string): void
+  /**
+   * The matches of a running search, batched as the walk finds them. Every pane
+   * listens for the whole window and takes the batches whose id is its own.
+   */
+  onFindHits(handler: (event: FindHitsEvent) => void): () => void
   /**
    * The running total of a walk still in progress, so the row can show the size
    * as subdirectories are traversed. `path` is the folder the walk was asked
@@ -460,6 +479,9 @@ export interface McRemoteEvent {
   cwd?: string
   /** For a `pty:state` event: whether the shell owns the terminal's foreground. */
   idle?: boolean
+  /** For a `find:hit` event: the batch of matches, and how many so far. */
+  hits?: FindHit[]
+  found?: number
 }
 
 /**

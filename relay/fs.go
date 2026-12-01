@@ -168,7 +168,7 @@ func kindFromMode(mode os.FileMode) string {
 // is read from the syscall stat when it is available.
 func rawMode(info os.FileInfo) uint32 {
 	if stat, ok := info.Sys().(*syscall.Stat_t); ok {
-		return stat.Mode
+		return uint32(stat.Mode)
 	}
 	return uint32(info.Mode())
 }

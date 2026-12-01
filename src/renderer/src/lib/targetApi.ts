@@ -9,6 +9,10 @@ import type {
   DirSize,
   DiskUsage,
   FileContent,
+  FindHit,
+  FindHitsEvent,
+  FindOptions,
+  FindOutcome,
   FsChangeEvent,
   GitChangeEvent,
   GitFileBase,
@@ -83,6 +87,32 @@ function remoteFs(target: Target): McFsApi {
         return response.ok ? String(response.data ?? '') : ''
       }),
     list: async (dir) => toResult<DirListing>(await request(id, 'fs:list', { path: dir })),
+    find: async (findId: string, options: FindOptions) =>
+      toResult<FindOutcome>(
+        await request(id, 'find:run', {
+          id: findId,
+          path: options.start,
+          mask: options.mask,
+          content: options.content,
+          patterns: options.patterns,
+          recursive: options.recursive,
+          caseSensitive: options.caseSensitive
+        })
+      ),
+    cancelFind: (findId: string) => {
+      void request(id, 'find:cancel', { id: findId }).catch(() => {})
+    },
+    onFindHits: (handler: (event: FindHitsEvent) => void) => {
+      return window.mc.remote.onEvent((event) => {
+        if (event.targetId !== id || event.type !== 'find:hit') return
+        if (typeof event.id !== 'string' || !Array.isArray(event.hits)) return
+        handler({
+          id: event.id,
+          hits: event.hits as FindHit[],
+          found: typeof event.found === 'number' ? event.found : event.hits.length
+        })
+      })
+    },
     dirSize: async (path) => toResult<DirSize>(await request(id, 'fs:dirSize', { path })),
     diskUsage: async (path) => toResult<DiskUsage>(await request(id, 'fs:diskUsage', { path })),
     cancelDirSize: () => {

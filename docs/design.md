@@ -775,7 +775,7 @@ the entries behind.
 
 `+` and `-` are the commander's pair: each opens a dialog whose field is a shell
 pattern, and `+` marks every name it matches while `-` takes those marks away.
-The matching is a small glob of its own (`lib/selectMask.ts`), not the shell and
+The matching is a small glob of its own (`src/shared/selectMask.ts`), not the shell and
 not the search box's substring: `*` is any run of characters, `?` one, a
 `[...]` set is a set, and every other character is itself — so `*.tar.gz` means
 a name ending in a literal `.tar.gz`, and a pattern the regex engine refuses (a
@@ -974,6 +974,70 @@ the new folder, exactly as an in-place rename lands on the renamed entry, and
 every pane showing that directory is muted around the operation (`beginSelfChange`)
 so the folder it just made does not sweep as though a program had written it —
 the same reason `mkdir foo` at the prompt is muted.
+
+### Find file is a host-side walk, and its results are the pane
+
+`Alt+?` is mc's Find file: a start directory, a name (a shell pattern or a plain
+substring), optional text a file must contain, whether to descend, and whether the
+comparison is case-sensitive. The dialog asks only that question and closes. The
+matches take the **active pane** — mc's results panel — because a found row is an
+entry to act on, not a message: the cursor, marks, sorting, `F3`/`F4`, `F5`/`F6`,
+`F8`, `Space`'s size walks, the footer preview and the row menu all work on the
+matches exactly as they do on a listing.
+
+**The walk runs where the tree is.** A local search is `fs:find` in main
+(`src/main/find.ts`); a remote one is `find:run` in the relay (`relay/find.go`).
+The request carries a search id, the matches stream back as `find:hit` batches
+while the host is still walking, and `find:cancel` stops the walk by that id. One
+request and a host-side walk replace a listing per directory over the link, and
+the walk deliberately does **not** go through `fs:list`: a search needs neither
+the work-tree status nor the disk meter, and on a remote host those are a `git
+status` and a `statfs` per directory. The measured difference on a 48 ms link is
+the reason for the design: 1,063 directories and 35,002 files took 15.1 s through
+`fs:list` at four in flight against 0.22–0.30 s host-side; a 2,000-file content
+search took 25.1 s against 0.23 s; a 2,000-file repository walk took 5.0 s against
+0.069 s, because every remote listing was also running git. Raising the old
+client walk's concurrency to 16 only reached 4.4 s and 6.7 s, still latency-bound.
+
+Both backends walk the same way. Entries are read by the listing's own reader
+(`src/main/entry.ts` for main, `readEntry` in the relay): a symlink follows its
+target for kind, size and mode, while the link itself stays marked. A symlinked
+directory is matched but never descended — following one could walk back into the
+tree it came from. A content search reads a regular file with the viewer's own
+ceilings (8 MiB, binary refusal) and compares the text; files that match only the
+name find and files that match its content find are the same set of rules. The
+hide mode is deliberately not applied: a search asks what exists, not what a
+listing leaves out. `FIND_RESULT_LIMIT` (5,000) stops a search whose answer is
+"everything"; the pane's title says it stopped there. The mask is the pane's
+`compileMask`, moved to `src/shared/selectMask.ts` so main can compile it too, and
+`relay/find.go` ports its rules (`*`, `?`, a `[...]` class with `!` or `^`, an
+unterminated class as a literal) so `*.txt` means the same on either side.
+
+**The pane is the results panel, and its title carries the question.** `Find:`
+draws the mask, the content when there is one, the three choices (`patterns` or
+`substring`, `recursive` or `here`, `case` or `ignore case`) and the root it
+started in, then how the search stands; a narrow pane gives up the root first,
+and the chip's hover text has the whole question either way. `state.find` is a
+mode of the pane beside quick cd: the listing is held aside, the pane's `path`,
+watcher and shell sync go on meaning the directory the search started in, and
+leaving the results is a restore rather than a re-read. The two modes share one held listing, so a search
+started over a quick cd list first gives the listing back, and quick cd over
+results does the same. Results arrive in batches and are folded into `allRows` in the
+listing's current order, so a sort by size or modified keeps its promise while the
+walk is still finding rows. A found row carries two extra fields: `findParent`,
+the listing it was read from, and `findDir`, where it sits relative to the root
+(the dim folder drawn after the name). Enter reveals — a file's folder with the
+file under the cursor, a matched directory itself — and `navigateTo` is what leaves
+the mode, so a reveal is one navigation and never a path rebuilt by cutting a
+string. `Ctrl+R` re-runs the same search; Escape stops a running walk and keeps
+what it found, and the next Escape gives the listing back. A delete or a move
+drops the rows it took away (`dropFindRows`), falling the cursor the way a re-list
+does; a copy leaves its sources where they are.
+
+An archive is the one place the results cannot go: the backends walk a real
+filesystem, so the dialog says searching inside an archive is not supported yet
+rather than pretending. The relay's `relayVersion` and the app's `RELAY_VERSION`
+move together for the new operation, and the bundled relay is rebuilt with them.
 
 ### A transfer shows its progress, and can be parked in the title bar
 

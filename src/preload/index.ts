@@ -9,6 +9,9 @@ import type {
   DirSizeProgress,
   DiskUsage,
   FileContent,
+  FindHitsEvent,
+  FindOptions,
+  FindOutcome,
   FsChangeEvent,
   GitChangeEvent,
   GitCommitResult,
@@ -44,6 +47,14 @@ const api: McApi = {
       const listener = (_event: IpcRendererEvent, payload: DirSizeProgress) => handler(payload)
       ipcRenderer.on('fs:dir-size-progress', listener)
       return () => ipcRenderer.off('fs:dir-size-progress', listener)
+    },
+    find: (id: string, options: FindOptions): Promise<Result<FindOutcome>> =>
+      ipcRenderer.invoke('fs:find', id, options),
+    cancelFind: (id: string) => ipcRenderer.send('fs:find-cancel', id),
+    onFindHits: (handler: (event: FindHitsEvent) => void) => {
+      const listener = (_event: IpcRendererEvent, payload: FindHitsEvent) => handler(payload)
+      ipcRenderer.on('fs:find-hits', listener)
+      return () => ipcRenderer.off('fs:find-hits', listener)
     },
     read: (target: string): Promise<Result<FileContent>> => ipcRenderer.invoke('fs:read', target),
     readImage: (target: string): Promise<Result<ImagePreview>> =>

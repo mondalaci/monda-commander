@@ -20,7 +20,7 @@ import (
 // operation to the protocol is what bumps it — and so is a change in what an
 // existing answer means, since a stale daemon answering the old way would be
 // taken as current.
-const relayVersion = 10
+const relayVersion = 11
 
 type HelloInfo struct {
 	Version      int    `json:"version"`
@@ -200,6 +200,16 @@ func handle(conn *Conn, req Request, id uint32) {
 	case "fs:delete":
 		outcome, err := deleteEntries(req.Targets)
 		respond(outcome, err)
+
+	case "find:run":
+		outcome, err := findTree(conn, req, id)
+		respond(outcome, err)
+
+	case "find:cancel":
+		if run, ok := findRuns.Load(req.ID); ok {
+			run.(*findRun).stop()
+		}
+		respond(nil, nil)
 
 	case "fs:hideAdd":
 		file, err := addHiddenName(req.Dir, req.Name)

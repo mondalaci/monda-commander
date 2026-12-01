@@ -9,13 +9,59 @@ import { archiveSupported } from '@renderer/lib/archive'
 import { hideMode } from '@renderer/composables/useHideMode'
 import { quickCdDirs, homeDir, quickCdLabel } from '@renderer/composables/useQuickCd'
 import { buildGitView, type GitView } from '@renderer/lib/gitMark'
-import { compileMask } from '@renderer/lib/selectMask'
+import { compileMask } from '@shared/selectMask'
+import { relativeLocation } from '@shared/find'
 import { nextViewMode, stepThumbScale, THUMB_SCALE_DEFAULT_STEP, type ViewMode } from '@shared/viewMode'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import { shouldExecute } from '@renderer/lib/executable'
-import type { DirEntry, DiskUsage, GitStatus, PanelSide } from '@shared/types'
+import type {
+  DirEntry,
+  DiskUsage,
+  FindHit,
+  FindOptions,
+  GitStatus,
+  PanelSide
+} from '@shared/types'
 
-export type PaneEntry = DirEntry & { isParent?: boolean }
+export type PaneEntry = DirEntry & {
+  isParent?: boolean
+  /**
+   * For a find result: the listing the entry was read from, which is what a
+   * reveal navigates to. It is the raw location — an archive's NUL-joined one
+   * included — because the row's own path is not necessarily a path a pane can
+   * be pointed at with a folder split.
+   */
+  findParent?: string
+  /** For a find result: where it sits relative to the search's root. */
+  findDir?: string
+}
+
+/**
+ * The Find file search a pane is showing results for. The rows themselves live
+ * in `allRows`/`entries`, exactly as a listing's do, so every cursor move, mark,
+ * sort and transfer works on them; this is the search's own state — what was
+ * asked, and how far it has got.
+ */
+export interface FindState {
+  /** The search's id, which its batches and its stop are addressed by. */
+  id: string
+  root: string
+  mask: string
+  content: string
+  patterns: boolean
+  recursive: boolean
+  caseSensitive: boolean
+  /** True until the host's walk has answered. */
+  scanning: boolean
+  /** True once a stop has been asked for, before the walk has answered. */
+  stopping: boolean
+  stopped: boolean
+  /** True when the host stopped at the result limit rather than the tree's end. */
+  limit: boolean
+  found: number
+  dirs: number
+  files: number
+}
 
 export type ScrollAlign = 'nearest' | 'start' | 'end'
 
@@ -99,6 +145,14 @@ export interface PaneState {
    * go on referring to the directory behind it.
    */
   quickCd: boolean
+  /**
+   * The Find file search whose results the pane is showing in place of its
+   * listing, or null. It is a mode of the pane like quick cd: the pane's path,
+   * watcher and shell sync go on meaning the directory the search started in,
+   * while `allRows` are the matches. A navigation leaves it; Escape gives the
+   * listing back exactly as it was.
+   */
+  find: FindState | null
   /**
    * The left-to-right order of the listing's columns, kept per pane. It is not
    * the sort: that says *which* column orders the rows, this says where each
@@ -283,6 +337,20 @@ export interface PaneController {
    * the pane was showing, untouched.
    */
   toggleQuickCd(): void
+  /**
+   * Replace the pane's rows with a Find file search's results, streaming them in
+   * as the host finds them. The search runs where the tree is — main for a local
+   * pane, the relay for a remote one — so this is one request, not a listing per
+   * directory. A search already running is abandoned, and a quick cd list gives
+   * the listing back first.
+   */
+  startFind(options: FindOptions): void
+  /** Ask the running search to stop where it is; what it found stays. */
+  stopFind(): void
+  /** Leave the results and give the listing back exactly as it was. */
+  leaveFind(): void
+  /** Re-run the search the results came from, from its own start directory. */
+  restartFind(): void
   /** Swap one column's type, rebuilding the listing when it was the sorted one. */
   setColumnType(index: number, key: SortKey): void
   /**
@@ -687,6 +755,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     sortKey: 'name',
     sortDir: 'asc',
     quickCd: false,
+    find: null,
     columnOrder: ['name', 'size', 'modified'],
     columnEdit: false,
     columnFocus: 0,
@@ -747,6 +816,19 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
+   * Rebuild the rows after a change of the sort. Find results are already in
+   * hand — there is no directory behind them to read — so they are re-ordered
+   * directly, exactly as the listing's own rows are.
+   */
+  function rebuildRows(): void {
+    if (state.find !== null) {
+      state.allRows = sortEntries(state.allRows, state.sortKey, state.sortDir, state.dirSizes)
+      return
+    }
+    state.allRows = buildRows()
+  }
+
+  /**
    * Drop marks for rows that are no longer on screen — an entry that left the
    * directory, or one the hide mode is now covering. A mark is a promise about
    * what F5/F6/F8 act on, and an invisible one would make the footer's count
@@ -766,9 +848,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * too, keeping the cursor on the entry it was on wherever that entry survives.
    */
   watch(hideMode, () => {
-    // The rows on screen are the quick cd list; the hide mode is about a
-    // directory listing, which is not the one being shown.
-    if (state.quickCd) return
+    // The rows on screen are the quick cd list or find results; the hide mode is
+    // about a directory listing, which is not the one being shown.
+    if (state.quickCd || state.find !== null) return
     const previous = current()
     state.allRows = buildRows()
     pruneSelection()
@@ -867,6 +949,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    */
   function beginRename(): void {
     if (state.quickCd) return
+    if (state.find !== null) {
+      state.error = 'Leave the find results to rename in place'
+      return
+    }
     if (refuseInArchive()) return
     const entry = current()
     if (!entry || entry.isParent) return
@@ -1179,10 +1265,23 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     scheduleSizeSort()
   })
 
+  /**
+   * A search belongs to the pane that asked for it, keyed by its id: the window
+   * hears every search's batches and this pane takes only its own. A batch that
+   * lands after the mode was left, or after another search replaced it, is not
+   * one this pane has rows for.
+   */
+  const stopFindHits = api.fs.onFindHits((event) => {
+    if (state.find === null || state.find.id !== event.id) return
+    appendFindHits(event.hits)
+  })
+
   onScopeDispose(() => {
     stopWatching()
     stopGitWatching()
     stopDirSizeProgress()
+    stopFindHits()
+    if (state.find !== null) api.fs.cancelFind(state.find.id)
     sizeStops.delete(stopSizing)
     unwatchCurrent()
     unwatchRepo()
@@ -1285,7 +1384,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     if (state.quickCd) return
     if (!state.path || state.sortKey !== 'size') return
     const previous = current()
-    state.allRows = buildRows()
+    rebuildRows()
     applyFilter(previous)
   }
 
@@ -1293,7 +1392,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // A navigation is about a real directory: the quick cd list gives the pane
     // back before the listing is replaced — the shell's own `cd` at the prompt
     // goes through here too, so a shell that moves must not leave the mode on
-    // over a listing it is not showing.
+    // over a listing it is not showing. Find results are not a place either, so
+    // the listing is given back before the new one is read — which is also what
+    // leaves the pane whole if the read fails.
+    if (state.find !== null) leaveFind()
     if (state.quickCd) toggleQuickCd()
     state.loading = true
     state.error = null
@@ -1363,9 +1465,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * far as the row closest before it (`resolveAnchor`), never to the top.
    */
   async function refresh(focusPath?: string): Promise<void> {
-    // A watcher event or Ctrl+R is about the directory behind the quick cd list;
-    // re-listing it would replace the bookmarks on screen with its entries.
-    if (state.quickCd) return
+    // A watcher event is about the directory behind the quick cd list or the
+    // find results; re-listing it would replace the rows on screen with its
+    // entries. Ctrl+R over find results re-runs the search instead (App.vue).
+    if (state.quickCd || state.find !== null) return
     if (!state.path || state.loading) return
 
     const result = await api.fs.list(state.path)
@@ -1477,7 +1580,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       state.sortKey = key
       state.sortDir = 'asc'
     }
-    state.allRows = buildRows()
+    rebuildRows()
     applyFilter(previous)
   }
 
@@ -1577,12 +1680,13 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
-   * The listing the pane was showing when the quick cd list took its place, so
-   * leaving the mode gives it back exactly as it was. It is held here and not in
-   * `state` because it is the *previous* listing, never something the view draws:
-   * while the mode is on the rows on screen are the bookmarks. The pane's path,
-   * watcher, marks, sort and column order are deliberately not stashed — the mode
-   * does not touch them, and restoring the rows is the whole of the swap.
+   * The listing the pane was showing when a mode that replaces the rows took its
+   * place — the quick cd list, or Find file's results — so leaving the mode gives
+   * it back exactly as it was. Only one such mode is on at a time, so one stash
+   * serves both. It is held here and not in `state` because it is the *previous*
+   * listing, never something the view draws. The marks are stashed as a copy
+   * because find results carry marks of their own; the pane's path, watcher, sort
+   * and column order are deliberately not stashed — the modes do not touch them.
    */
   let browseListing: {
     allRows: PaneEntry[]
@@ -1592,6 +1696,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     parent: string | null
     searchActive: boolean
     searchQuery: string
+    selected: Set<string>
   } | null = null
 
   /**
@@ -1618,6 +1723,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * archive as it can anywhere else.
    */
   function toggleQuickCd(): void {
+    // The two modes replace the same held listing, so the results give it back
+    // before the quick cd list takes its place.
+    if (state.find !== null) leaveFind()
+
     if (state.quickCd) {
       state.quickCd = false
       const held = browseListing
@@ -1630,6 +1739,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
         state.parent = held.parent
         state.searchActive = held.searchActive
         state.searchQuery = held.searchQuery
+        state.selected = held.selected
         state.scrollAlign = 'nearest'
         state.animateScroll = false
       }
@@ -1643,7 +1753,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       cursor: state.cursor,
       parent: state.parent,
       searchActive: state.searchActive,
-      searchQuery: state.searchQuery
+      searchQuery: state.searchQuery,
+      selected: new Set(state.selected)
     }
     state.quickCd = true
     // The list is meant to be typed into: the incremental search is opened with
@@ -1663,6 +1774,193 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     if (!state.quickCd) return
     showQuickCdRows(current()?.path)
   })
+
+  /**
+   * Find file's results, as the pane's rows. The search runs on the host, so the
+   * pane's work is turning each match into a row and keeping the listing's order:
+   * a batch arrives in discovery order, and `sortEntries` puts it in the column
+   * the user is reading. The relative folder is kept on the row (`findDir`) for
+   * the name cell to draw dimly after the name, and the listing it came from
+   * (`findParent`) is what a reveal navigates to.
+   */
+  function appendFindHits(hits: FindHit[]): void {
+    const find = state.find
+    if (find === null || hits.length === 0) return
+    const previous = current()
+    for (const hit of hits) {
+      state.allRows.push({
+        ...hit.entry,
+        findParent: hit.dir,
+        findDir: relativeLocation(find.root, hit.dir)
+      })
+    }
+    state.allRows = sortEntries(state.allRows, state.sortKey, state.sortDir, state.dirSizes)
+    find.found = Math.max(find.found, state.allRows.length)
+    applyFilter(previous)
+  }
+
+  /**
+   * Drop rows an operation has taken away — a deleted result, or the source of a
+   * move. The cursor falls the way a re-list's does (`resolveAnchor`), so removing
+   * the row under it lands on the closest row before it rather than on the first.
+   */
+  function dropFindRows(paths: string[]): void {
+    if (state.find === null || paths.length === 0) return
+    const gone = new Set(paths)
+    const previous = current()
+    const beforeVisible = state.entries
+    state.allRows = state.allRows.filter((row) => !gone.has(row.path))
+    for (const path of paths) state.selected.delete(path)
+    applyFilter(resolveAnchor(filteredRows(), beforeVisible, previous, undefined))
+    if (state.find !== null) state.find.found = state.allRows.length
+  }
+
+  /**
+   * Leave the results and give the listing back exactly as it was. A navigation
+   * goes through here too, so a read that fails leaves the pane on the listing it
+   * came from rather than on rows whose mode has ended.
+   */
+  function leaveFind(): void {
+    const find = state.find
+    if (find === null) return
+    api.fs.cancelFind(find.id)
+    state.find = null
+
+    const held = browseListing
+    browseListing = null
+    if (held) {
+      state.allRows = held.allRows
+      state.entries = held.entries
+      state.itemCount = held.itemCount
+      state.cursor = held.cursor
+      state.parent = held.parent
+      state.searchActive = held.searchActive
+      state.searchQuery = held.searchQuery
+      state.selected = held.selected
+    }
+    state.scrollAlign = 'nearest'
+    state.animateScroll = false
+  }
+
+  /**
+   * Run one search and fold its outcome back in. The id is the guard: a search
+   * abandoned for another one, or for a navigation, cannot land in the rows the
+   * pane is showing now.
+   */
+  async function runFind(id: string, options: FindOptions): Promise<void> {
+    try {
+      const result = await api.fs.find(id, options)
+      const find = state.find
+      if (find === null || find.id !== id) return
+
+      find.scanning = false
+      find.stopping = false
+      if (!result.ok) {
+        // Only the starting directory can fail the search. Give the listing back
+        // with the reason in the pane's notice rather than an empty fake listing.
+        state.error = `${result.error.code}: ${result.error.message}`
+        leaveFind()
+        return
+      }
+
+      find.found = result.data.found
+      find.dirs = result.data.dirs
+      find.files = result.data.files
+      find.stopped = result.data.stopped
+      find.limit = result.data.limit
+    } catch (error) {
+      if (state.find?.id !== id) return
+      state.error = String(error)
+      leaveFind()
+    }
+  }
+
+  /**
+   * Replace the pane's rows with a search of the target's own filesystem. The
+   * listing is held aside first, so leaving the mode is a restore; a running
+   * search is abandoned, and a quick cd list gives the listing back before the
+   * search takes it. An archive has no host-side walk in the backend, so the
+   * refusal is said in the pane's notice rather than searched.
+   */
+  function startFind(options: FindOptions): void {
+    if (isArchivePath(options.start)) {
+      state.error = 'Not supported inside an archive yet'
+      return
+    }
+    if (state.find !== null) leaveFind()
+    if (state.quickCd) toggleQuickCd()
+
+    browseListing = {
+      allRows: state.allRows,
+      entries: state.entries,
+      itemCount: state.itemCount,
+      cursor: state.cursor,
+      parent: state.parent,
+      searchActive: state.searchActive,
+      searchQuery: state.searchQuery,
+      selected: new Set(state.selected)
+    }
+
+    // A search's id is its own across the whole app: two panes can start one in
+    // the same millisecond, and a batch must never land in the other's rows.
+    const unique =
+      typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+        ? crypto.randomUUID()
+        : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`
+    const id = `find-${unique}`
+    state.find = {
+      id,
+      root: options.start,
+      mask: options.mask,
+      content: options.content,
+      patterns: options.patterns,
+      recursive: options.recursive,
+      caseSensitive: options.caseSensitive,
+      scanning: true,
+      stopping: false,
+      stopped: false,
+      limit: false,
+      found: 0,
+      dirs: 0,
+      files: 0
+    }
+    state.parent = null
+    state.allRows = []
+    state.entries = []
+    state.itemCount = 0
+    state.cursor = 0
+    state.searchActive = false
+    state.searchQuery = ''
+    state.selected.clear()
+    state.renaming = null
+    state.scrollAlign = 'nearest'
+    state.animateScroll = false
+    state.error = null
+
+    void runFind(id, options)
+  }
+
+  function stopFind(): void {
+    const find = state.find
+    if (find === null || !find.scanning || find.stopping) return
+    find.stopping = true
+    api.fs.cancelFind(find.id)
+  }
+
+  function restartFind(): void {
+    const find = state.find
+    if (find === null) return
+    const options: FindOptions = {
+      start: find.root,
+      mask: find.mask,
+      content: find.content,
+      patterns: find.patterns,
+      recursive: find.recursive,
+      caseSensitive: find.caseSensitive
+    }
+    leaveFind()
+    startFind(options)
+  }
 
   /**
    * Keep `columnFocus` pointing at a column that is actually in the order.
@@ -1745,7 +2043,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     const previous = current()
     state.sortKey = order[0] ?? 'name'
     state.sortDir = 'asc'
-    state.allRows = buildRows()
+    rebuildRows()
     applyFilter(previous)
   }
 
@@ -1772,7 +2070,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
 
     const previous = current()
     state.sortKey = key
-    state.allRows = buildRows()
+    rebuildRows()
     applyFilter(previous)
   }
 
@@ -2114,6 +2412,14 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       if (!failedPaths.has(target.path)) state.selected.delete(target.path)
     }
 
+    // A find result's row is the entry itself, so one that left its directory
+    // leaves the results too; the rest stay where the search put them.
+    if (state.find !== null) {
+      dropFindRows(
+        targets.filter((target) => !failedPaths.has(target.path)).map((target) => target.path)
+      )
+    }
+
     // A single entry moved to a name inside this same directory is a rename in
     // place (the F6 dialog's non-directory destination): its old path is gone,
     // so without this refresh would fall back to the first row. Hand the new
@@ -2200,6 +2506,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // took — the one under the cursor or not — falls the same way an externally
     // deleted one does.
     for (const removed of result.data.deleted) state.selected.delete(removed)
+    if (state.find !== null) dropFindRows(result.data.deleted)
 
     await refresh()
 
@@ -2219,6 +2526,19 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   async function activate(force = false): Promise<void> {
     const entry = current()
     if (!entry) return
+
+    // A find result is where the entry is, not something the pane is showing:
+    // Enter reveals it — a file's folder with the file under the cursor, a
+    // matched folder itself — and `navigateTo` leaves the results on the way.
+    if (state.find !== null) {
+      if (entry.isParent) return
+      if (entry.kind === 'directory') {
+        await navigateTo(entry.path)
+        return
+      }
+      await navigateTo(entry.findParent ?? parentOf(entry.path), entry.path)
+      return
+    }
 
     // A quick cd row is a directory to go to rather than one to show: Enter takes
     // the pane there and leaves the list, exactly as descending does in a
@@ -2336,6 +2656,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     stepTileScale,
     resetTileScale,
     toggleQuickCd,
+    startFind,
+    stopFind,
+    leaveFind,
+    restartFind,
     setColumnType,
     addColumn,
     removeColumn,

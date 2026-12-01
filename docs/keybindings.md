@@ -168,6 +168,31 @@ after it, `Delete` drops it, and `Alt+Left`/`Alt+Right` re-order it. A type a
 column already shows is greyed out in every other picker, since a column is shown
 once; `Alt+E`, the icon, or `Escape` leaves the mode,
 
+`Alt+?` opens the Find file dialog — mc's own Find — asking about the active
+pane's folder. **File name** is matched as a shell pattern (`*`, `?`, `[abc]`, as
+`+`/`-` do), or as a plain substring with **Using shell patterns** off;
+**Content**, when one is given, is text a regular file must hold, and a folder has
+none to hold, so a content search finds files only. **Find recursively** walks the
+tree — a link to a folder is a match but not a road the walk takes, and the hide
+mode is deliberately not applied, since a search asks what is there rather than
+what a listing leaves out. The search runs where the tree is — in main for a local
+pane, in the relay for a remote one — and its results **take the active pane's
+listing**, arriving in batches as the host finds them. The title carries the
+whole question — `Find: <mask> ⊃ “content” patterns · recursive · case in
+<root>` — and the count or state beside it, with the × button (or Escape) giving
+the listing back. The rows are
+ordinary rows, so the arrows/`PgUp`/`PgDn`/`Home`/`End`, the marks, sorting,
+`F3`/`F4`, `F5`/`F6`/`F8`, `Space`'s size walks and the footer preview all work on
+them; each row draws its folder dimly after its name. `Enter` — or a double-click
+— reveals the row, a file's folder with the file under the cursor and a matched
+folder itself, and leaves the results. `Ctrl+R` re-runs the same search;
+`Escape` stops a running walk and keeps what it found, and the next `Escape`
+gives the listing back. **Start at** is the pane's own location; a typed `~` is
+home, and a path that is neither absolute nor `~` is taken from the pane's folder.
+Searching inside an archive is not supported yet, which the dialog says rather
+than starting. The mask, content and options are remembered for the session, while
+the start follows the pane,
+
 `Alt+T` cycles the active pane's view — the detail listing, a wall of thumbnails,
 and back to the listing. The mode is the pane's own, like its sort and its
 columns: it changes how the rows are drawn and nothing about which rows they are,
@@ -298,7 +323,7 @@ room to be seen in, so they are all handed to whatever is running in it.
 Midnight commander is what makes that matter, since the gesture and the program
 want the same key: `Alt+S` (Search), `Alt+A` (PutCurrentPath), `Alt+Enter`
 (PutCurrentSelected), `Alt+O` (PanelOtherCd), `Alt+T` (ChangeListingFormat),
-`Ctrl+R` (Reread) and `Alt+.`
+`Alt+?` (Find file), `Ctrl+R` (Reread) and `Alt+.`
 (ShowHidden) are pane
 gestures of ours *and* of mc's, and a plain shell's readline has `Ctrl+R`,
 `Alt+.`, `Alt+T` (transpose-words), `Alt+C` (capitalize-word) and `Ctrl+G`

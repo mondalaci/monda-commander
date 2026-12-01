@@ -7,7 +7,8 @@ import { ipcMain, nativeImage, shell, type WebContents } from 'electron'
 import { isArchivePath, splitArchivePath } from '@shared/archive'
 import { HIDE_MARKER } from '@shared/hide'
 import { imageMimeFor } from '@shared/image'
-import { identityOf } from '../identity'
+import { readEntry } from '../entry'
+import { startFind, type FindRun } from '../find'
 import { readImageSize } from '../imageSize'
 import { statusFor as gitStatusFor } from './git'
 import {
@@ -28,24 +29,15 @@ import type {
   ListingEntries,
   DirSize,
   DiskUsage,
-  EntryKind,
   FileContent,
+  FindOptions,
+  FindOutcome,
   ImagePreview,
   PixelSize,
   MoveFailure,
   MoveOutcome,
   Result
 } from '@shared/types'
-
-function kindFromStats(stats: Stats): EntryKind {
-  if (stats.isDirectory()) return 'directory'
-  if (stats.isFile()) return 'file'
-  if (stats.isSymbolicLink()) return 'symlink'
-  if (stats.isSocket()) return 'socket'
-  if (stats.isFIFO()) return 'fifo'
-  if (stats.isCharacterDevice() || stats.isBlockDevice()) return 'device'
-  return 'unknown'
-}
 
 function toFsError(error: unknown): { code: string; message: string } {
   const err = error as NodeJS.ErrnoException
@@ -541,43 +533,6 @@ async function diskUsageFor(target: string): Promise<DiskUsage> {
     used: blockSize * (stats.blocks - stats.bfree),
     free: blockSize * stats.bavail,
     mount: await mountPointFor(probe)
-  }
-}
-
-async function readEntry(dir: string, name: string): Promise<DirEntry> {
-  const full = path.join(dir, name)
-
-  let stats: Stats
-  let isSymlink = false
-  try {
-    stats = await fs.lstat(full)
-    isSymlink = stats.isSymbolicLink()
-    if (isSymlink) stats = await fs.stat(full)
-  } catch {
-    stats = await fs.lstat(full)
-  }
-
-  let symlinkTarget: string | null = null
-  if (isSymlink) {
-    try {
-      symlinkTarget = await fs.readlink(full)
-    } catch {
-      symlinkTarget = null
-    }
-  }
-
-  return {
-    name,
-    path: full,
-    kind: kindFromStats(stats),
-    isSymlink,
-    symlinkTarget,
-    size: stats.size,
-    mtimeMs: stats.mtimeMs,
-    mode: stats.mode,
-    // A symlink is followed above, exactly as its size and mode are, so the two
-    // names are the target's — the file the row really shows.
-    ...identityOf(stats)
   }
 }
 
@@ -1158,6 +1113,9 @@ interface SizeWalk {
 
 const sizeWalks = new Map<number, Set<SizeWalk>>()
 
+/** Find file walks this window is running, by the id the renderer gave each. */
+const findRuns = new Map<number, Map<string, FindRun>>()
+
 export function registerFsHandlers(): void {
   ipcMain.handle('fs:home', () => os.homedir())
 
@@ -1204,6 +1162,62 @@ export function registerFsHandlers(): void {
   // Whether a pane can enter archives at all. Asked once by the renderer; false
   // is why Enter on a `.zip` opens it with the system instead.
   ipcMain.handle('fs:can-archive', () => canArchive())
+
+  /**
+   * Find file, walked on this machine. The matches stream to the window in
+   * batches while the walk is still going (`fs:find-hits`), and the invoke
+   * settles with the outcome — stopped is an outcome, not a failure, and only a
+   * starting directory that cannot be read is an error. Searches are keyed by
+   * the window that asked and the id it gave, so two panes can search at once
+   * and a stop reaches the right walk.
+   */
+  ipcMain.handle(
+    'fs:find',
+    async (
+      event,
+      id: string,
+      options: FindOptions
+    ): Promise<Result<FindOutcome>> => {
+      if (
+        typeof id !== 'string' ||
+        id === '' ||
+        typeof options?.start !== 'string' ||
+        options.start === ''
+      ) {
+        return { ok: false, error: { code: 'EINVAL', message: 'No search to start' } }
+      }
+
+      const sender = event.sender
+      let runs = findRuns.get(sender.id)
+      if (!runs) {
+        runs = new Map()
+        findRuns.set(sender.id, runs)
+      }
+      // One id is one search: a duplicate replaces the one it names.
+      runs.get(id)?.cancel()
+
+      const run = startFind(options, (hits, found) => {
+        if (!sender.isDestroyed()) sender.send('fs:find-hits', { id, hits, found })
+      })
+      runs.set(id, run)
+      const cancelOnDestroy = (): void => run.cancel()
+      sender.once('destroyed', cancelOnDestroy)
+
+      try {
+        return { ok: true, data: await run.done }
+      } catch (error) {
+        return { ok: false, error: toFsError(error) }
+      } finally {
+        sender.removeListener('destroyed', cancelOnDestroy)
+        if (runs.get(id) === run) runs.delete(id)
+        if (runs.size === 0) findRuns.delete(sender.id)
+      }
+    }
+  )
+
+  ipcMain.on('fs:find-cancel', (event, id: string) => {
+    if (typeof id === 'string') findRuns.get(event.sender.id)?.get(id)?.cancel()
+  })
 
   ipcMain.handle('fs:dir-size', async (event, target: string): Promise<Result<DirSize>> => {
     if (typeof target !== 'string' || target.length === 0) {

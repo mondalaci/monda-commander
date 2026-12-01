@@ -55,6 +55,7 @@ import PlaybackOsd from '@renderer/components/PlaybackOsd.vue'
 import { hideMode, hideToggleTick } from '@renderer/composables/useHideMode'
 import { pdfView, setPdfFit, setPdfZoom } from '@renderer/composables/usePdfView'
 import { archiveDisplay } from '@shared/archive'
+import { readableLocation } from '@shared/find'
 import { docFormatFor, type DocFormat } from '@shared/doc'
 import { HIDE_MODE_OFF_TOOLTIP, HIDE_MODE_TOOLTIP } from '@shared/hide'
 import { COMMIT_TOOLTIP } from '@shared/git'
@@ -846,6 +847,71 @@ const previewTarget = computed(() => {
  * The full archive path is carried for the chip's own tooltip.
  */
 const archiveTitle = computed(() => archiveDisplay(props.controller.state.path))
+
+/** Whether the pane is showing Find file's results rather than its listing. */
+const findMode = computed(() => props.controller.state.find !== null)
+
+/**
+ * Everything the search was asked with, in the title's own words: the mask, the
+ * content when there is one, the three choices the checkboxes made, and the
+ * directory it started in. The title is one line and a narrow pane will cut the
+ * root first — the full summary is in `findTooltip` either way.
+ */
+const findParams = computed(() => {
+  const find = props.controller.state.find
+  if (find === null) return null
+  return {
+    mask: find.mask || '*',
+    content: find.content,
+    root: readableLocation(find.root),
+    options: [
+      find.patterns ? 'patterns' : 'substring',
+      find.recursive ? 'recursive' : 'here',
+      find.caseSensitive ? 'case' : 'ignore case'
+    ].join(' · ')
+  }
+})
+
+/** The options' long form, for the title's hover text. */
+const findOptionsTooltip = computed(() => {
+  const find = props.controller.state.find
+  if (find === null) return ''
+  return [
+    find.patterns ? 'Shell patterns' : 'Plain substring',
+    find.recursive ? 'Recursive' : 'This folder only',
+    find.caseSensitive ? 'Case sensitive' : 'Case insensitive'
+  ].join(' · ')
+})
+
+/**
+ * How the search stands, beside its mask: the count while it streams in, and one
+ * word for each way it can end. The count is the rows in hand, so it moves with
+ * the batches rather than only when the host's walk answers.
+ */
+const findStatus = computed(() => {
+  const find = props.controller.state.find
+  if (find === null) return ''
+  const total = props.controller.state.allRows.length
+  const count = total.toLocaleString()
+  if (find.scanning) return find.stopping ? 'Stopping…' : `Finding… ${count}`
+  if (find.limit) return `${count} · stopped at the limit`
+  if (find.stopped) return `Stopped · ${count}`
+  return total === 0 ? 'Nothing found' : `${count} found`
+})
+
+/** What the find chip says in its tooltip: every question the search was asked. */
+const findTooltip = computed(() => {
+  const find = props.controller.state.find
+  const params = findParams.value
+  if (find === null || params === null) return ''
+  const content = params.content ? `\nContent: “${params.content}”` : ''
+  return (
+    `Find: ${params.mask}${content}\n` +
+    `${findOptionsTooltip.value}\n` +
+    `Start: ${params.root}\n\n` +
+    'Escape stops a running search, then gives the listing back.'
+  )
+})
 
 /**
  * Where the preview for the row in hand has got to. `probing` is "the shape is
@@ -5609,12 +5675,63 @@ function onRenameBlur(): void {
         :class="active ? 'bg-accent text-fg-bright' : 'bg-surface text-fg-dim'"
       >
         <span class="flex min-w-0 flex-1 items-center text-ui-sm">
+          <!-- Find file's results are not a place, so the title names the search
+               instead of a path: the mask, and the count or the word for how it
+               ended. The chip's tooltip carries the root and the content. -->
+          <template v-if="findMode && findParams">
+            <!-- One clipped line: the mask, the content, the three options and
+                 the root, then how the search stands. A narrow pane gives up the
+                 root first; the hover text carries the whole query either way. -->
+            <span class="flex min-w-0 flex-1 items-center overflow-hidden">
+              <svg
+                viewBox="0 0 24 24"
+                class="mr-1.5 h-3 w-3 shrink-0"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+                :title="findTooltip"
+              >
+                <circle cx="10.5" cy="10.5" r="6.5" />
+                <path d="m15.5 15.5 4 4" />
+              </svg>
+              <span class="shrink-0 font-medium text-fg-bright">Find:</span>
+              <span
+                class="ml-2 max-w-[35%] min-w-0 shrink-0 truncate font-medium text-fg-bright"
+                :title="findTooltip"
+              >
+                {{ findParams.mask }}
+              </span>
+              <span
+                v-if="findParams.content"
+                class="ml-2 min-w-0 shrink truncate text-fg-dim"
+                :title="`Content: ${findParams.content}`"
+              >
+                ⊃ “{{ findParams.content }}”
+              </span>
+              <span
+                class="ml-2 min-w-0 shrink truncate text-ui-sm text-fg-dim"
+                :title="findOptionsTooltip"
+              >
+                {{ findParams.options }}
+              </span>
+              <span
+                class="ml-2 min-w-0 flex-1 truncate text-ui-sm text-fg-dim"
+                :title="`Start: ${findParams.root}`"
+              >
+                in {{ findParams.root }}
+              </span>
+              <span class="ml-2 shrink-0 text-ui-sm opacity-80">{{ findStatus }}</span>
+            </span>
+          </template>
           <!-- An archive the pane is inside: the archive's own name is drawn in
                the archive hue, so it reads as set apart from the entry path after
                it. A folder merely *named* `foo.zip` keeps the plain title colour,
                which is how the two are told apart in the title. The segments
                carry no space between them, so the title stays one path. -->
-          <span v-if="quickCdMode" class="min-w-0 flex-1 truncate font-medium text-fg-bright">
+          <span v-else-if="quickCdMode" class="min-w-0 flex-1 truncate font-medium text-fg-bright">
             Quick cd
           </span>
           <template v-else-if="archiveTitle">
@@ -5635,6 +5752,45 @@ function onRenameBlur(): void {
           </template>
           <span v-else class="min-w-0 flex-1 truncate">{{ controller.state.path || '—' }}</span>
         </span>
+        <!-- A running search can be stopped where it is, keeping the rows it
+             already found; the close button beside it leaves the mode outright.
+             Escape is the pair's keyboard: first stop, then back. -->
+        <button
+          v-if="findMode && controller.state.find?.scanning"
+          type="button"
+          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-50"
+          :disabled="controller.state.find?.stopping"
+          title="Stop the search (Escape)"
+          aria-label="Stop the search"
+          @click.stop="controller.stopFind()"
+        >
+          <svg viewBox="0 0 24 24" class="h-3 w-3" fill="currentColor" aria-hidden="true">
+            <rect x="6" y="6" width="12" height="12" rx="1.5" />
+          </svg>
+        </button>
+        <!-- The results are a mode with no other way out on screen — the title
+             bar is where the way back has to live, exactly as quick cd's star is.
+             Escape is the same gesture, so the button's tooltip names it. -->
+        <button
+          v-if="findMode"
+          type="button"
+          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
+          title="Back to the listing (Escape)"
+          aria-label="Close find results"
+          @click.stop="controller.leaveFind()"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            class="h-3.5 w-3.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
+        </button>
         <!-- The work tree this pane is in: its HEAD, how far that has drifted
              from its upstream, and how much of the tree is changed. Per-pane,
              because the two panes can be in different repositories — and in the
@@ -5644,7 +5800,7 @@ function onRenameBlur(): void {
              gesture (Ctrl+G), which is the one action the git state it reports
              makes possible from here. -->
         <button
-          v-if="gitView && !quickCdMode"
+          v-if="gitView && !quickCdMode && !findMode"
           type="button"
           class="-mx-1 flex min-w-0 shrink-0 items-center gap-1 rounded px-1 text-ui-sm transition-colors hover:bg-hover"
           :title="`${gitTitle}\n\n${COMMIT_TOOLTIP}`"
@@ -5738,6 +5894,7 @@ function onRenameBlur(): void {
              the title's own color rather than the gold a mark takes, so nothing up
              here competes with a selection further down. -->
         <button
+          v-if="!findMode"
           type="button"
           class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
           :class="quickCdMode ? 'text-fg-bright' : 'text-fg-dim hover:text-fg'"
@@ -5775,7 +5932,7 @@ function onRenameBlur(): void {
           @after-leave="hideFlashLeaving = false"
         >
           <span
-            v-if="(hideListed || hideFlash) && !quickCdMode"
+            v-if="(hideListed || hideFlash) && !quickCdMode && !findMode"
             class="flex min-w-0 shrink-0 items-center overflow-hidden"
             :class="[
               hideMode && active ? 'text-fg-bright' : 'text-fg-dim',
@@ -6164,6 +6321,17 @@ function onRenameBlur(): void {
                   >{{ row.entry.name }}</span
                 >
 
+                <!-- A find result's folder, dimmed after the name: the rows
+                     come from a tree, not from the folder the pane is in, so the
+                     name alone does not say where the entry lives. The starting
+                     directory's own results carry no suffix — the title names it. -->
+                <span
+                  v-if="row.entry.findDir && row.entry.findDir !== '.'"
+                  class="min-w-0 shrink truncate text-ui-sm text-fg-dim"
+                  :title="row.entry.findParent"
+                >
+                  · {{ row.entry.findDir }}
+                </span>
                 <span
                   v-if="row.entry.isSymlink && row.entry.symlinkTarget"
                   class="min-w-0 shrink truncate text-ui-sm"

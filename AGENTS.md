@@ -38,6 +38,10 @@ src/main/ipc/fs.ts       IPC: fs:home, fs:list, fs:dir-size, fs:dir-size-cancel,
                          fs:open-external, fs:reveal, fs:hide-add, fs:hide-remove,
                          fs:mkdir
 src/main/imageSize.ts    header-only image dimensions (PNG/JPEG+EXIF/GIF/BMP/ICO/WebP/SVG)
+src/main/entry.ts        the one directory-entry reader: lstat, a symlink followed for
+                         kind/size/mode, owner/group; used by a listing and by find
+src/main/find.ts         the local host-side Find file walk: name/content, batched
+                         hits, cancellation, the shared limit
 src/main/identity.ts     an entry's owner and group: uid/gid -> names from
                          /etc/passwd and /etc/group, read once and kept (the
                          number itself where nothing names the id)
@@ -127,6 +131,9 @@ src/renderer/src/components/TitleBar.vue       frameless title bar + window cont
                                                hosts the workspace tab strip
 src/renderer/src/components/WorkspaceTabs.vue  the tab strip
 src/renderer/src/components/FilePanel.vue      one pane: path bar, list, footer, display
+src/renderer/src/components/FindFile.vue       the Find file dialog (Alt+?): the mask,
+                                               content and options; the results take the
+                                               active pane, not the dialog
 src/renderer/src/components/ThumbnailGrid.vue  a pane's rows as a windowed wall of
                                                tiles, when its view mode is thumbnails
 src/renderer/src/components/DiskUsage.vue      the pane title's disk-occupancy widget:
@@ -165,10 +172,13 @@ src/renderer/src/composables/useTransfers.ts    the window's running transfers a
 src/renderer/src/composables/usePdfView.ts      the app-wide PDF fit + magnification
 src/renderer/src/lib/format.ts        size/date/permission formatting
 src/renderer/src/lib/executable.ts    runnable/green rule and `shouldExecute`
-src/renderer/src/lib/selectMask.ts    a `+`/`-` mask compiled to a name matcher:
-                                      `*`, `?`, `[...]`, everything else literal
+src/shared/selectMask.ts             a `+`/`-` or find mask compiled to a name
+                                      matcher: `*`, `?`, `[...]`, everything else
+                                      literal; main and the renderer share it
 src/renderer/src/lib/archive.ts       the archive-support ref (`fs:can-archive`),
                                       asked once so Enter knows what a `.zip` means
+src/shared/find.ts                    Find file's result limit, and the readable and
+                                      relative forms a found row's location is shown in
 src/renderer/src/lib/preview.ts       preview target, PlaybackClock, stage requests
 src/renderer/src/lib/pdf.ts           the shared page each PDF is on, keyed by file,
                                       plus the stacked document's layout and the one
@@ -661,7 +671,7 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   (gold weave + `box-shadow` frame); the weave's band is `transparent` so it lands
   on the inactive grey, and the weave yields to `flash-row` (both want
   `background-image`).
-- **`+` and `-` mark a group by mask.** `lib/selectMask.ts` compiles a shell
+- **`+` and `-` mark a group by mask.** `src/shared/selectMask.ts` compiles a shell
   pattern (`*`, `?`, `[abc]`, everything else literal) into one name matcher, and
   the pane runs it over `allRows` (the marks' own source, so a search filter never
   hides a mark from a transfer). The dialog (`SelectGroup.vue`) carries **Files
@@ -752,6 +762,25 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   is deliberately *not* recursive, so an existing name is an `EEXIST` the pane
   reports rather than a silent success; the new folder does not sweep, because
   every pane showing the directory is told the change is the app's own.
+
+- **`Alt+?` finds files on the machine the tree is on, and the results are the
+  active pane.** A local search is `fs:find` in main (`src/main/find.ts`); a
+  remote one is `find:run` in the relay (`relay/find.go`), streamed back as
+  `find:hit` batches and stopped by id — one request and a host walk, not a
+  listing per directory over the link. Both walks read entries through the
+  listing's own reader (`src/main/entry.ts` / the relay's `readEntry`), so a
+  symlinked folder is matched but never descended, the hide mode is not applied,
+  and a found row means what a listed row means. The dialog (`FindFile.vue`) asks
+  only the question; `state.find` puts the matches in the pane's rows (the title
+  spells the whole search: mask, content, options and root), and
+  `findParent`/`findDir` carry the listing a row came from and the folder it sits
+  in, so Enter reveals with `navigateTo(dir, path)` — never a path rebuilt by
+  cutting a string. Escape stops a running walk and then gives the listing back;
+  `Ctrl+R` re-runs the same search; sorting, marks, F3/F4 and the transfers work
+  on the rows as they do on a listing. The relay's `relayVersion` and
+  `RELAY_VERSION` move together, and the bundled relay is rebuilt with them.
+  Reasoning in [`docs/design.md`](docs/design.md), "Find file is a host-side
+  walk, and its results are the pane".
 
 - **The status bar names an entry's owner, as `user:group` beside its mode.**
   `DirEntry.owner`/`group` are the names the ids are spelled with, resolved in
