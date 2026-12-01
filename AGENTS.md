@@ -384,6 +384,20 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   every network failure keeps its backoff. A later gesture still retries.
 - **`relayVersion` (`relay/main.go`) and `RELAY_VERSION` (`src/main/relay/paths.ts`)
   move together**; adding a protocol operation is what bumps them.
+- **Root's password dialog is raised only when the user asks.** A root launch goes
+  through `pkexec`, and polkit's dialog is raised by *launching* — so a launch
+  that was dismissed or refused must never be retried by the app. `registry.launch`
+  asks the root client `hello` before handing it out (otherwise the client is
+  adopted as `connected` while `pkexec` still waits, and the refusal arrives as a
+  reconnect, which re-prompts), and a privileged launch that did not come up
+  becomes a `UserDecisionError` (126 is a dismissed dialog, 127 an authorisation
+  polkit could not obtain): `TargetConnection` holds it in `awaitingUser`, every
+  request refuses with the message instead of dialling, and only `retry()` — the
+  `Try again` button in the pane's notice, or `Ctrl+R` (a pane's Reread), both
+  `useDirectory.refresh` — clears it. Without that, a shell's `pty:state` poll or
+  a closing tab raises the dialog once a second for ever.
+  Reasoning in [`docs/design.md`](docs/design.md), "Root asks once, and only when
+  asked".
 
 ### Directory listing
 

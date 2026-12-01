@@ -222,6 +222,15 @@ export interface PaneState {
    */
   connectPhase: string | null
   connectValue: number | null
+  /**
+   * The connection's own failure, while it stands: the privileged relay's
+   * authorisation was dismissed, so nothing is retried and asking again is the
+   * user's gesture (`Ctrl+R`, or the notice's `Try again`). Kept apart from
+   * `error` because it is not this pane's mistake and must not be replaced by the
+   * next one — it outranks the pane's notice while it lasts, and clears when a
+   * connect is attempted or comes back.
+   */
+  connectError: string | null
   error: string | null
   /**
    * What a folder's contents add up to, by path, for the folders the user asked
@@ -777,6 +786,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     loading: false,
     connectPhase: null,
     connectValue: null,
+    connectError: null,
     error: null,
     renaming: null,
     fresh: new Set<string>(),
@@ -1477,7 +1487,23 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // find results; re-listing it would replace the rows on screen with its
     // entries. Ctrl+R over find results re-runs the search instead (App.vue).
     if (state.quickCd || state.find !== null) return
-    if (!state.path || state.loading) return
+    if (state.loading) return
+
+    // Asking for a fresh listing is asking the connection again, which is what a
+    // root target needs after its authorisation was dismissed: launching is what
+    // raises the system's password dialog, so the connection holds that failure
+    // until a gesture like this one (see docs/design.md, "Root asks once, and only
+    // when asked"). It is a no-op on a connection that is up, or already dialling
+    // — and a watch cannot be the thing that asks, because a connection that is
+    // not up has no watch to report through.
+    await api.retry()
+
+    // A pane whose first listing never landed has no directory to re-read, so the
+    // attempt is made again instead.
+    if (!state.path) {
+      await init()
+      return
+    }
 
     const result = await api.fs.list(state.path)
     if (!result.ok) {
@@ -2617,11 +2643,16 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   async function init(): Promise<void> {
+    // One connect at a time: a pane already reading its first listing has nothing
+    // to gain from a second, and a retry's attempt can race the re-list a
+    // returning connection asks for.
+    if (state.loading) return
     // Only an ssh connect has stages worth showing: it reaches a host, installs
     // the relay there and starts it, which can take seconds. root@localhost is
     // launched locally and is up at once, so a creeping bar there would only say
     // something untrue; the pane stays an ordinary busy listing instead.
     state.loading = true
+    state.connectError = null
     const showsConnect = api.target.kind === 'ssh'
     if (showsConnect) {
       state.connectPhase = 'Connecting…'

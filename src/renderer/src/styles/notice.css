@@ -2,7 +2,9 @@
  * The pane's notice — a refused F3/F4 on a binary file, a failed copy, a
  * directory that would not list, an entry inside an archive that has to be
  * extracted — descends into place rather than appearing, and ascends back out
- * rather than vanishing, so Escape reads as putting it away.
+ * rather than vanishing, so Escape reads as putting it away. When the connection
+ * is the thing that failed the notice is also where the way to ask again lives:
+ * its `Try again` button sits at the end of the text (see FilePanel).
  *
  * The window it lives in is a `0fr → 1fr` grid row, so its *height* animates and
  * the listing below is pushed down by the same motion the message arrives with,

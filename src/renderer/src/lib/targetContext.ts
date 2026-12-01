@@ -27,6 +27,7 @@ export function injectTargetApi(): TargetApi {
     pty: window.mc.pty,
     git: window.mc.git,
     onProgress: () => () => {},
-    onStatus: () => () => {}
+    onStatus: () => () => {},
+    retry: async () => {}
   }
 }

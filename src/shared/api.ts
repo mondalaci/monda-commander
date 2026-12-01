@@ -410,13 +410,16 @@ export interface RelayProgress {
 
 /**
  * What a target's connection is doing now, for the pane's bar: coming up for the
- * first time, dropped and being re-established, or back. `reconnecting` is the
- * mosh-like half — the link went away and the app is restoring it — and the pane
- * paints it the way it paints a first connect. See docs/design.md, "The
- * connection is long-lived; the protocol is its guest".
+ * first time, dropped and being re-established, back — or stopped for an answer
+ * only the user can give. `reconnecting` is the mosh-like half — the link went
+ * away and the app is restoring it — and the pane paints it the way it paints a
+ * first connect. `failed` is not a wait at all: the privileged relay's
+ * authorisation was dismissed, nothing is being retried, and asking again is a
+ * gesture (`Ctrl+R`). See docs/design.md, "The connection is long-lived; the
+ * protocol is its guest" and "Root asks once, and only when asked".
  */
 export interface RelayStatus {
-  state: 'connecting' | 'reconnecting' | 'connected'
+  state: 'connecting' | 'reconnecting' | 'connected' | 'failed'
   /** A short human reason, when the connection has one. */
   message?: string
 }
@@ -498,5 +501,12 @@ export interface McRemoteApi {
     args: Record<string, unknown>,
     blob?: Uint8Array
   ): Promise<McRemoteResult>
+  /**
+   * Ask a target's connection to dial again after a failure that was waiting on
+   * the user — the privileged relay's authorisation was dismissed or refused.
+   * Nothing else retries that: launching is what raises the password dialog, so
+   * the app only does it when the user says so.
+   */
+  retry(targetId: string): Promise<void>
   onEvent(handler: (event: McRemoteEvent) => void): () => void
 }

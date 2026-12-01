@@ -355,7 +355,8 @@ export function createTargetApi(target: Target): TargetApi {
       pty: window.mc.pty,
       git: window.mc.git,
       onProgress: () => () => {},
-      onStatus: () => () => {}
+      onStatus: () => () => {},
+      retry: async () => {}
     }
   }
   return {
@@ -364,7 +365,14 @@ export function createTargetApi(target: Target): TargetApi {
     pty: remotePty(target),
     git: remoteGit(target),
     onProgress: remoteProgress(target),
-    onStatus: remoteStatus(target)
+    onStatus: remoteStatus(target),
+    retry: async () => {
+      try {
+        await window.mc.remote.retry(target.id)
+      } catch {
+        // The window is going away; there is nothing left to ask again.
+      }
+    }
   }
 }
 
@@ -390,7 +398,7 @@ function remoteStatus(target: Target): (handler: (status: RelayStatus) => void) 
     window.mc.remote.onEvent((event) => {
       if (event.targetId !== id || event.type !== 'target:status') return
       const state = event.state
-      if (state !== 'connecting' && state !== 'reconnecting' && state !== 'connected') return
+      if (state !== 'connecting' && state !== 'reconnecting' && state !== 'connected' && state !== 'failed') return
       handler({ state, message: typeof event.message === 'string' ? event.message : undefined })
     })
 }

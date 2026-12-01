@@ -4586,6 +4586,11 @@ defineExpose({
 // entries, or index-based scrolling and the cursor watch would be off by one.
 const notice = computed(() => {
   const state = props.controller.state
+  // The connection's own failure wins while it stands: it is not this pane's
+  // mistake — nothing the pane did caused it and nothing it does replaces it —
+  // and it is the one notice with an answer to offer, `Try again` being the
+  // pointer's door to `Ctrl+R`.
+  if (state.connectError) return { text: state.connectError, error: true, retry: true }
   if (state.error) return { text: state.error, error: true }
   // An empty folder says nothing worth a notice: a lone `..` is already the whole
   // answer, on disk and inside an archive alike. Only a search that came up empty
@@ -5092,10 +5097,27 @@ function onPointerDown(event: MouseEvent): void {
   emit('select')
 
   const target = event.target
-  if (target instanceof HTMLElement && target.closest('[data-search]')) return
+  const element = target instanceof HTMLElement ? target : null
+  if (element?.closest('[data-search]')) return
 
   emit('pointer-down')
+  // The notice's own action is a button, not a row: a click run carried from the
+  // cursor's entry must not fire on the press that asks the connection again. The
+  // pane still takes the keyboard, so the focus model is the same as anywhere else
+  // in it.
+  if (element?.closest('[data-notice]')) return
+
   countPressRun(event)
+}
+
+/**
+ * The notice's pointer door to the same gesture `Ctrl+R` is: ask a connection
+ * that stopped for the user's answer to dial again. It is an ordinary reread —
+ * which retries and then reads the home directory or re-lists what the pane
+ * shows — so the two doors cannot drift apart.
+ */
+function retryConnect(): void {
+  void props.controller.refresh()
 }
 
 /**
@@ -6189,10 +6211,23 @@ function onRenameBlur(): void {
             <p
               v-if="notice"
               :key="notice.text"
-              class="px-3 py-2 text-ui"
+              class="flex items-center gap-3 px-3 py-2 text-ui"
               :class="notice.error ? 'text-danger' : 'text-fg-dim'"
             >
-              {{ notice.text }}
+              <span class="min-w-0 flex-1">{{ notice.text }}</span>
+              <!-- A connection that stopped for the user's answer does not retry
+                   itself, so the gesture is offered here as well as on `Ctrl+R`:
+                   the reason is right beside it, and a pointer should not have to
+                   be told a key. -->
+              <button
+                v-if="notice.retry"
+                type="button"
+                data-notice
+                class="shrink-0 cursor-pointer rounded border border-accent-strong bg-accent-strong/15 px-2 py-0.5 text-ui-sm text-accent-strong transition-colors hover:bg-accent-strong/25"
+                @click="retryConnect"
+              >
+                Try again
+              </button>
             </p>
           </Transition>
         </div>

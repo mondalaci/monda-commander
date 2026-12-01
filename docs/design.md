@@ -3234,6 +3234,62 @@ that always clean, and letting a *fresh* terminal attach to a screen it never sa
 handshake is shaped so a screen model can be added behind it without changing the
 transport.
 
+### Root asks once, and only when asked
+
+The privileged relay is the one launch that waits on a person. `pkexec` asks
+polkit for the authorisation, polkit puts a password dialog up in the session, and
+nothing happens until it is answered. A dialog the user dismissed ends `pkexec`
+with status 126; an authorisation it could not obtain — a password given up on,
+or none it could ask for — ends it with 127, which is also what a program it could
+not run reports.
+
+Neither is a fault to reconnect through. A launch is what raises the dialog, so
+the ordinary retry would not re-try an operation, it would *put the password
+dialog back on screen* — and the asks would not be the user's: a shell's
+one-second `pty:state` poll, or closing the tab (which kills its shell) is a
+request too. Somebody who does not know the root password would be asked once a
+second for ever, with no gesture that ends it.
+
+So a root launch is an ordinary failure until the moment it is answered — and the
+answer is not the app's to give:
+
+- **The launch verifies itself.** The root connection asks `hello` before the
+  client is handed out, exactly as the ssh one does. Without that the client is
+  adopted and announced as `connected` while `pkexec` is still waiting, and the
+  dialog's refusal arrives later as a dropped connection — a *drop*, which is
+  reconnected by design.
+- **The reason is `pkexec`'s own.** A launch that did not come up is a
+  `UserDecisionError`, which is a `PermanentRelayError` with the one difference
+  that matters: `TargetConnection` remembers it (`awaitingUser`) and refuses every
+  request with its message instead of dialling. `pkexec`'s two auth statuses are
+  why — 126 is a dialog dismissed, 127 an authorisation it could not obtain, a
+  password given up on or none it could ask for — and a relay the app shipped
+  itself failing to run ends 127 too, which no retry fixes either.
+- **A gesture is the only thing that asks again.** `remote:retry` (through
+  `TargetApi.retry`) clears `awaitingUser` and the next request is a launch.
+  `Ctrl+R` — the panes' own Reread, `useDirectory.refresh` — is that gesture, and
+  it is where the user is already looking: the pane's notice carries the reason,
+  and the reason is what names the key. A reread of a pane that has a listing
+  relaunches and re-lists; one that never landed runs `init` again, home read and
+  all. The notice also carries a **`Try again`** button, for the pane's
+  `connectError`: the notice is where the reason is, so it is where the answer to
+  it belongs, and a pointer should not have to be told a key. `connectError` is
+  kept apart from `error` — a connection's failure is not the pane's mistake and
+  must not be replaced by the next one — and the button is that same reread (no
+  second path to keep in step); a press on it is kept out of the pane's click run,
+  because it is not a press on a row.
+- **The wait says it stopped.** The connection reports the failure as a
+  `target:status` of `failed` with the reason, so the workspace takes down the
+  `Reconnecting…` bar it may have put up (a root relay that died and whose
+  relaunch was then refused) and puts the reason in the panes' notices instead.
+  A bar that went on creeping would be a promise that something was still being
+  tried.
+
+The dialog is the system's, not the app's, so there is nothing to draw while it
+waits and nothing to take away if it is dismissed. What the app owes the user is
+that it is asked *once*, that a refusal is final until they say otherwise, and
+that the pane says what happened rather than looking like a slow connect.
+
 ### One shell per ssh host
 
 A remote shell belongs to its **host**, not to the tab that opened it — as a tmux

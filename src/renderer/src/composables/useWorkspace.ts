@@ -460,22 +460,44 @@ export function createWorkspace(id: string, label: string, target: Target): Work
      * down the workspace says so in the panes' titles — the same bar a first
      * connect uses — and on the way back re-lists each pane, whose watcher was
      * the dropped connection's and so has to be re-established.
+     *
+     * `relistOnConnect` is that "on the way back" for both kinds of gap: a drop,
+     * which is re-established with the bar up, and a failure that waited on the
+     * user, which puts its reason in the panes' notices instead of a bar. Either
+     * way the listing, the watches and the shell's state belonged to the
+     * connection that was lost.
      */
-    let reconnecting = false
+    let relistOnConnect = false
     const stopStatus = targetApi.onStatus((status) => {
+      if (status.state === 'failed') {
+        // The connection stopped for an answer only the user can give — the
+        // privileged relay's authorisation was dismissed. Nothing is retried, so
+        // the bar must not go on saying "Reconnecting…": the reason is the pane's
+        // notice, with `Try again` beside it and Ctrl+R as the key's door to the
+        // same gesture.
+        relistOnConnect = true
+        for (const pane of [left.value, right.value]) {
+          pane.state.connectPhase = null
+          pane.state.connectValue = null
+          pane.state.connectError =
+            status.message ?? 'The connection could not be established'
+        }
+        return
+      }
       if (status.state === 'reconnecting') {
-        reconnecting = true
+        relistOnConnect = true
         for (const pane of [left.value, right.value]) {
           pane.state.connectPhase = 'Reconnecting…'
           pane.state.connectValue = 0.6
         }
         return
       }
-      if (status.state !== 'connected' || !reconnecting) return
-      reconnecting = false
+      if (status.state !== 'connected' || !relistOnConnect) return
+      relistOnConnect = false
       for (const pane of [left.value, right.value]) {
         pane.state.connectPhase = null
         pane.state.connectValue = null
+        pane.state.connectError = null
       }
       void Promise.all([left.value.reconnect(), right.value.reconnect()])
       void shell.refreshState()

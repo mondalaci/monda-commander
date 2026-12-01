@@ -50,6 +50,10 @@ export class RelayClient {
   private writeQueue: Promise<void> = Promise.resolve()
   /** The tail of the child's stderr, kept only to say why a launch failed. */
   private stderrTail = ''
+  /** How the child ended, kept for the same reason `stderrTail` is. */
+  private exitStatus: number | null = null
+  /** Whether the child could not even be spawned — a missing binary. */
+  private unspawnable = false
 
   /** Called once when the connection ends, so the registry can forget it. */
   onClose: (() => void) | null = null
@@ -70,13 +74,34 @@ export class RelayClient {
     // after it, instead of leaving a pane waiting on an answer that cannot come.
     // `close` rather than `exit`: the last of stderr must be in hand before the
     // failure is reported, since that is what says what went wrong.
-    this.process.on('close', () => this.die('The relay connection ended'))
-    this.process.on('error', (error) => this.die(error.message))
+    this.process.on('close', (code) => {
+      this.exitStatus = code
+      this.die('The relay connection ended')
+    })
+    this.process.on('error', (error) => {
+      this.unspawnable = true
+      this.die(error.message)
+    })
   }
 
   /** What the child wrote to stderr, which for ssh is why it could not go on. */
   get lastStderr(): string {
     return this.stderrTail
+  }
+
+  /**
+   * How the child ended, which for `pkexec` is the whole answer: 126 is a dialog
+   * the user dismissed, 127 an authorisation it could not obtain — or a program
+   * it could not run. Null while it runs, and after a spawn failure, which says
+   * the same thing before there is a status to report.
+   */
+  get exitCode(): number | null {
+    return this.exitStatus
+  }
+
+  /** Whether the process could not be started at all — no `pkexec`, say. */
+  get spawnFailed(): boolean {
+    return this.unspawnable
   }
 
   onEvent(type: string, handler: RelayEventHandler): () => void {

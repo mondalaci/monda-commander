@@ -43,6 +43,15 @@ export interface TargetApi {
    * no-op for a local target, which has no link to lose.
    */
   onStatus(handler: (status: RelayStatus) => void): () => void
+  /**
+   * Ask a connection that stopped for the user's answer to dial again — a root
+   * target whose authorisation was dismissed. It is a user gesture's call, not a
+   * recovery the app makes on its own: the privileged launch is what puts the
+   * system's password dialog up, so the app waits to be asked. Resolves once the
+   * connection has been told, so the read that follows is the retry's, not the
+   * one it raced. A no-op for a local target.
+   */
+  retry(): Promise<void>
 }
 
 /** `user@host`, the way a tab names the connection it is on. */

@@ -209,6 +209,7 @@ const api: McApi = {
   remote: {
     request: (targetId: string, op: string, args: Record<string, unknown>, blob?: Uint8Array) =>
       ipcRenderer.invoke('remote:request', targetId, op, args, blob),
+    retry: (targetId: string) => ipcRenderer.invoke('remote:retry', targetId),
     onEvent: (handler: (event: McRemoteEvent) => void) => {
       const listener = (_event: IpcRendererEvent, payload: McRemoteEvent) => handler(payload)
       ipcRenderer.on('remote:event', listener)

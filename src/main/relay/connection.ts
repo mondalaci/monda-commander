@@ -1,5 +1,5 @@
 import { RelayClient } from './client'
-import { PermanentRelayError } from './errors'
+import { PermanentRelayError, UserDecisionError } from './errors'
 import type { RelayProgress } from '@shared/api'
 import type { Target } from '@shared/target'
 
@@ -16,7 +16,7 @@ import type { Target } from '@shared/target'
  * which the renderer paints as its connecting bar.
  */
 
-export type ConnectionState = 'connecting' | 'reconnecting' | 'connected'
+export type ConnectionState = 'connecting' | 'reconnecting' | 'connected' | 'failed'
 
 export interface ConnectionCallbacks {
   /** A relay event, already stripped of the reconnect bookkeeping. */
@@ -63,6 +63,14 @@ export class TargetConnection {
    * rather than left as a shell the app can type into but nobody hears.
    */
   private readonly pendingCreates = new Map<string, Record<string, unknown>>()
+  /**
+   * A launch the user has to answer for, and its message while it stands. The
+   * privileged relay's authorisation is the case: while this is set, no launch
+   * happens — a request refuses with the message instead — so the password
+   * dialog cannot be raised by a poll, a retry loop or a closing tab. Cleared by
+   * `retry()`, which is the user asking.
+   */
+  private awaitingUser: string | null = null
 
   constructor(
     target: Target,
@@ -80,6 +88,7 @@ export class TargetConnection {
    */
   async ensureClient(onProgress?: (progress: RelayProgress) => void): Promise<RelayClient> {
     if (this.stopped) throw new Error('The connection is closed')
+    if (this.awaitingUser !== null) throw new UserDecisionError(this.awaitingUser)
     if (this.client) return this.client
     if (this.connecting) return this.connecting
     if (this.reconnectTimer !== null) {
@@ -96,12 +105,33 @@ export class TargetConnection {
         // A failure the app causes itself is not retried: it would re-upload the
         // same stale relay every ten seconds and never come up. The error is
         // still the caller's, so a pane shows it and a button retries it.
-        if (!(error instanceof PermanentRelayError)) this.scheduleReconnect()
+        //
+        // One that the user has to answer for is not retried *at all*: a launch
+        // is what raises the password dialog, and the requests behind it are not
+        // the user's (see `awaitingUser`).
+        if (error instanceof UserDecisionError) {
+          this.awaitingUser = error.message
+          // The bar would otherwise say "Reconnecting…" for ever: nothing is
+          // being retried, and the reason is the user's to answer.
+          this.callbacks.onState('failed', error.message)
+        } else if (!(error instanceof PermanentRelayError)) this.scheduleReconnect()
         throw error
       }
     )
     this.connecting = pending
     return pending
+  }
+
+  /**
+   * Ask again after a failure that was waiting on the user. The next request
+   * launches, and a privileged launch is what puts the system's own password
+   * dialog up — the only thing in the app that does.
+   */
+  retry(): void {
+    if (this.stopped) return
+    this.awaitingUser = null
+    this.attempt = 0
+    this.reconnectAnnounced = false
   }
 
   /** Ask the relay behind the target, reconnecting first if that is what it takes. */
@@ -180,13 +210,15 @@ export class TargetConnection {
    * A fresh client is wired the same way every time: events forwarded, output
    * offsets remembered, and — when this is a reconnection rather than the first
    * connect — every shell re-attached and replayed before the app is told the
-   * connection is back.
+   * connection is back. A create left over from a connect that failed is made
+   * either way.
    */
   private adopt(client: RelayClient, reattach: boolean): void {
     this.client = client
     this.connecting = null
     this.attempt = 0
     this.reconnectAnnounced = false
+    this.awaitingUser = null
 
     client.onEvent('fs:changed', (event) => this.callbacks.onEvent(event))
     client.onEvent('git:changed', (event) => this.callbacks.onEvent(event))
@@ -218,7 +250,11 @@ export class TargetConnection {
     for (const waiter of waiters) waiter.resolve(client)
 
     this.everConnected = true
-    if (reattach) {
+    // A shell whose create never reached the daemon — the connect it was asked
+    // over failed, which is what a dismissed root authorisation looks like — is
+    // made now, on the first success as much as on a reconnection: the renderer
+    // has believed it was up all along, so nothing else will ever ask again.
+    if (reattach || this.pendingCreates.size > 0) {
       void this.reattachAll().finally(() => this.callbacks.onState('connected'))
     } else {
       this.callbacks.onState('connected')

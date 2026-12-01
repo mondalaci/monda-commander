@@ -5,7 +5,7 @@ import { app } from 'electron'
 import { RelayClient } from './client'
 import { TargetConnection } from './connection'
 import { assertBundledRelay, ensureRemoteRelay, sshFailureReason } from './deploy'
-import { PermanentRelayError } from './errors'
+import { PermanentRelayError, UserDecisionError } from './errors'
 import { relayBinaryPath, RELAY_VERSION } from './paths'
 import { closeSharedConnection, sshArgs } from './ssh'
 import type { RelayProgress } from '@shared/api'
@@ -154,6 +154,15 @@ export class TargetRegistry {
     this.connections.clear()
   }
 
+  /**
+   * Let a target that stopped for the user's answer try again. The privileged
+   * relay's authorisation is the one thing that needs this: the connection
+   * refuses to launch until the user asks, so this is the asking.
+   */
+  retry(id: string): void {
+    this.connections.get(id)?.retry()
+  }
+
   /** The connection for a target, created once and kept for the app's life. */
   private connectionFor(target: Target): TargetConnection {
     const existing = this.connections.get(target.id)
@@ -207,10 +216,22 @@ export class TargetRegistry {
 
     if (target.kind === 'root') {
       // Root runs this machine's binary over pkexec, so the same check applies:
-      // a relay of another protocol is no good here either.
+      // a relay of another protocol is no good here either. Asking `hello` before
+      // the client is handed out is also what makes a refused authorisation a
+      // failed launch rather than a connection that announces itself up and then
+      // dies, which is the difference between one dialog and one per second.
       await assertBundledRelay()
       report({ phase: 'Starting the privileged relay…', value: 0.8 })
-      return this.dial(target)
+      const client = this.dial(target)
+      if (await this.isCurrent(client)) return client
+
+      const reason = privilegedFailureReason(client)
+      client.close()
+      // Nothing the app can do about this one on its own: a launch that `pkexec`
+      // refused needs the person at the keyboard, and re-launching is what would
+      // put the password dialog back up (see `UserDecisionError`). So the
+      // connection holds it until the user asks again.
+      throw new UserDecisionError(reason)
     }
 
     // One step per real operation, because the pane shows them as a log rather
@@ -326,3 +347,27 @@ export class TargetRegistry {
 }
 
 export const targetRegistry = new TargetRegistry()
+
+/**
+ * Why a privileged relay did not come up, in the user's words. `pkexec` answers a
+ * dialog the user dismissed with 126, and an authorisation polkit could not
+ * obtain — a password it gave up on, or none it could ask for — with 127. Both
+ * are the same answer from the app's side: access was not granted, and only the
+ * person at the keyboard can change that. A program it could not run ends 127
+ * too, which for a binary the app ships itself is a build problem rather than a
+ * password one, and `pkexec`'s own stderr is the only thing that tells them apart.
+ */
+function privilegedFailureReason(client: RelayClient): string {
+  if (client.spawnFailed) return 'pkexec could not be run, so the relay cannot start as root'
+  if (client.exitCode === 126 || client.exitCode === 127) {
+    return 'Root access was not granted — press Ctrl+R to ask for it again'
+  }
+  const stderr = client.lastStderr.trim()
+  if (stderr !== '') return stderr
+  // Still running and silent: it answered `hello`, just not with this build's
+  // protocol. `assertBundledRelay` makes that the app's own fault.
+  if (!client.isClosed) {
+    return `The privileged relay is not speaking protocol ${RELAY_VERSION}`
+  }
+  return 'The privileged relay did not start'
+}

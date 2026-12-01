@@ -31,6 +31,11 @@ export function registerRemoteHandlers(): void {
 
   ipcMain.handle('targets:remove', (_event, id: string) => targetRegistry.remove(id))
 
+  // A failure that was waiting on the user — the privileged relay's authorisation
+  // — is never retried by the app itself. This is the gesture that asks again,
+  // and it is what puts the system's password dialog back up.
+  ipcMain.handle('remote:retry', (_event, targetId: string) => targetRegistry.retry(targetId))
+
   ipcMain.handle(
     'remote:request',
     async (
