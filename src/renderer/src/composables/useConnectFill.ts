@@ -3,18 +3,19 @@ import { onBeforeUnmount, watch, type Ref } from 'vue'
 /**
  * The relay-connect fill, as the workspace bar or the picker draws it.
  *
- * The connect reports coarse stages — contact, install, start, verify — and a
- * stage can take a while, so a fill that only moved when a stage arrived would
- * sit still for seconds and read as a hang. This eases toward the stage the relay
- * last reported but adds a floor to every step, so the fill is always inching
- * forward and progress is visible *between* stages too. It stops just short of the
- * end, because the fill is removed the moment the relay is up and never has to
- * claim completion.
+ * The connect reports one step per real operation — open the ssh channel, check
+ * the host's relay, upload it, start it — and a step can take a while, so a fill
+ * that only moved when a step arrived would sit still for seconds and read as a
+ * hang. This eases toward the step the relay last reported but adds a floor to
+ * every step, so the fill is always inching forward and progress is visible
+ * *between* steps too. It stops just short of the end, because the fill is
+ * removed the moment the relay is up and never has to claim completion.
  *
- * `stage` is the target the relay reported (`null` when not connecting), and `host`
- * is the element the fill is painted on. The value is written straight to the
- * element's `--connect-value` each frame rather than through a reactive ref, so a
- * frame's worth of motion never re-renders the view around it.
+ * `stage` is where the relay last reported the connect to be (`null` when not
+ * connecting), and `host` is the element the fill is painted on. The value is
+ * written straight to the element's `--connect-value` each frame rather than
+ * through a reactive ref, so a frame's worth of motion never re-renders the view
+ * around it.
  */
 export function useConnectFill(stage: () => number | null, host: Ref<HTMLElement | null>): void {
   let value = 0

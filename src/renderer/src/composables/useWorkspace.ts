@@ -53,6 +53,15 @@ export interface Workspace {
   readonly activePane: ComputedRef<PaneController>
   readonly inactivePane: ComputedRef<PaneController>
   readonly activePanePath: ComputedRef<string>
+  /**
+   * The operations an ssh target's first connect goes through, in order —
+   * opening the channel, checking the host's relay, uploading a stale one,
+   * starting it, then the home directory read — so the pane row can say what is
+   * being done while it waits, line by line, rather than only that something is.
+   * Empty for a local or root target, and cleared once both panes have their
+   * listing.
+   */
+  readonly connectLog: Ref<string[]>
   swapPanels(): void
   init(): Promise<void>
   dispose(): void
@@ -92,8 +101,30 @@ export function createWorkspace(id: string, label: string, target: Target): Work
 
   scope.run(() => {
     const targetApi = createTargetApi(target)
-    const left = shallowRef<PaneController>(useDirectory('left', { run: runInShell, api: targetApi }))
-    const right = shallowRef<PaneController>(useDirectory('right', { run: runInShell, api: targetApi }))
+    /**
+     * The first connect's operations, collected for the pane row. Only during
+     * `init` — a later re-launch after a drop reports its own progress, and that
+     * belongs to the title bar's `Reconnecting…`, not to a log of a connect the
+     * user has already been through.
+     */
+    const connectLog = ref<string[]>([])
+    let trackingConnect = false
+
+    function noteConnectStep(phase: string): void {
+      if (!trackingConnect) return
+      // Both panes report the same connect; the same step arriving twice in a
+      // row is the same line, not two.
+      const steps = connectLog.value
+      if (steps[steps.length - 1] === phase) return
+      connectLog.value = [...steps, phase]
+    }
+
+    const left = shallowRef<PaneController>(
+      useDirectory('left', { run: runInShell, api: targetApi, noteConnectStep })
+    )
+    const right = shallowRef<PaneController>(
+      useDirectory('right', { run: runInShell, api: targetApi, noteConnectStep })
+    )
     // Only an ssh shell lives on the host: one per ssh target, detached when its
     // tab closes and attached again when the host is reopened, as `tmux new -A`
     // is. root@localhost is a relay target too, but its relay is the app's own
@@ -451,7 +482,14 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     })
 
     async function init(): Promise<void> {
-      await Promise.all([left.value.init(), right.value.init()])
+      trackingConnect = target.kind === 'ssh'
+      if (trackingConnect) connectLog.value = []
+      try {
+        await Promise.all([left.value.init(), right.value.init()])
+      } finally {
+        trackingConnect = false
+        connectLog.value = []
+      }
     }
 
     api = {
@@ -469,6 +507,7 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       activePane,
       inactivePane,
       activePanePath,
+      connectLog,
       swapPanels,
       init,
       dispose: () => scope.stop()

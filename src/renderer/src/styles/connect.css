@@ -6,8 +6,8 @@
  * The whole surface is the bar: a hard-edged fill grows from the left across the
  * element's own background, so the wait is stated by the chrome the user is
  * already looking at rather than a thin strip beside it. `--connect-value` is set
- * by `useConnectFill`, which eases toward the relay's last stage but keeps
- * creeping in between, so the fill is always moving instead of jumping in stages
+ * by `useConnectFill`, which eases toward the relay's last reported step but keeps
+ * creeping in between, so the fill is always moving instead of jumping in steps
  * and sitting still.
  *
  * The fill is `currentColor` mixed into the background, so it is the element's own

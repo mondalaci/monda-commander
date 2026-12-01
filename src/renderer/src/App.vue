@@ -16,6 +16,7 @@ import PaneContextMenu from '@renderer/components/PaneContextMenu.vue'
 import TransferDialog from '@renderer/components/TransferDialog.vue'
 import TransferPill from '@renderer/components/TransferPill.vue'
 import ConflictDialog from '@renderer/components/ConflictDialog.vue'
+import ConnectLog from '@renderer/components/ConnectLog.vue'
 import { loadHideMode, hideMode, toggleHideMode } from '@renderer/composables/useHideMode'
 import { addQuickCd, isQuickCd, loadQuickCd, quickCdDirs, removeQuickCd, reorderQuickCd } from '@renderer/composables/useQuickCd'
 import { loadPdfView, setPdfFit } from '@renderer/composables/usePdfView'
@@ -159,6 +160,14 @@ const connectPhase = computed(
 const connectStage = computed(
   () => left.value.state.connectValue ?? right.value.state.connectValue
 )
+
+/**
+ * The operations the connect has gone through so far, in order, from the
+ * workspace — the same sequence the bar's label names, kept as a log so the
+ * pane row can show what was done and what is being done rather than only the
+ * latest step. Empty once both panes have their listing.
+ */
+const connectSteps = computed(() => activeWorkspace.value.connectLog.value)
 
 /**
  * The single bar is painted straight onto its element by `useConnectFill`, so a
@@ -1166,16 +1175,24 @@ const pickerQuery = ref('')
 const pickerIndex = ref(0)
 const pickerInput = ref<HTMLInputElement | null>(null)
 const pickerConnecting = ref(false)
-const pickerPhase = ref('Connecting…')
+/** The connect's operations, one per line — the same log the pane row draws. */
+const pickerSteps = ref<string[]>([])
 const pickerValue = ref(0)
 
 /**
  * The picker's connecting row is its own progress bar; useConnectFill paints it
- * straight onto the row and keeps it creeping between stages. It idles — and
+ * straight onto the row and keeps it creeping between steps. It idles — and
  * resets — whenever no connect is in flight.
  */
 const pickerHost = ref<HTMLElement | null>(null)
 useConnectFill(() => (pickerConnecting.value ? pickerValue.value : null), pickerHost)
+
+/** Append a step unless it is the line already shown — a repeated report is the same operation. */
+function notePickerStep(phase: string): void {
+  const steps = pickerSteps.value
+  if (steps[steps.length - 1] === phase) return
+  pickerSteps.value = [...steps, phase]
+}
 
 const pickerFiltered = computed(() => {
   const query = pickerQuery.value.trim().toLowerCase()
@@ -1291,14 +1308,14 @@ async function submitTypedTarget(): Promise<void> {
   if (!parsed || pickerConnecting.value) return
   pickerConnecting.value = true
   targetError.value = ''
-  pickerPhase.value = 'Connecting…'
+  pickerSteps.value = ['Connecting…']
   pickerValue.value = 0.1
-  // The stages the relay's install goes through, straight from main, so a slow
-  // ssh handshake, a download and a hang do not look the same, and the bar has a
-  // real eta.
+  // The operations the relay's install goes through, straight from main, so a
+  // slow ssh handshake, an upload and a hang do not look the same, and the bar
+  // has a real eta.
   const stopProgress = window.mc.targets.onProgress((progress) => {
-    pickerPhase.value = progress.phase
     pickerValue.value = progress.value
+    notePickerStep(progress.phase)
   })
   try {
     const target = await window.mc.targets.add(parsed)
@@ -3634,9 +3651,9 @@ onBeforeUnmount(() => {
           <div
             v-if="pickerConnecting"
             ref="pickerHost"
-            class="connect-title relative flex items-center rounded px-2 py-1 text-accent"
+            class="connect-title relative rounded px-2 py-1 text-accent"
           >
-            <span class="min-w-0 truncate">{{ pickerPhase }}</span>
+            <ConnectLog :steps="pickerSteps" />
           </div>
           <div
             v-else-if="pickerFiltered.length === 0 && pickerParsed"
@@ -3767,8 +3784,8 @@ onBeforeUnmount(() => {
           @editor-change="onDocEditChange('right', $event)"
         />
         <!-- The workspace is one connection, so both panes come up together and
-             their two titles would repeat the same stage. While they do, this bar
-             spans the whole pane row instead: one stage label and one fill across
+             their two titles would repeat the same step. While they do, this bar
+             spans the whole pane row instead: one step label and one fill across
              both titles, drawn over them (the panes' own titles are underneath and
              covered). It is `pointer-events-none` because the strip is not a
              control, and it leaves when the relay is up. `top-0 h-[29px]` covers
@@ -3783,6 +3800,20 @@ onBeforeUnmount(() => {
           class="connect-title pointer-events-none absolute inset-x-0 top-0 z-40 order-last flex h-[29px] items-center border-b border-border-subtle bg-accent px-3 text-ui-sm text-fg-bright"
         >
           <span class="min-w-0 flex-1 truncate">{{ connectPhase }}</span>
+        </div>
+        <!-- The connect's operations, one per line, each named when it starts:
+             the ssh channel opening, the host's relay being checked, a stale one
+             uploaded (with its size), it being started, then the home directory
+             read. The bar above says how far; this says what is actually being
+             done, so a slow upload is told apart from a slow handshake. It sits
+             over the pane bodies, which have nothing to show yet, and leaves the
+             moment both panes have their listing — the same time the bar does.
+             `pointer-events-none` because it is a record, not a control. -->
+        <div
+          v-if="connectSteps.length > 0"
+          class="pointer-events-none absolute inset-x-0 bottom-0 top-[29px] z-40 order-last overflow-hidden bg-bg px-4 py-3"
+        >
+          <ConnectLog :steps="connectSteps" />
         </div>
       </main>
 

@@ -162,7 +162,11 @@ src/renderer/src/components/SelectGroup.vue    the `+`/`-` mask dialog: which na
                                                mark or unmark
 src/renderer/src/components/ColumnAddButton.vue    the column editor's gap "+"
 src/renderer/src/components/ColumnDropMarker.vue  the arrow + line insertion point
-src/renderer/src/composables/useWorkspace.ts   one tab: its two panes, its shell, cwd sync
+src/renderer/src/components/ConnectLog.vue       a relay connect's operations, one per
+                                                 line: finished steps checked, the
+                                                 one under way bright
+src/renderer/src/composables/useWorkspace.ts   one tab: its two panes, its shell, cwd sync,
+                                               the first connect's step log
 src/renderer/src/composables/useShell.ts       createShell(id): one shell session
                                                (own process, buffer, cwd, line model)
 src/renderer/src/composables/useDirectory.ts   per-pane navigation state + actions
@@ -308,6 +312,17 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 
 ### Persistent remote sessions
 
+- **A connect says what it is actually doing, line by line.** `RelayProgress`
+  reports each real operation — opening the ssh channel, checking the host's
+  relay, uploading it (with the binary's size), starting it, checking the version
+  it answers — as a *step* sent when it starts. `useWorkspace.connectLog` collects
+  them (both panes report into one list, a repeat in a row is the same line) and
+  `App.vue` draws them with `ConnectLog.vue` over the pane bodies, under the
+  phase+fill bar, until both panes have their listing; the pane's own final
+  `Loading the home directory…` keeps the last connect step from looking stuck.
+  The target picker draws the same list for an `add`, because that is where a
+  newly added host's wait happens — the workspace then opens already connected.
+  Only ssh: `root@localhost` is up at once, so it stays an ordinary busy listing.
 - **A remote relay is a daemon, not the ssh child.** `monda-relay --server` holds
   the ptys on a unix socket under the user's home; ssh launches `--connect`, a thin
   proxy to it, so a dropped channel leaves the shells running. The daemon is

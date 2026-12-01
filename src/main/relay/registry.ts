@@ -209,11 +209,15 @@ export class TargetRegistry {
       // Root runs this machine's binary over pkexec, so the same check applies:
       // a relay of another protocol is no good here either.
       await assertBundledRelay()
-      report({ phase: 'Starting relay…', value: 0.8 })
+      report({ phase: 'Starting the privileged relay…', value: 0.8 })
       return this.dial(target)
     }
 
-    report({ phase: 'Connecting…', value: 0.5 })
+    // One step per real operation, because the pane shows them as a log rather
+    // than only the last one as a label: the ssh channel and the daemon's own
+    // `hello` are one wait, and each thing done after them is named when it
+    // starts.
+    report({ phase: `Opening an ssh channel to ${target.user}@${target.host}…`, value: 0.45 })
     const client = this.dial(target)
     if (await this.isCurrent(client)) return client
 
@@ -229,8 +233,9 @@ export class TargetRegistry {
     }
 
     await ensureRemoteRelay(target, report)
-    report({ phase: 'Starting relay…', value: 0.8 })
+    report({ phase: 'Starting the relay…', value: 0.85 })
     const retried = this.dial(target)
+    report({ phase: 'Checking the relay’s version…', value: 0.95 })
     if (!(await this.isCurrent(retried))) {
       retried.close()
       // The relay was just installed from this app's own binary and still does

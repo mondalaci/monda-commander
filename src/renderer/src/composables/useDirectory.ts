@@ -735,6 +735,14 @@ export interface PaneOptions {
    * reports as its notice.
    */
   run(entry: PaneEntry): Promise<boolean>
+  /**
+   * One operation of an ssh target's first connect, as the pane goes through it
+   * — opening the channel, the relay's own steps, and the home directory read
+   * before the first listing. Both panes report the same connect into the
+   * workspace's log, which draws it once (see `useWorkspace`); a local or root
+   * target never reports, because it has no wait worth showing.
+   */
+  noteConnectStep?: (phase: string) => void
 }
 
 export function useDirectory(side: PanelSide, options: PaneOptions): PaneController {
@@ -2618,15 +2626,21 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     if (showsConnect) {
       state.connectPhase = 'Connecting…'
       state.connectValue = 0.1
+      options.noteConnectStep?.('Connecting…')
     }
     const stopProgress = showsConnect
       ? api.onProgress((progress) => {
           state.connectPhase = progress.phase
           state.connectValue = progress.value
+          options.noteConnectStep?.(progress.phase)
         })
       : () => {}
     try {
       const home = await api.fs.home()
+      // The relay is up once the host answers, but the rows are still a read
+      // away: the log says so rather than leaving the last connect step looking
+      // like it never finished.
+      if (showsConnect) options.noteConnectStep?.('Loading the home directory…')
       await navigateTo(home)
     } finally {
       stopProgress()

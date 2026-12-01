@@ -395,15 +395,16 @@ export interface McApi {
 }
 
 /**
- * One stage of a target's relay coming up, as the pane draws it: the label for
- * the title, and how far through the whole connect that stage sits. `value` is
- * what makes the title's bar determinate — the stage is a real step, so the bar
- * can say how much is left instead of sliding with no end in sight.
+ * One operation in a target's relay coming up. Each report is a *step*, named
+ * when it starts — opening the ssh channel, checking the host's relay,
+ * uploading a stale one, starting it — so the pane can show the connect as the
+ * log of what is being done rather than as a label replaced by another. `value`
+ * is the step's place in the whole connect, for a fill that eases between steps.
  */
 export interface RelayProgress {
-  /** The stage now under way, spelled for the pane title, e.g. "Contacting uhk…". */
+  /** The operation now under way, e.g. "Uploading the relay (4.2 MB)…". */
   phase: string
-  /** How far through the connect this stage is, 0..1. */
+  /** How far through the connect this step starts, 0..1. */
   value: number
 }
 
@@ -436,10 +437,10 @@ export interface McTargetsApi {
   add(input: { user: string; host: string; port?: number; relayPath?: string }): Promise<Target>
   remove(id: string): Promise<void>
   /**
-   * Live stages of an in-flight `add`: contacting the host, installing the relay,
-   * starting it, verifying it. Sent while the promise is pending so the dialog can
-   * tell a slow ssh handshake from a download from a hang, each with a fraction of
-   * the connect done for a determinate bar.
+   * Live steps of an in-flight `add`: opening the ssh channel, checking the
+   * host's relay, uploading a stale one, starting it. Sent while the promise is
+   * pending so the dialog can tell a slow ssh handshake from an upload from a
+   * hang, each with a fraction of the connect done for a determinate bar.
    */
   onProgress(handler: (progress: RelayProgress) => void): () => void
 }
@@ -465,9 +466,9 @@ export interface McRemoteEvent {
   data?: string
   exitCode?: number
   signal?: number
-  /** For a `target:progress` event: the connect stage now under way. */
+  /** For a `target:progress` event: the connect step now under way. */
   phase?: string
-  /** For a `target:progress` event: how far through the connect it sits, 0..1. */
+  /** For a `target:progress` event: where that step sits in the connect, 0..1. */
   value?: number
   /** For a `target:status` event: the connection's state. */
   state?: string

@@ -3126,32 +3126,49 @@ safety net for a push that was missed. `src/main/multiplexer.ts` is the local ha
 and `relay/pty.go`'s `paneCwdOf` the remote one; both fall back to the child's
 `/proc` directory when no client answers.
 
-### The connect is a labelled, determinate wait
+### The connect is a labelled, determinate wait, step by step
 
 A remote target's relay is installed on first connect (see "One protocol, three
-transports"), and that is several real steps — contact the host, install the relay
-if it is stale, start it, verify the protocol — so the workspace does not leave the
-user looking at a blank list. Main reports each stage over `onProgress` as a
-`RelayProgress`: the stage's label and how far through the connect it sits, 0..1.
+transports"), and that is several real operations — open the ssh channel, ask the
+host's relay what it speaks, read its home directory, upload the binary when it
+is stale, start it, check the version it answers — so the workspace does not
+leave the user looking at a blank list. Main reports each operation over
+`onProgress` as a `RelayProgress`: a phase naming what is being done, and where
+that step sits in the connect, 0..1. Each report is a *step*, sent when it
+starts, so the pane can keep them as a log rather than replacing one label with
+the next.
+
+The pane row draws that log in the space the listing will take: one line per
+operation, the finished ones checked and dim, the one under way marked in the
+accent and bright, with the current phase and the fill on the bar above it. The
+bar says how far along the connect is; the log says what is actually being done,
+which is what tells a slow upload (with its size, `Uploading the relay (4.2 MB)…`)
+apart from a slow handshake. The log's last line is the home directory being read,
+so the step that was under way when the relay came up does not sit there looking
+unfinished, and the whole overlay leaves the moment both panes have their listing.
 
 A workspace is one connection, so its two panes come up together and each would
-title itself with the same stage — the same label and the same fill, twice over.
-While they connect, `App.vue` therefore draws a single bar across the whole pane
-row, over both titles, with the stage stated once. (The pane titles' paths are not
-worth reading yet anyway: the relay has not answered, so there is no home to show.)
-It is the same `styles/connect.css` treatment as the picker's connecting row — a
-hard-edged fill across the element's own background — so the wait is stated by the
-chrome the user is already looking at rather than a thin strip beside it. There is
-no spinner: a spinner says only that *something* is happening, while a moving fill
+report the same connect; `useWorkspace` owns the log, each pane reports its own
+steps into it, and a step repeated in a row is the same line rather than two.
+The same log is drawn in the target picker, because a host being *added* is
+connected there before its workspace exists — the picker is where that wait
+happens, and the workspace then opens already connected. (An already-connected
+host shows only `Connecting…` and the home read, which is all the work there
+is.)
+
+The bar is the same `styles/connect.css` treatment as before — a hard-edged fill
+across the element's own background — so the wait is stated by the chrome the
+user is already looking at rather than a thin strip beside it. There is no
+spinner: a spinner says only that *something* is happening, while a moving fill
 says how much.
 
 This is an ssh wait only. `root@localhost` launches its relay locally and is up at
-once, so a bar that crept there would be describing a wait that is not happening;
-the panes show an ordinary busy listing instead. The stages are coarse and a stage
-can take seconds, so even for ssh the fill does not only move when one arrives:
-`useConnectFill` eases toward the stage the relay last reported but adds a floor to
-every step, so the fill is always creeping and progress is visible *between* stages
-rather than jumping and sitting still.
+once, so a log that crept there would be describing a wait that is not happening;
+the panes show an ordinary busy listing instead. The steps are real and one can
+still take seconds, so the fill does not only move when one arrives:
+`useConnectFill` eases toward the step the relay last reported but adds a floor
+to every step, so the fill is always creeping and progress is visible *between*
+steps rather than jumping and sitting still.
 
 ### The connection is long-lived; the protocol is its guest
 

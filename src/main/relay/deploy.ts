@@ -205,7 +205,7 @@ export async function ensureRemoteRelay(
   const binary = relayBinaryPath()
   await assertBundledRelay()
 
-  onProgress?.({ phase: `Contacting ${target.host}…`, value: 0.55 })
+  onProgress?.({ phase: 'Checking the host’s relay…', value: 0.55 })
   const probe = await sshRun(target, probeCommand(target))
   const home = homeFrom(probe.stdout)
   if (home === null) {
@@ -214,15 +214,26 @@ export async function ensureRemoteRelay(
 
   if (probe.code === 0 && probe.stdout.includes(`version ${RELAY_VERSION}`)) return
 
-  onProgress?.({ phase: 'Installing relay…', value: 0.7 })
+  // The size is named because this is the one step that can take seconds on a
+  // slow uplink, and "uploading" alone gives no sense of how much it is.
+  const payload = readFileSync(binary)
+  onProgress?.({
+    phase: `Uploading the relay (${megabytes(payload.length)})…`,
+    value: 0.7
+  })
   const remotePath = remotePathFor(target, home)
   const dir = remotePath.slice(0, remotePath.lastIndexOf('/'))
   const quotedPath = quote(remotePath)
   const upload = `mkdir -p ${quote(dir)} && cat > ${quotedPath}.tmp && chmod +x ${quotedPath}.tmp && mv ${quotedPath}.tmp ${quotedPath}`
-  const result = await sshRun(target, upload, readFileSync(binary))
+  const result = await sshRun(target, upload, payload)
   if (result.code !== 0) {
     throw new Error(
       `Could not install the relay on ${target.user}@${target.host}: ${sshReason(result.stderr)}`
     )
   }
+}
+
+/** A byte count the connect log can read in one glance. */
+function megabytes(bytes: number): string {
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
