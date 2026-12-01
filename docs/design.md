@@ -614,19 +614,30 @@ the editor. It *appends*, leaves a name that is already listed alone (the reques
 is "hide this", not "list this twice"), and adds a newline first when the file
 does not end in one, since otherwise the new name would join the last line and
 hide whatever that line spelled; a name that is empty or spans lines is refused,
-because it cannot be spelled in this format at all. The mode is switched *on* with
-the write, since the file only says what to leave out and the mode is what leaves
-it out: a name written into a list nothing is applying would look like the item had
-done nothing.
+because it cannot be spelled in this format at all. The request carries a *list* of
+names rather than one, because the menu's item takes the pane's marks when there are
+any: a marked set is hidden as one gesture, the file is read and appended to once,
+and a remote pane pays one round trip rather than one per name — the relay's half
+of the op takes the same list, which is why the protocol version moved with it. A
+name the format cannot spell is reported back as refused while the rest go in, so
+one pathological name in a marked set does not leave the others unhidden. The row
+the menu was opened on is the fallback when nothing is marked. The mode is switched
+*on* with the write, since the file only says what to leave out and the mode is what
+leaves it out: a name written into a list nothing is applying would look like the
+item had done nothing.
 
 Its other half is `fs:hide-remove` — the menu's `Remove from .mchide`, offered for
 a row the folder *does* list. Such a row is on screen only while the mode is off
 (the title bar's dim icon is what says so), and that is exactly where the gesture
 is wanted: the mode is what made the item disappear, so taking the name off the
-list is how the user says it should not have. It drops only the lines that spell
-the name and rewrites the rest of the file as it was read, so a hand-written list
-keeps its blank lines, its comments and the order it was given; a name the file
-does not list leaves the file untouched rather than rewriting what is already
+list is how the user says it should not have. It takes the marked set the way the
+add does — the same list of names, one read and one write — and a marked set can
+hold names on both sides of the list at once, so one
+selection offers the add and the remove together — each for the names that are its
+half. It drops only the lines that spell
+the names and rewrites the rest of the file as it was read, so a hand-written list
+keeps its blank lines, its comments and the order it was given; names the file
+does not list leave the file untouched rather than rewriting what is already
 right, and the file is never created, since a name taken out of a list that does
 not exist has already been taken out. The mode is left exactly as it is: it is off,
 and switching it on over a name that has just stopped being covered would hide
@@ -856,9 +867,10 @@ would act on, or the menu is a trap rather than a shortcut. And it is the menu t
 has to do it, since the right press that asks for it moves the cursor nowhere (see
 the right button above): this is the one thing that brings both routes to the same
 place — the pointer's, which marks rather than moves, and the keyboard's
-`Shift+F10`, which has no press behind it at all. The entries are captured as it
+`Shift+F10`, which has no press behind it at all. The row is captured as the menu
 opens, exactly as the delete and copy dialogs capture their targets, so a refresh
-under it cannot change what they say or do.
+under it cannot change which row the items are about; the set-taking items ask the
+pane for its marks, so what they say and do is the marks they will really act on.
 
 **Opening the row is deliberately not an item**: `Enter` and a double-click are the
 row's own gesture, and a menu that repeats what the pointer has just done is a
@@ -872,6 +884,15 @@ separators are put *between* the groups that came out with something in them rat
 than written into the list: what a row can offer depends on what it is — a folder
 has no view, edit or full-screen — and a divider with nothing on one side of it is
 a line the menu has nothing to say.
+
+**An item that takes a set takes the marks.** Copy, Move, Delete and the hide-list
+items are the pane's `selectionTargets` — the marked rows when any are set, the row
+the menu was opened on otherwise, which is the answer `F5`/`F6`/`F8` give — and each
+names its count (`Copy 3 items to the other pane…`) so the menu says what it will
+take before it is picked. The items that are about the row itself (View, Edit, the
+full-screen mode, Rename, the mark) keep acting on that row, because there is no
+set for them to mean: rename is one name, and the viewer shows one file. The header
+still names the row the menu was opened on; the counts are what tell the two apart.
 
 `Shift+F10` and the keyboard's own `Menu` key ask for it on the cursor row, anchored
 from the same index-against-`ROW_HEIGHT` arithmetic the windowed listing is built

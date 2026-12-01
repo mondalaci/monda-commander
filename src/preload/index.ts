@@ -18,6 +18,7 @@ import type {
   GitFileBase,
   GitPushResult,
   GitStatus,
+  HideOutcome,
   ImagePreview,
   ModelData,
   PixelSize,
@@ -120,10 +121,10 @@ const api: McApi = {
       ipcRenderer.send('fs:transfer-conflict-answer', { id, requestId, choice }),
     remove: (id: string, targets: string[]): Promise<Result<DeleteOutcome>> =>
       ipcRenderer.invoke('fs:delete', id, targets),
-    hideAdd: (dir: string, name: string): Promise<Result<string>> =>
-      ipcRenderer.invoke('fs:hide-add', dir, name),
-    hideRemove: (dir: string, name: string): Promise<Result<string>> =>
-      ipcRenderer.invoke('fs:hide-remove', dir, name),
+    hideAdd: (dir: string, names: string[]): Promise<Result<HideOutcome>> =>
+      ipcRenderer.invoke('fs:hide-add', dir, names),
+    hideRemove: (dir: string, names: string[]): Promise<Result<HideOutcome>> =>
+      ipcRenderer.invoke('fs:hide-remove', dir, names),
     watch: (dir: string): Promise<void> => ipcRenderer.invoke('fs:watch', dir),
     unwatch: (dir: string): Promise<void> => ipcRenderer.invoke('fs:unwatch', dir),
     onChanged: (handler: (event: FsChangeEvent) => void) => {

@@ -17,6 +17,7 @@ import type {
   GitChangeEvent,
   GitFileBase,
   GitStatus,
+  HideOutcome,
   ImagePreview,
   MoveOutcome,
   PdfInfo,
@@ -229,9 +230,10 @@ function remoteFs(target: Target): McFsApi {
     },
     answerTransferConflict: () => {},
     remove: async (_id, targets) => toResult<DeleteOutcome>(await request(id, 'fs:delete', { targets })),
-    hideAdd: async (dir, name) => toResult<string>(await request(id, 'fs:hideAdd', { dir, name })),
-    hideRemove: async (dir, name) =>
-      toResult<string>(await request(id, 'fs:hideRemove', { dir, name })),
+    hideAdd: async (dir, names) =>
+      toResult<HideOutcome>(await request(id, 'fs:hideAdd', { dir, names })),
+    hideRemove: async (dir, names) =>
+      toResult<HideOutcome>(await request(id, 'fs:hideRemove', { dir, names })),
     watch: async (dir) => {
       await request(id, 'fs:watch', { path: dir })
     },

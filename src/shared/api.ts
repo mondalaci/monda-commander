@@ -18,6 +18,7 @@ import type {
   GitFileBase,
   GitPushResult,
   GitStatus,
+  HideOutcome,
   ImagePreview,
   ModelData,
   PixelSize,
@@ -253,20 +254,23 @@ export interface McFsApi {
    */
   remove(id: string, targets: string[]): Promise<Result<DeleteOutcome>>
   /**
-   * Append an entry's name to a directory's `.mchide` file — the pane menu's way
-   * of adding to a hide list without the file being opened. Idempotent: a name
-   * already listed is left where it is. Returns the file that was written, or the
-   * error that stopped it (a folder in the way, a permission).
+   * Append entries' names to a directory's `.mchide` file — the pane menu's way
+   * of adding to a hide list without the file being opened. The names go in as one
+   * set (one read, one write) so hiding a marked selection is one call, and it is
+   * idempotent: a name already listed is left where it is. A name that cannot be
+   * spelled as one line of the file is reported in `refused` rather than written,
+   * and the rest are. Returns the file that was written, or the error that stopped
+   * it (a folder in the way, a permission).
    */
-  hideAdd(dir: string, name: string): Promise<Result<string>>
+  hideAdd(dir: string, names: string[]): Promise<Result<HideOutcome>>
   /**
-   * Take an entry's name out of a directory's `.mchide` file — the pane menu's
-   * way of letting a normally hidden entry stop being listed. Only the lines
-   * naming it go; the rest of the file is left as it was, a name that is not
-   * listed leaves the file alone, and the file is never created. Returns the file
-   * that was looked at, or the error that stopped it.
+   * Take entries' names out of a directory's `.mchide` file — the pane menu's way
+   * of letting normally hidden entries stop being listed. Only the lines naming
+   * them go; the rest of the file is left as it was, names that are not listed
+   * leave the file alone, and the file is never created. Returns the file that was
+   * looked at, or the error that stopped it.
    */
-  hideRemove(dir: string, name: string): Promise<Result<string>>
+  hideRemove(dir: string, names: string[]): Promise<Result<HideOutcome>>
   /**
    * Watch a directory for on-disk changes. Refcounted in main, so several
    * callers (both panes, or the same pane twice) may watch one directory.

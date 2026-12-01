@@ -1901,7 +1901,7 @@ function confirmSelectGroup(
  * Make the directory the dialog named. The folder appears in every pane showing
  * the directory it was made in — both panes can show one — and it is the user's
  * own `mkdir`, so none of them sweeps it: they are told the change is the app's
- * own for its length, exactly as a hide-list write is (`hideEntry`). The pane
+ * own for its length, exactly as a hide-list write is (`hideEntries`). The pane
  * re-lists and lands its cursor on the new folder.
  */
 async function confirmMkdir(name: string): Promise<void> {
@@ -2128,29 +2128,46 @@ async function relistForHideChange(pane: PaneController): Promise<void> {
 }
 
 /**
- * Put the row's name in its folder's `.mchide` file — the menu's answer to "I do
- * not want to keep seeing this one". The mode is switched on with it, because the
- * file only says what to leave out and the mode is what leaves it out: writing a
- * name into a list nothing is applying would read as the item having done
- * nothing. Alt+. is the way back, and the pane's title bar carries the mode's own
- * icon either way.
+ * Put the rows' names in their folder's `.mchide` file — the menu's answer to "I
+ * do not want to keep seeing these". It takes the rows the menu's file operations
+ * take, so a marked set is hidden as one gesture and the row the menu was opened
+ * on is the fallback, and the names go to main as one list: the file is read and
+ * appended to once, which is also the one round trip a remote pane pays. The mode
+ * is switched on with it, because the file only says what to leave out and the
+ * mode is what leaves it out: writing a name into a list nothing is applying would
+ * read as the item having done nothing. Alt+. is the way back, and the pane's
+ * title bar carries the mode's own icon either way.
  */
-async function hideEntry(pane: PaneController, entry: PaneEntry): Promise<void> {
-  const result = await activeWorkspace.value.api.fs.hideAdd(pane.state.path, entry.name)
+async function hideEntries(pane: PaneController, entries: PaneEntry[]): Promise<void> {
+  if (entries.length === 0) return
+  const result = await activeWorkspace.value.api.fs.hideAdd(
+    pane.state.path,
+    entries.map((entry) => entry.name)
+  )
   if (!result.ok) {
     pane.state.error = `${result.error.code}: ${result.error.message}`
+    return
+  }
+
+  // Every name was outside the format, so the file did not change: switching the
+  // mode on over a list nothing was added to would read as the item having
+  // worked, and there is nothing new for a re-list to show.
+  if (result.data.refused.length === entries.length) {
+    reportHideRefusal(pane, result.data.refused)
     return
   }
 
   if (!hideMode.value) await toggleHideMode()
 
   await relistForHideChange(pane)
+  reportHideRefusal(pane, result.data.refused)
 }
 
 /**
- * Take the row's name out of its folder's `.mchide` file — the menu's answer to
- * "this one was put on the list by mistake", offered for a row that is only on
- * screen because the mode is off.
+ * Take the rows' names out of their folder's `.mchide` file — the menu's answer to
+ * "these were put on the list by mistake", offered for rows that are only on
+ * screen because the mode is off. Like the add, it takes the marked set when there
+ * is one, the menu's own row otherwise, and hands the names over as one list.
  *
  * The mode is left exactly as it is. It is off, and switching it on over a name
  * that has just stopped being covered would hide every *other* covered row
@@ -2158,14 +2175,34 @@ async function hideEntry(pane: PaneController, entry: PaneEntry): Promise<void> 
  * name is no longer one of them, which is a change they will see the next time
  * the mode goes on. A remove that failed is the pane's notice like any other.
  */
-async function unhideEntry(pane: PaneController, entry: PaneEntry): Promise<void> {
-  const result = await activeWorkspace.value.api.fs.hideRemove(pane.state.path, entry.name)
+async function unhideEntries(pane: PaneController, entries: PaneEntry[]): Promise<void> {
+  if (entries.length === 0) return
+  const result = await activeWorkspace.value.api.fs.hideRemove(
+    pane.state.path,
+    entries.map((entry) => entry.name)
+  )
   if (!result.ok) {
     pane.state.error = `${result.error.code}: ${result.error.message}`
     return
   }
 
   await relistForHideChange(pane)
+  reportHideRefusal(pane, result.data.refused)
+}
+
+/**
+ * Say which names the folder's list could not spell. The write is best-effort —
+ * the names that can be listed are — so what could not is the pane's notice, said
+ * after the re-list, since a refresh clears it. A name outside the format is the
+ * one case left: a write that failed outright is the call's own error.
+ */
+function reportHideRefusal(pane: PaneController, refused: string[]): void {
+  const [first] = refused
+  if (first === undefined) return
+  pane.state.error =
+    refused.length === 1
+      ? `EINVAL: "${first}" cannot be listed in ${HIDE_MARKER}`
+      : `EINVAL: ${refused.length} names cannot be listed in ${HIDE_MARKER}`
 }
 
 /**
@@ -2191,6 +2228,11 @@ async function changeQuickCd(
  * folder's own hide list. Each item still carries the key that does the same thing
  * without a menu, since being where those are found is half of what the menu is
  * for.
+ *
+ * The items that take a *set* — the transfers, delete and the hide list — take the
+ * pane's marks when there are any and the row the menu was opened on otherwise,
+ * which is the answer F5/F6/F8 give, and each says how many rows it will take. The
+ * rest are about the row itself and say so by naming it.
  *
  * The groups are built first and the separators put *between* the ones that came
  * out with something in them: what the menu can offer depends on the row (a folder
@@ -2264,15 +2306,42 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     })
   }
 
+  // The rows the menu's file operations act on: the marks when any are set,
+  // otherwise the row it was opened on. That is the pane's own answer — the one
+  // F5/F6/F8 act on — so the menu cannot promise something the key would not do,
+  // and the labels below count what they will take. The items that are about the
+  // row itself (View, Edit, Rename, the mark) keep naming the row.
+  const targets = pane.selectionTargets()
+  const several = targets.length > 1
+
   const acting: PaneMenuItem[] = [
-    { kind: 'action', label: 'Copy to the other pane…', hint: 'F5', run: requestCopy },
-    { kind: 'action', label: 'Move to the other pane…', hint: 'F6', run: requestMove },
+    {
+      kind: 'action',
+      label: several
+        ? `Copy ${targets.length} items to the other pane…`
+        : 'Copy to the other pane…',
+      hint: 'F5',
+      run: requestCopy
+    },
+    {
+      kind: 'action',
+      label: several
+        ? `Move ${targets.length} items to the other pane…`
+        : 'Move to the other pane…',
+      hint: 'F6',
+      run: requestMove
+    },
     // A find result is not a row of the pane's folder, so an in-place rename has
     // no listing to land in; F6's dialog still renames by moving.
     ...(pane.state.find === null
       ? [{ kind: 'action' as const, label: 'Rename', hint: 'Shift+F6', run: () => pane.beginRename() }]
       : []),
-    { kind: 'action', label: 'Delete…', hint: 'F8', run: requestDelete }
+    {
+      kind: 'action',
+      label: several ? `Delete ${targets.length} items…` : 'Delete…',
+      hint: 'F8',
+      run: requestDelete
+    }
   ]
 
   const marked = pane.isSelected(entry)
@@ -2301,31 +2370,45 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     }
   ]
 
-  // A folder's list may already cover this name — it is on screen only because
-  // the mode is off, and the pane's own title bar says so with its dim icon — in
-  // which case there is nothing to add, and what the menu can offer instead is to
-  // take it back out of the list: the row was hidden by mistake, or hidden long
+  // A folder's list may already cover a name — it is on screen only because the
+  // mode is off, and the pane's own title bar says so with its dim icon — in
+  // which case there is nothing to add for it, and what the menu can offer instead
+  // is to take it back out of the list: it was hidden by mistake, or hidden long
   // ago and is wanted back. That is the mode-off case by construction, since a
   // covered row has no place in the listing to open a menu on while the mode is
   // on; the check is what says so rather than leaving it to be inferred.
+  //
+  // The list is about names in *this* folder, so the rows the item writes are the
+  // menu's targets — the marked set, or the row itself — and a marked set can hold
+  // names on both sides of the list at once: those it covers have nothing to add
+  // and those it does not are what the add writes. Each half is offered for what it
+  // holds, which is why one marked set can offer both.
   //
   // A find result's folder is not the pane's folder, and the pane only holds the
   // listing's own hide names, so the list is not offered over results: the item
   // would write the name into the wrong directory.
   if (pane.state.find === null) {
-    if (pane.state.hideNames.has(entry.name)) {
-      if (!hideMode.value) {
-        belonging.push({
-          kind: 'action',
-          label: `Remove from ${HIDE_MARKER}`,
-          run: () => void unhideEntry(pane, entry)
-        })
-      }
-    } else {
+    const listed = targets.filter((row) => pane.state.hideNames.has(row.name))
+    const unlisted = targets.filter((row) => !pane.state.hideNames.has(row.name))
+
+    if (unlisted.length > 0) {
       belonging.push({
         kind: 'action',
-        label: `Hide (add to ${HIDE_MARKER})`,
-        run: () => void hideEntry(pane, entry)
+        label:
+          unlisted.length > 1
+            ? `Hide ${unlisted.length} items (add to ${HIDE_MARKER})`
+            : `Hide (add to ${HIDE_MARKER})`,
+        run: () => void hideEntries(pane, unlisted)
+      })
+    }
+    if (listed.length > 0 && !hideMode.value) {
+      belonging.push({
+        kind: 'action',
+        label:
+          listed.length > 1
+            ? `Remove ${listed.length} from ${HIDE_MARKER}`
+            : `Remove from ${HIDE_MARKER}`,
+        run: () => void unhideEntries(pane, listed)
       })
     }
   }

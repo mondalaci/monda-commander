@@ -422,6 +422,20 @@ export interface DeleteOutcome {
   failed: DeleteFailure[]
 }
 
+/**
+ * What a `.mchide` write did. The names are one set — the pane menu hides a
+ * marked selection in one call — so the file is read and written once rather than
+ * once per name. A name that cannot be spelled as one line of the file (empty, or
+ * spanning lines) is refused instead of written, because writing it would hide a
+ * different entry or nothing at all; the rest still go in, exactly as a delete
+ * leaves the entries it could remove removed. `file` is the `.mchide` that was
+ * written, or, for a removal, the one that was looked at.
+ */
+export interface HideOutcome {
+  file: string
+  refused: string[]
+}
+
 export interface CopyFailure {
   path: string
   error: FsError

@@ -9,9 +9,11 @@ import { app } from 'electron'
  * a newer protocol; adding an operation to the protocol is what bumps it, and so
  * is a change to what an existing answer means — a daemon that read `/proc` of a
  * multiplexer's client, and so reported a directory that never moved, must not
- * survive an app that asks the multiplexer instead.
+ * survive an app that asks the multiplexer instead — and so is a change to what a
+ * request *takes*: the hide writes take a list of names now, and a daemon that
+ * read a single one would answer about the wrong call.
  */
-export const RELAY_VERSION = 11
+export const RELAY_VERSION = 12
 
 /**
  * The relay binary's location. Root needs an absolute path (pkexec does not do a

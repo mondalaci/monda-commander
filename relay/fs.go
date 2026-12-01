@@ -780,73 +780,127 @@ func deleteEntries(targets []string) (*DeleteOutcome, error) {
 	return &DeleteOutcome{Deleted: deleted, Failed: failed}, nil
 }
 
-// addHiddenName appends a name to a directory's .mchide file. It is idempotent
-// and adds the newline the previous writer might have left out, so the new name
-// cannot join the last line and hide whatever that line spelled.
-func addHiddenName(dir, name string) (string, error) {
-	if dir == "" || name == "" || strings.ContainsAny(name, "\r\n") {
-		return "", fsError("EINVAL", fmt.Sprintf("%q cannot be listed in %s", name, hideMarker))
+// HideOutcome is what a .mchide write did: the file it wrote (or, for a removal,
+// looked at) and the names it could not spell in it — an empty name, or one
+// spanning lines, cannot be a line of that file without hiding something else.
+type HideOutcome struct {
+	File    string   `json:"file"`
+	Refused []string `json:"refused"`
+}
+
+// listableHiddenName is whether a name can be written as one line of a .mchide
+// file.
+func listableHiddenName(name string) bool {
+	return strings.TrimSpace(name) != "" && !strings.ContainsAny(name, "\r\n")
+}
+
+// addHiddenNames appends names to a directory's .mchide file as one set — one read
+// and one write, because the menu hides a marked selection in one call and a
+// remote pane pays a round trip for it. It is idempotent, adds the newline the
+// previous writer might have left out so the first new name cannot join the last
+// line, and reports the names the format cannot spell while still writing the
+// rest.
+func addHiddenNames(dir string, names []string) (*HideOutcome, error) {
+	if dir == "" || len(names) == 0 {
+		return nil, fsError("EINVAL", "No entry to hide")
 	}
 	resolved, err := filepath.Abs(dir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	file := filepath.Join(resolved, hideMarker)
+	out := &HideOutcome{File: file, Refused: make([]string, 0)}
+
+	wanted := make([]string, 0, len(names))
+	for _, name := range names {
+		if listableHiddenName(name) {
+			wanted = append(wanted, strings.TrimSpace(name))
+		} else {
+			out.Refused = append(out.Refused, name)
+		}
+	}
+	if len(wanted) == 0 {
+		return out, nil
+	}
+
 	existing, readErr := os.ReadFile(file)
 	if readErr != nil && !errors.Is(readErr, fs.ErrNotExist) {
-		return "", readErr
+		return nil, readErr
 	}
-	for _, listed := range parseHiddenNames(string(existing)) {
-		if listed == name {
-			return file, nil
-		}
+	listed := make(map[string]bool)
+	for _, name := range parseHiddenNames(string(existing)) {
+		listed[name] = true
 	}
 	content := string(existing)
 	if content != "" && !strings.HasSuffix(content, "\n") {
 		content += "\n"
 	}
-	content += name + "\n"
-	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
-		return "", err
+	added := false
+	for _, name := range wanted {
+		if listed[name] {
+			continue
+		}
+		listed[name] = true
+		content += name + "\n"
+		added = true
 	}
-	return file, nil
+	if !added {
+		return out, nil
+	}
+	if err := os.WriteFile(file, []byte(content), 0o644); err != nil {
+		return nil, err
+	}
+	return out, nil
 }
 
-// removeHiddenName takes a name out of a directory's .mchide file. Only the
-// lines that spell it are dropped — every other line, blank ones included, is
-// rewritten exactly as it was read — and a name the file does not list leaves the
-// file alone. The file is never created.
-func removeHiddenName(dir, name string) (string, error) {
-	wanted := strings.TrimSpace(name)
-	if dir == "" || wanted == "" || strings.ContainsAny(name, "\r\n") {
-		return "", fsError("EINVAL", fmt.Sprintf("%q cannot be listed in %s", name, hideMarker))
+// removeHiddenNames takes names out of a directory's .mchide file, the same set
+// the add takes. Only the lines that spell them are dropped — every other line,
+// blank ones included, is rewritten exactly as it was read — names the file does
+// not list leave it alone, and the file is never created.
+func removeHiddenNames(dir string, names []string) (*HideOutcome, error) {
+	if dir == "" || len(names) == 0 {
+		return nil, fsError("EINVAL", "No entry to take out of the hide list")
 	}
 	resolved, err := filepath.Abs(dir)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	file := filepath.Join(resolved, hideMarker)
+	out := &HideOutcome{File: file, Refused: make([]string, 0)}
+
+	wanted := make(map[string]bool)
+	for _, name := range names {
+		if listableHiddenName(name) {
+			wanted[strings.TrimSpace(name)] = true
+		} else {
+			out.Refused = append(out.Refused, name)
+		}
+	}
+	if len(wanted) == 0 {
+		return out, nil
+	}
+
 	existing, readErr := os.ReadFile(file)
 	if readErr != nil {
 		if errors.Is(readErr, fs.ErrNotExist) {
-			return file, nil
+			return out, nil
 		}
-		return "", readErr
+		return nil, readErr
 	}
 	lines := strings.Split(string(existing), "\n")
 	kept := make([]string, 0, len(lines))
 	for _, line := range lines {
-		if strings.TrimSpace(line) != wanted {
+		if !wanted[strings.TrimSpace(line)] {
 			kept = append(kept, line)
 		}
 	}
 	if len(kept) == len(lines) {
-		return file, nil
+		return out, nil
 	}
 	if err := os.WriteFile(file, []byte(strings.Join(kept, "\n")), 0o644); err != nil {
-		return "", err
+		return nil, err
 	}
-	return file, nil
+	return out, nil
 }
 
 func directorySize(input string) (int64, error) {

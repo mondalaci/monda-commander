@@ -32,6 +32,7 @@ import type {
   FileContent,
   FindOptions,
   FindOutcome,
+  HideOutcome,
   ImagePreview,
   PixelSize,
   MoveFailure,
@@ -566,18 +567,38 @@ async function readHiddenNames(file: string): Promise<Set<string> | null> {
 }
 
 /**
- * Put a name in a directory's `.mchide` file, which is how the pane menu's `Hide`
+ * Whether a name can be written as one line of a `.mchide` file. The format is a
+ * name per line, so an empty name or one spanning lines cannot be spelled in it at
+ * all — writing it would hide a different entry, or nothing.
+ */
+function isListableHiddenName(name: string): boolean {
+  return name.trim() !== '' && !/[\r\n]/.test(name)
+}
+
+/** Whether an IPC argument is the list of names a hide write takes. */
+function isNameList(names: unknown): names is string[] {
+  return Array.isArray(names) && names.length > 0 && names.every((name) => typeof name === 'string')
+}
+
+/**
+ * Put names in a directory's `.mchide` file, which is how the pane menu's `Hide`
  * adds to a folder's list without the file being opened in the editor.
  *
- * It appends rather than rewrites, and a name already listed is left alone — the
- * request is "hide this", not "list this twice". A newline is added first when the
- * file does not end in one, since otherwise the new name would join the last line
- * and hide whatever that line happened to spell. The file written is returned, so
- * a caller can name which one it was.
+ * The names are one set: the file is read once and appended to once, so hiding a
+ * marked selection is one write rather than one per name (a remote pane pays a
+ * round trip for the call, and this is the call). It appends rather than rewrites,
+ * a name already listed is left alone — the request is "hide these", not "list
+ * them twice" — and one name given twice is written once. A newline is added first
+ * when the file does not end in one, since otherwise the first new name would join
+ * the last line and hide whatever that line happened to spell. A name that cannot
+ * be spelled in the format is reported as refused and the rest still go in, so one
+ * pathological name in a marked set does not leave the others unhidden.
  */
-export async function addHiddenName(dir: string, name: string): Promise<string> {
+export async function addHiddenNames(dir: string, names: string[]): Promise<HideOutcome> {
   const target = path.join(path.resolve(dir), HIDE_MARKER)
-  const wanted = name.trim()
+  const refused = names.filter((name) => !isListableHiddenName(name))
+  const wanted = names.filter(isListableHiddenName).map((name) => name.trim())
+  if (wanted.length === 0) return { file: target, refused }
 
   // A missing file is the ordinary case: this is how a folder gets its list at
   // all. A read that failed for any other reason (a permission) fails the append
@@ -589,28 +610,37 @@ export async function addHiddenName(dir: string, name: string): Promise<string> 
     text = ''
   }
 
-  if (parseHiddenNames(text).has(wanted)) return target
+  const listed = parseHiddenNames(text)
+  const fresh: string[] = []
+  for (const name of wanted) {
+    if (listed.has(name)) continue
+    listed.add(name)
+    fresh.push(name)
+  }
+  if (fresh.length === 0) return { file: target, refused }
 
   const separator = text === '' || text.endsWith('\n') ? '' : '\n'
-  await fs.appendFile(target, `${separator}${wanted}\n`)
-  return target
+  await fs.appendFile(target, `${separator}${fresh.join('\n')}\n`)
+  return { file: target, refused }
 }
 
 /**
- * Take a name out of a directory's `.mchide` file, which is how the pane menu's
- * `Remove from .mchide` lets a row stop being normally hidden.
+ * Take names out of a directory's `.mchide` file, which is how the pane menu's
+ * `Remove from .mchide` lets rows stop being normally hidden. It takes the same
+ * set the add does and writes the file once.
  *
- * Only the lines that spell the name are dropped; every other line — blank ones
+ * Only the lines that spell those names are dropped; every other line — blank ones
  * and whatever a hand-written file holds that the format does not read — is
- * rewritten exactly as it was read, because the request is about one name and not
- * about tidying the file up. A name the file does not list leaves it untouched
+ * rewritten exactly as it was read, because the request is about names and not
+ * about tidying the file up. Names the file does not list leave it untouched
  * rather than rewriting what is already right, and the file is never created: a
- * name taken out of a list that does not exist has already been taken out. The
- * file that was looked at is returned, so a caller can name which one it was.
+ * name taken out of a list that does not exist has already been taken out.
  */
-export async function removeHiddenName(dir: string, name: string): Promise<string> {
+export async function removeHiddenNames(dir: string, names: string[]): Promise<HideOutcome> {
   const target = path.join(path.resolve(dir), HIDE_MARKER)
-  const wanted = name.trim()
+  const refused = names.filter((name) => !isListableHiddenName(name))
+  const wanted = new Set(names.filter(isListableHiddenName).map((name) => name.trim()))
+  if (wanted.size === 0) return { file: target, refused }
 
   let text: string
   try {
@@ -619,16 +649,16 @@ export async function removeHiddenName(dir: string, name: string): Promise<strin
     // A missing file lists nothing, so there is nothing to take out of it. Any
     // other read failure — a folder of that name, a permission — is the honest
     // one to report.
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return target
+    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return { file: target, refused }
     throw error
   }
 
   const lines = text.split('\n')
-  const kept = lines.filter((line) => line.trim() !== wanted)
-  if (kept.length === lines.length) return target
+  const kept = lines.filter((line) => !wanted.has(line.trim()))
+  if (kept.length === lines.length) return { file: target, refused }
 
   await fs.writeFile(target, kept.join('\n'))
-  return target
+  return { file: target, refused }
 }
 
 /**
@@ -2141,8 +2171,8 @@ export function registerFsHandlers(): void {
 
   ipcMain.handle(
     'fs:hide-add',
-    async (_event, dir: string, name: string): Promise<Result<string>> => {
-      if (typeof dir !== 'string' || dir.length === 0 || typeof name !== 'string') {
+    async (_event, dir: string, names: string[]): Promise<Result<HideOutcome>> => {
+      if (typeof dir !== 'string' || dir.length === 0 || !isNameList(names)) {
         return { ok: false, error: { code: 'EINVAL', message: 'No entry to hide' } }
       }
 
@@ -2153,18 +2183,8 @@ export function registerFsHandlers(): void {
         }
       }
 
-      // The file lists one name per line, so a name that is empty or spans lines
-      // cannot be spelled in it: refusing is better than writing a line that hides
-      // a different entry — or nothing at all.
-      if (name.trim() === '' || /[\r\n]/.test(name)) {
-        return {
-          ok: false,
-          error: { code: 'EINVAL', message: `"${name}" cannot be listed in ${HIDE_MARKER}` }
-        }
-      }
-
       try {
-        return { ok: true, data: await addHiddenName(dir, name) }
+        return { ok: true, data: await addHiddenNames(dir, names) }
       } catch (error) {
         return { ok: false, error: toFsError(error) }
       }
@@ -2173,8 +2193,8 @@ export function registerFsHandlers(): void {
 
   ipcMain.handle(
     'fs:hide-remove',
-    async (_event, dir: string, name: string): Promise<Result<string>> => {
-      if (typeof dir !== 'string' || dir.length === 0 || typeof name !== 'string') {
+    async (_event, dir: string, names: string[]): Promise<Result<HideOutcome>> => {
+      if (typeof dir !== 'string' || dir.length === 0 || !isNameList(names)) {
         return {
           ok: false,
           error: { code: 'EINVAL', message: 'No entry to take out of the hide list' }
@@ -2188,17 +2208,8 @@ export function registerFsHandlers(): void {
         }
       }
 
-      // The same refusal as the write: a name that cannot be spelled in this
-      // format cannot be in it either, so there is nothing to take out.
-      if (name.trim() === '' || /[\r\n]/.test(name)) {
-        return {
-          ok: false,
-          error: { code: 'EINVAL', message: `"${name}" cannot be listed in ${HIDE_MARKER}` }
-        }
-      }
-
       try {
-        return { ok: true, data: await removeHiddenName(dir, name) }
+        return { ok: true, data: await removeHiddenNames(dir, names) }
       } catch (error) {
         return { ok: false, error: toFsError(error) }
       }

@@ -383,7 +383,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   not re-dial it (that would re-upload the same binary every ten seconds), while
   every network failure keeps its backoff. A later gesture still retries.
 - **`relayVersion` (`relay/main.go`) and `RELAY_VERSION` (`src/main/relay/paths.ts`)
-  move together**; adding a protocol operation is what bumps them.
+  move together**; adding a protocol operation is what bumps them, and so is
+  changing what an existing one *takes* or what its answer means (the hide writes
+  take a list of names now).
 - **Root's password dialog is raised only when the user asks.** A root launch goes
   through `pkexec`, and polkit's dialog is raised by *launching* — so a launch
   that was dismissed or refused must never be retried by the app. `registry.launch`
@@ -525,14 +527,17 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **A `.mchide` file puts a directory in hide mode.** It is a list of names, one
   per line; main reports them in `DirListing.hiddenNames` and the *pane* filters.
   Read and write go through one parser each (`parseHiddenNames`, `main/ipc/fs.ts`).
-  `fs:hide-add` appends (refusing empty/multiline names, adding a leading newline
-  when needed), switches the mode *on*, and flags the change as the app's own.
+  `fs:hide-add` takes a *list* of names — the menu hands it the marked set in one
+  call, so the file is read and appended to once and a remote pane pays one round
+  trip (`HideOutcome.refused` carries the names the format cannot spell, which are
+  the only ones left out), adds a leading newline when needed, switches the mode
+  *on*, and flags the change as the app's own.
   `fs:hide-remove` is the menu's other half: offered for a row the folder lists,
-  which is the row that is on screen only because the mode is *off*, it drops the
-  lines naming it — the rest of the file, blank lines and comments included, is
-  rewritten as it was read — leaves a name it does not list alone, never creates
-  the file, and leaves the mode where it is. Both are refused inside an archive
-  (`ENOTSUP`).
+  which is the row that is on screen only because the mode is *off*, it takes the
+  same list and drops the lines naming them — the rest of the file, blank lines and
+  comments included, is rewritten as it was read — leaves names it does not list
+  alone, never creates the file, and leaves the mode where it is. Both are refused
+  inside an archive (`ENOTSUP`).
 - **The hide mode is one remembered state for the whole app.** `toggleHideMode`
   is a module-level ref; covered marks are dropped (`pruneSelection`); it is
   persisted via `hide:get`/`hide:set` to `userData/hide-mode.json` and read once
@@ -724,6 +729,12 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   wait until placement is in the DOM (a hidden element cannot be focused), and
   `ownsKey` drops any foreign key. The window-sized backdrop is the dismissal and
   carries `@contextmenu.prevent`. No menu on the `..` row or the empty space below.
+- **An item that takes a set takes the marks.** Copy, Move, Delete and the two
+  `.mchide` items read the pane's `selectionTargets` — the marked rows, or the row
+  the menu was opened on when none are marked — and their labels carry the count
+  (`Copy 3 items to the other pane…`, `Hide 3 items (add to .mchide)`), so the menu
+  says what it will take before it is picked. View, Edit, the full-screen mode,
+  Rename and the mark stay about the row itself. The header still names the row.
 
 ### Files
 

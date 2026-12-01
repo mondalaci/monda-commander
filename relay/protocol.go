@@ -36,6 +36,7 @@ type Request struct {
 	Source      string   `json:"source,omitempty"`
 	Dir         string   `json:"dir,omitempty"`
 	Name        string   `json:"name,omitempty"`
+	Names       []string `json:"names,omitempty"`
 	Sources     []string `json:"sources,omitempty"`
 	Destination string   `json:"destination,omitempty"`
 	BaseDir     string   `json:"baseDir,omitempty"`

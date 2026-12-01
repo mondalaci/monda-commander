@@ -18,9 +18,9 @@ import (
 // has to equal: a remote running anything else answers `--version` with a number
 // the app does not accept and is replaced before the connection opens. Adding an
 // operation to the protocol is what bumps it — and so is a change in what an
-// existing answer means, since a stale daemon answering the old way would be
-// taken as current.
-const relayVersion = 11
+// existing request takes or what its answer means, since a stale daemon answering
+// the old way would be taken as current.
+const relayVersion = 12
 
 type HelloInfo struct {
 	Version      int    `json:"version"`
@@ -212,12 +212,12 @@ func handle(conn *Conn, req Request, id uint32) {
 		respond(nil, nil)
 
 	case "fs:hideAdd":
-		file, err := addHiddenName(req.Dir, req.Name)
-		respond(file, err)
+		outcome, err := addHiddenNames(req.Dir, req.Names)
+		respond(outcome, err)
 
 	case "fs:hideRemove":
-		file, err := removeHiddenName(req.Dir, req.Name)
-		respond(file, err)
+		outcome, err := removeHiddenNames(req.Dir, req.Names)
+		respond(outcome, err)
 
 	case "fs:dirSize":
 		bytes, err := directorySize(req.Path)
