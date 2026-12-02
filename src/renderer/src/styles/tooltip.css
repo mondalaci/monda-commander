@@ -1,0 +1,125 @@
+/*
+ * The app's one hover chip (see `lib/tooltip.ts`).
+ *
+ * Every hover text in the window is drawn here, so this is where the app's
+ * language reaches the one surface that used to belong to the platform: a
+ * `surface` card with the panes' hairline, a lift deep enough to clear a busy
+ * listing without a backdrop, the keys a hover names drawn as the same small
+ * caps the F1 help draws them in, and a hairline under the chip's label. It is
+ * fixed to the window, so no scroll box can clip it, and it takes no pointer, so
+ * it can never swallow the click it describes.
+ */
+.mc-tip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  z-index: 90;
+  max-width: min(30rem, calc(100vw - 12px));
+  padding: 5px 8px;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
+  color: var(--color-fg);
+  font-size: var(--text-ui-sm);
+  line-height: 1.5;
+  text-align: left;
+  overflow-wrap: anywhere;
+  pointer-events: none;
+  box-shadow:
+    0 10px 28px -8px rgb(0 0 0 / 0.65),
+    0 2px 6px rgb(0 0 0 / 0.35);
+  opacity: 0;
+  visibility: hidden;
+  transform: translateY(var(--mc-tip-shift, 0px));
+  transition:
+    opacity 100ms ease-out,
+    transform 140ms cubic-bezier(0.22, 0.9, 0.3, 1),
+    visibility 0s linear 140ms;
+}
+
+/*
+ * The chip grows out of its anchor: it starts two pixels toward it and settles
+ * onto its place (`--mc-tip-shift` is set per side by the placer), so the eye
+ * reads it as coming from the control rather than fading in from nowhere.
+ */
+.mc-tip.is-visible {
+  opacity: 1;
+  visibility: visible;
+  transform: translateY(0);
+  transition-delay: 0s;
+}
+
+/*
+ * The caret is a square turned on its corner, half of it behind the chip's own
+ * fill so only the pointed half shows: its two outline sides meet at the point,
+ * and the chip's edge line is covered where the mouth opens into the card.
+ */
+.mc-tip-caret {
+  position: absolute;
+  width: 8px;
+  height: 8px;
+  background: var(--color-surface);
+  transform: rotate(45deg);
+}
+
+.mc-tip[data-side='top'] .mc-tip-caret {
+  bottom: -4px;
+  left: calc(var(--mc-tip-caret-x, 50%) - 4px);
+  border-right: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.mc-tip[data-side='bottom'] .mc-tip-caret {
+  top: -4px;
+  left: calc(var(--mc-tip-caret-x, 50%) - 4px);
+  border-top: 1px solid var(--color-border);
+  border-left: 1px solid var(--color-border);
+}
+
+/* Held against the window's edge, the chip is no longer over its anchor, so it
+   drops the caret rather than pointing at a place the anchor is not. */
+.mc-tip[data-caret='off'] .mc-tip-caret {
+  display: none;
+}
+
+.mc-tip-block + .mc-tip-block {
+  margin-top: 6px;
+}
+
+.mc-tip-line + .mc-tip-line {
+  margin-top: 1px;
+}
+
+/* A chip of more than one line is led by its first, which reads as the label of
+   the rest: what the thing is (`This pane: …`, a transfer's own phrase), over a
+   hairline, and the detail beneath it in the ordinary text colour. */
+.mc-tip-title {
+  margin-bottom: 4px;
+  padding-bottom: 4px;
+  border-bottom: 1px solid var(--color-border-subtle);
+  color: var(--color-fg-bright);
+  font-weight: 600;
+}
+
+/* A path, a location or a timestamp: the mono face is where one cannot be
+   mistaken for prose, and where digits line up. */
+.mc-tip[data-mono='true'] .mc-tip-line {
+  font-family: var(--font-mono);
+}
+
+/* A key the text names, in the cap the F1 help uses: the same hairline, the
+   same darker ground, the same mono label, so a key looks like a key wherever
+   the app mentions one. */
+.mc-tip-key {
+  display: inline-block;
+  margin: 0 1px;
+  padding: 0 4px;
+  border: 1px solid var(--color-border);
+  border-radius: 3px;
+  background: var(--color-bg-alt);
+  box-shadow: inset 0 -1px 0 rgb(0 0 0 / 0.35);
+  color: var(--color-fg-bright);
+  font-family: var(--font-mono);
+  font-size: var(--text-2xs);
+  line-height: 1.5;
+}

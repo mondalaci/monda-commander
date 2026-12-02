@@ -126,28 +126,6 @@
   text-decoration-color: currentColor;
 }
 
-/* The target a link resolves to, as a chip beside the link on hover: the page as
-   written, or the path a relative link really points at. It is fixed to the
-   window — the document's scroll box cannot clip it — and takes no pointer, so
-   it cannot swallow the click it describes. */
-.md-link-tooltip {
-  position: fixed;
-  z-index: 55;
-  max-width: min(30rem, calc(100vw - 2rem));
-  padding: 0.3rem 0.55rem;
-  border: 1px solid var(--color-border);
-  border-radius: 5px;
-  background: var(--color-surface-2);
-  color: var(--color-fg-dim);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  line-height: 1.5;
-  white-space: pre-line;
-  overflow-wrap: anywhere;
-  pointer-events: none;
-  box-shadow: 0 6px 20px rgb(0 0 0 / 0.35);
-}
-
 .markdown-body strong {
   color: var(--color-fg-bright);
   font-weight: 600;

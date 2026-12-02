@@ -216,6 +216,10 @@ src/renderer/src/composables/useProgressFill.ts  a byte bar that creeps between
 src/renderer/src/composables/usePdfView.ts      the app-wide PDF fit + magnification
 src/renderer/src/lib/format.ts        size/date/permission formatting
 src/renderer/src/lib/executable.ts    runnable/green rule and `shouldExecute`
+src/renderer/src/lib/tooltip.ts       every hover text as the app's one chip: a
+                                      `title` is adopted while the pointer is on
+                                      the element (and put back after it leaves),
+                                      `data-tip` for a text built in the DOM
 src/shared/selectMask.ts             a `+`/`-` or find mask compiled to a name
                                       matcher: `*`, `?`, `[...]`, everything else
                                       literal; main and the renderer share it
@@ -262,9 +266,9 @@ src/renderer/src/lib/paneMenu.ts      the context menu's model
 ```
 
 Styles are referenced inline below: `styles/mark.css`, `hold.css`, `notice.css`,
-`flash.css`, `help.css`, `hide.css`, `osd.css`, `swap.css`, `transfer.css`,
-`view.css`, `viewer.css`, `diff.css`, `columns.css`, `markdown.css`, all under
-`src/renderer/src/`.
+`flash.css`, `help.css`, `hide.css`, `osd.css`, `swap.css`, `tooltip.css`,
+`transfer.css`, `view.css`, `viewer.css`, `diff.css`, `columns.css`,
+`markdown.css`, all under `src/renderer/src/`.
 
 ## Gotchas
 
@@ -1428,9 +1432,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   linked file (or into it, when the link ends in `/`), so a link between two
   documents opens the next one in the same display. Every link carries its target
   in a tooltip: a hover shows the page as written, or the path a relative link
-  resolves to, in an app-drawn chip that appears at once (a native `title` waits
-  about a second and is drawn by the platform), reads in the document's colours,
-  and keeps the author's own title as its leading line.
+  resolves to, in the app's own chip (`lib/tooltip.ts`) rather than a native
+  `title`, so it reads in the document's colours and keeps the author's own title
+  as its leading line.
 - **The display scrolls natively and its text is selectable.** `onStageWheel`
   leaves a document's wheel to the browser (as it does a PDF's), the box carries
   `data-doc-scroll` so a press keeps the keyboard there, and the typeset text is
@@ -1652,6 +1656,21 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **The renderer has a CSP** in `src/renderer/index.html`. `img-src data:` and
   `media-src mc-media:` are what let a footer show a preview the renderer has no
   URL for.
+- **A hover text is still written as `title`, and the app draws it.** `lib/tooltip.ts`
+  (installed from `main.ts`) lifts the attribute off the element on hover — which is
+  what stops the platform's own pale rectangle — draws its text in one chip
+  (`styles/tooltip.css`) and puts the attribute back when the pointer leaves, so
+  nothing loses the description a screen reader reads. Do not hand-roll a hover
+  bubble: a text that is built in the DOM (a document's link) rides `data-tip`, or
+  `data-tip-mono` for a path. Every hover text — `title` or `data-tip` alike — waits
+  the same settle (three quarters of a second) before it appears, and moving to
+  another anchor starts that wait over, so passing over a listing or a toolbar
+  shows nothing and only a stop is answered. The chip typesets what it is
+  given — the first line of a multi-line text as a label over a hairline, a blank
+  line as a second block, `(Ctrl+S)` / `Alt+Z` / `(Esc)` as key caps, and a lone
+  path or timestamp in the mono face — so a call site only has to get the wording
+  right. Reasoning in [`docs/design.md`](docs/design.md), "A hover text is the
+  app's own chip".
 
 ## Conventions
 

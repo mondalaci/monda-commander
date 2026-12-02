@@ -621,9 +621,9 @@ function readablePath(location: string): string {
  * answers where the click will go before it is made. A title the document wrote
  * itself is kept as the tooltip's leading line rather than replaced — the
  * author's description and the URL are both worth having. The value rides a data
- * attribute rather than a native `title`, because the chip is the app's own: a
- * native title waits about a second before the platform draws it, while this one
- * appears at once and reads in the document's colours.
+ * attribute rather than a native `title`: the app's one chip (`lib/tooltip.ts`)
+ * reads it in the mono face, and a text the document resolves rather than writes
+ * is exactly what that door is for.
  */
 function labelLinks(host: HTMLElement): void {
   for (const anchor of host.querySelectorAll<HTMLAnchorElement>('a[href]')) {
@@ -633,76 +633,8 @@ function labelLinks(host: HTMLElement): void {
     const target = resolved === null ? href : readablePath(resolved)
     const written = anchor.getAttribute('title')
     anchor.removeAttribute('title')
-    anchor.dataset.linkTarget = written === null || written === '' ? target : `${written}\n${target}`
+    anchor.dataset.tipMono = written === null || written === '' ? target : `${written}\n${target}`
   }
-}
-
-/** The chip a hovered link shows, and the link it belongs to. */
-let linkTooltip: HTMLElement | null = null
-let linkTooltipAnchor: HTMLElement | null = null
-
-/** Take the chip away, if one is up. */
-function hideLinkTooltip(): void {
-  linkTooltip?.remove()
-  linkTooltip = null
-  linkTooltipAnchor = null
-}
-
-/**
- * Show a link's target in a chip beside the link. The chip is fixed to the
- * window rather than placed in the document, so a scroll box cannot clip it, and
- * it never takes the pointer, so it cannot swallow the click it describes. It
- * sits above the link when there is room and below it otherwise, clamped to the
- * window's edges.
- */
-function showLinkTooltip(anchor: HTMLElement, text: string): void {
-  if (linkTooltipAnchor === anchor && linkTooltip !== null) return
-  hideLinkTooltip()
-  const tip = document.createElement('div')
-  tip.className = 'md-link-tooltip'
-  tip.textContent = text
-  document.body.append(tip)
-  linkTooltip = tip
-  linkTooltipAnchor = anchor
-
-  const rect = anchor.getBoundingClientRect()
-  const width = tip.offsetWidth
-  const height = tip.offsetHeight
-  const margin = 6
-  let top = rect.top - height - margin
-  if (top < margin) top = rect.bottom + margin
-  let left = rect.left
-  const maxLeft = window.innerWidth - width - margin
-  if (left > maxLeft) left = maxLeft
-  if (left < margin) left = margin
-  tip.style.top = `${top}px`
-  tip.style.left = `${left}px`
-}
-
-/** A hover over the document: show the chip when it lands on a link. */
-function onLinkHover(event: MouseEvent): void {
-  const target = event.target
-  const anchor = target instanceof Element ? target.closest<HTMLElement>('a[data-link-target]') : null
-  if (anchor === null) {
-    hideLinkTooltip()
-    return
-  }
-  const text = anchor.dataset.linkTarget ?? ''
-  if (text === '') {
-    hideLinkTooltip()
-    return
-  }
-  showLinkTooltip(anchor, text)
-}
-
-/** A hover leaving the document: keep the chip while the pointer stays on the link. */
-function onLinkOut(event: MouseEvent): void {
-  const target = event.target
-  const anchor = target instanceof Element ? target.closest<HTMLElement>('a[data-link-target]') : null
-  if (anchor === null) return
-  const related = event.relatedTarget
-  if (related instanceof Node && anchor.contains(related)) return
-  hideLinkTooltip()
 }
 
 /**
@@ -717,7 +649,6 @@ function onClick(event: MouseEvent): void {
   const anchor = element instanceof Element ? element.closest('a') : null
   const href = anchor?.getAttribute('href') ?? null
   if (href === null || href === '') return
-  hideLinkTooltip()
   event.preventDefault()
   event.stopPropagation()
 
@@ -799,7 +730,6 @@ function frontMatterCard(front: FrontMatter): HTMLElement {
 async function render(): Promise<void> {
   const host = bodyEl.value
   if (host === null) return
-  hideLinkTooltip()
   const token = (renderToken += 1)
   releaseDiagramObservers()
 
@@ -892,15 +822,9 @@ watch(
 )
 
 onMounted(() => {
-  // A chip is placed against the link's place on screen, so any scroll would
-  // leave it floating over text it no longer describes. Captured, because a
-  // scroll event does not bubble out of the box it happened in.
-  document.addEventListener('scroll', hideLinkTooltip, true)
   void render()
 })
 onBeforeUnmount(() => {
-  document.removeEventListener('scroll', hideLinkTooltip, true)
-  hideLinkTooltip()
   renderToken += 1
   if (liveTimer !== null) {
     window.clearTimeout(liveTimer)
@@ -917,7 +841,5 @@ onBeforeUnmount(() => {
     :class="format === 'mermaid' ? 'doc-diagram-page' : 'doc-article'"
     data-doc-text
     @click="onClick"
-    @mouseover="onLinkHover"
-    @mouseout="onLinkOut"
   ></div>
 </template>

@@ -2152,10 +2152,10 @@ documents reads as following a link rather than as leaving the program.
 
 Every link also carries its target as a tooltip, so a hover answers where the
 click will go before it is made. The chip is drawn by the app rather than left to
-the platform's native `title`: the native one waits about a second before it
-appears and is styled by the desktop, while a document is a reading surface whose
-links are checked constantly — a chip that appears at once and reads in the
-document's own colours is the one that belongs there. It is fixed to the window,
+the platform's native `title`: the platform draws its own in the desktop's
+colours, at its own delay, and cannot place it against the document, while this
+one reads in the app's face and takes the shape everything else the app says on a
+hover does (see "A hover text is the app's own chip"). It is fixed to the window,
 so the document's scroll box cannot clip it, and it takes no pointer, so it cannot
 swallow the click it describes; a scroll hides it, because it is placed against the
 link's place on screen. A title the document wrote itself is kept as the chip's
@@ -2998,6 +2998,41 @@ It lives in `src/renderer/index.html`. Dev-only allowances (`ws://localhost:*`,
 `'unsafe-inline'` styles) are required for Vite HMR, and `img-src data:` /
 `media-src mc-media:` are what let a footer show a preview the renderer has no URL
 of its own for.
+
+### A hover text is the app's own chip, and a `title` is how one is written
+
+Every hover text the app has was a `title` attribute, and a native one is a
+platform drawing: a pale rectangle in the system's font, roughly a second after
+the pointer stops, in colours the theme has no say in. So `lib/tooltip.ts`
+adopts them. On a hover the attribute is lifted off the element — which is what
+stops the platform's tip — its text is drawn in one chip (`styles/tooltip.css`)
+and the attribute goes back when the pointer leaves, so the element keeps the
+description a screen reader reads. **A hover text is therefore still written as
+`title`**: one spelling, in the component that owns it, and the chip is drawn
+the same wherever it comes from. A control that resolves its text at render time
+— a document's link, whose target is not known until the file is read — hands it
+over as `data-tip`, or `data-tip-mono` for a path: the door for a text that is not
+known until the control is drawn, drawn like any other.
+
+The chip is a `surface` card with the panes' hairline and a lift deep enough to
+clear a busy listing without a backdrop, so it reads as part of the app rather
+than as something the window manager put there. Its text is the one place a
+hover text is *typeset*: a chip of more than one line is led by its first line
+as a label over a hairline (`This pane: …`, a transfer's own phrase), a blank
+line is a second block with its own spacing, the keys a text names — `(Ctrl+S)`,
+`Alt+Z`, `(Esc)` — become the same small caps the F1 help draws them in, and a
+text that is one path or one timestamp (`symlinkTarget`, `formatExactDate`) is
+drawn in the mono face, where a place cannot be mistaken for prose.
+
+Where it sits is one rule: above its anchor when the window has room, below it
+otherwise, held inside the window's margin, with a caret pointing at the anchor's
+centre and dropped when the chip had to be held away from it. It is a reward for
+*stopping*, never for passing: every anchor waits the same three quarters of a
+second from the moment the pointer arrives on it, and moving to another anchor
+starts the wait over — so crossing a listing, or a toolbar on the way to one
+button, shows nothing. It is fixed to the window (no scroll box can clip it), takes
+no pointer (it can never swallow the click it describes), and goes away on a press,
+a wheel, a scroll, a resize, a blur, a key, or the anchor leaving the document.
 
 ## Archives
 
