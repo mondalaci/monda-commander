@@ -28,6 +28,8 @@ import {
 } from './media'
 import { killAllThumbnails, registerThumbnailHandlers } from './thumbnail'
 import { registerDocImageHandlers } from './docImage'
+import { clearOpenCopies } from './openRemote'
+import { clearPreviewCopies, registerRemotePreviewHandlers } from './remotePreview'
 
 // The hardware video decoder hands its frames to the compositor as DMA-BUFs,
 // and a Linux session that cannot import those (a VM, a driver without a working
@@ -108,6 +110,7 @@ registerPtyHandlers()
 registerWatchHandlers()
 registerWindowHandlers()
 registerRemoteHandlers()
+registerRemotePreviewHandlers()
 registerPdfHandlers()
 registerPdfViewHandlers()
 registerModelHandlers()
@@ -126,6 +129,10 @@ if (!gotLock) {
   })
 
   void app.whenReady().then(() => {
+    // A copy left by a run that did not quit cleanly is not worth keeping; the
+    // current run starts its own tree.
+    clearOpenCopies()
+    clearPreviewCopies()
     registerMediaProtocol()
     void targetRegistry.init()
     createWindow()
@@ -147,6 +154,8 @@ if (!gotLock) {
     killAllPdfRenders()
     killAllModelConversions()
     killAllThumbnails()
+    clearOpenCopies()
+    clearPreviewCopies()
     // Remote shells are deliberately not ended here. They live in the host's
     // relay daemon and are meant to outlive the app — quitting drops the channel
     // and the shell keeps running, to be reattached on the next launch.

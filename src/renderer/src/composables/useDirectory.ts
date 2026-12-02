@@ -14,6 +14,7 @@ import { relativeLocation } from '@shared/find'
 import { nextViewMode, stepThumbScale, THUMB_SCALE_DEFAULT_STEP, type ViewMode } from '@shared/viewMode'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import { shouldExecute } from '@renderer/lib/executable'
+import { previewTargetFor } from '@renderer/lib/preview'
 import type {
   DirEntry,
   DiskUsage,
@@ -232,6 +233,19 @@ export interface PaneState {
    */
   connectError: string | null
   error: string | null
+  /**
+   * The remote file a pane is fetching so the system can open a copy of it, and
+   * how much has arrived. The row it names draws the same hairline the playing
+   * row draws — the wait is answered where the eye already is, not in a dialog.
+   * Null when nothing is being opened, and for a local open, which has no wait.
+   */
+  opening: { run: number; path: string; loaded: number; total: number } | null
+  /**
+   * A remote file being copied here for a *preview* — a PDF or a model, whose
+   * local reader needs real bytes — and how much has arrived. It draws the same
+   * row hairline an open copy does; null when no such copy is running.
+   */
+  copying: { path: string; loaded: number; total: number } | null
   /**
    * What a folder's contents add up to, by path, for the folders the user asked
    * about with Space. Only a folder the gesture was made on is here: walking a
@@ -606,6 +620,13 @@ const QUIET_TAIL_MS = 1000
 const SIZE_BAR_DELAY_MS = 300
 
 /**
+ * How long a per-file bar stays after its copy is done. The bar is there from
+ * the first moment, but a small file over a fast link can finish in a few
+ * frames; a minimum keeps the gesture's answer visible instead of blinking.
+ */
+const FILE_BAR_MIN_MS = 350
+
+/**
  * How many folder walks may run at once, for the whole app. Each walk keeps a
  * batch of stats in flight (see `SIZE_STAT_BATCH` in main), so two is already
  * enough to saturate the fs thread pool; more would only queue behind it while
@@ -796,6 +817,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     connectValue: null,
     connectError: null,
     error: null,
+    opening: null,
+    copying: null,
     renaming: null,
     fresh: new Set<string>(),
     disk: null,
@@ -809,6 +832,42 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   function current(): PaneEntry | undefined {
     return state.entries[state.cursor]
   }
+
+  /**
+   * A preview copy of a PDF or a model is a transfer too: main reports its bytes
+   * under the row being previewed, so the wait is drawn where the eye already is
+   * rather than only as a spinner in the footer. The copy may be one another
+   * pane asked for (a display reads through the asking pane's API), so this
+   * listens for its target's events and matches the cursor's own media.
+   */
+  let copyingAt = 0
+  const stopPreviewProgress = window.mc.remote.onEvent((event) => {
+    if (event.targetId !== api.target.id) return
+    const target = previewTargetFor(current())
+    if (target === null) return
+
+    if (event.type === 'preview:progress') {
+      if (event.path !== target.path) return
+      const loaded = typeof event.loaded === 'number' ? event.loaded : 0
+      const total = typeof event.total === 'number' ? event.total : target.size
+      if (!state.copying || state.copying.path !== target.path) copyingAt = performance.now()
+      state.copying = { path: target.path, loaded, total: total > 0 ? total : target.size }
+      return
+    }
+
+    const copied = state.copying
+    if (event.type !== 'preview:done' || !copied || event.path !== copied.path) return
+    const path = copied.path
+    const left = FILE_BAR_MIN_MS - (performance.now() - copyingAt)
+    if (left > 0) {
+      window.setTimeout(() => {
+        if (state.copying?.path === path) state.copying = null
+      }, left)
+    } else {
+      state.copying = null
+    }
+  })
+  onScopeDispose(stopPreviewProgress)
 
   /** Whether the pane is showing a place inside an archive rather than a directory. */
   function inArchive(): boolean {
@@ -2594,6 +2653,58 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     }
   }
 
+  /**
+   * The run an open belongs to. A second open started before the first arrives
+   * owns the row's hairline and the notice; the older run then drops its answer
+   * rather than clearing or overwriting what the newer one is saying.
+   */
+  let openRun = 0
+
+  /**
+   * Open a file through this pane's target. A relay target fetches a copy first
+   * and reports its bytes; the row under the cursor draws the same hairline the
+   * playing row draws. The bar is up from the first moment and outlives a fast
+   * copy by a moment, so the gesture's answer is not a blink; a local open —
+   * which resolves at once — shows nothing at all.
+   */
+  async function openEntry(entry: PaneEntry): Promise<void> {
+    const run = ++openRun
+    state.error = null
+    const showsWait = api.target.kind !== 'local'
+    const startedAt = performance.now()
+    if (showsWait) state.opening = { run, path: entry.path, loaded: 0, total: entry.size }
+    try {
+      const message = await api.fs.open(entry.path, (loaded, total) => {
+        if (!showsWait || run !== openRun) return
+        state.opening = {
+          run,
+          path: entry.path,
+          loaded,
+          total: total > 0 ? total : entry.size
+        }
+      })
+      if (message && run === openRun) {
+        state.error = message
+        state.opening = null
+      }
+    } catch {
+      if (run === openRun) state.error = 'The file could not be opened'
+    } finally {
+      // The bar belongs to this run: a newer open owns its own, and a local one
+      // that started meanwhile must not take a remote run's bar away.
+      if (state.opening?.run === run) {
+        const left = FILE_BAR_MIN_MS - (performance.now() - startedAt)
+        if (left > 0) {
+          window.setTimeout(() => {
+            if (state.opening?.run === run) state.opening = null
+          }, left)
+        } else {
+          state.opening = null
+        }
+      }
+    }
+  }
+
   async function activate(force = false): Promise<void> {
     const entry = current()
     if (!entry) return
@@ -2643,8 +2754,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
         state.error = 'Extract this entry to open it'
         return
       }
-      const message = await api.fs.open(entry.path)
-      if (message) state.error = message
+      await openEntry(entry)
       return
     }
 
@@ -2677,8 +2787,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       return
     }
 
-    const message = await api.fs.open(entry.path)
-    if (message) state.error = message
+    await openEntry(entry)
   }
 
   async function init(): Promise<void> {

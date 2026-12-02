@@ -59,7 +59,10 @@ on a row is the same thing with the mouse (`activate` → `activateRow`),
 would have done with it — an image, a video, a PDF or a model that would have been
 displayed, a runnable file that would have been started in the shell, an archive that would
 have been walked into — while a folder still descends, since there is no default
-application to force,
+application to force. On a target with no desktop of ours the file is fetched as
+a read-only temporary copy and handed to the local application over the same
+connection, with a hairline under the row while it copies; a program is refused,
+and the pane says to copy it here first (F5),
 `Ctrl+Enter` opens that same media as a full-screen display over the whole window
 (a triple-click is the mouse's half of the gesture — on the row in the listing, on
 the tile in the wall, both being the file the pointer is over; pressed again it
@@ -199,8 +202,10 @@ columns: it changes how the rows are drawn and nothing about which rows they are
 so the cursor, the marks, the transfers, the search and the row menu all go on
 working. The wall draws each entry from its own picture where one can be had — an
 image shrunk to a tile, a frame of a clip, a PDF's first page — and from its type
-icon otherwise (a folder, a text file, a 3D model, a clip with no ffmpeg, anything
-on a remote target). The pane title bar's own button is the same gesture by
+icon otherwise (a folder, a text file, a clip with no ffmpeg, and a remote pane's
+pictures, clips and PDFs, whose resize and page raster are local; a remote model's
+bytes are read through its target, so it turns). The pane title bar's own button is
+the same gesture by
 pointer. While the wall is up the header is hidden (there are no columns to head)
 and the arrows move the cursor by a cell: `←`/`→` step one entry and `↑`/`↓` a
 whole row, rather than the clip's ten-second seek they are in the listing — the

@@ -13,6 +13,36 @@ import (
 	"testing"
 )
 
+func TestStatFollowsSymlink(t *testing.T) {
+	dir := t.TempDir()
+	target := filepath.Join(dir, "target.txt")
+	if err := os.WriteFile(target, []byte("hello"), 0o444); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink(target, link); err != nil {
+		// Creating a link needs a privilege Windows does not always grant; the
+		// question the test asks is POSIX behaviour anyway.
+		t.Skipf("cannot make a symlink here: %v", err)
+	}
+
+	linkInfo, err := statPath(link, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if linkInfo.Kind != "symlink" {
+		t.Fatalf("lstat: got kind %q, want symlink", linkInfo.Kind)
+	}
+
+	targetInfo, err := statPath(link, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if targetInfo.Kind != "file" || targetInfo.Size != 5 {
+		t.Fatalf("stat: got kind %q size %d, want file 5", targetInfo.Kind, targetInfo.Size)
+	}
+}
+
 func TestChunkRoundTrip(t *testing.T) {
 	dir := t.TempDir()
 	source := filepath.Join(dir, "source.bin")
@@ -24,7 +54,7 @@ func TestChunkRoundTrip(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	info, err := statPath(source)
+	info, err := statPath(source, false)
 	if err != nil {
 		t.Fatal(err)
 	}

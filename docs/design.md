@@ -512,9 +512,11 @@ tiles beneath keep their own clicks, hover and tooltips. The models are fetched
 (`fs:read-model`, so a CAD document is meshed by main first) and parsed there, in
 an async chunk of its own — three.js is loaded only where the folder could hold a
 model, never for a folder of pictures. A tile whose model will not read or parse
-falls back to its type icon. Only the local machine answers `fs:thumbnail` and
-`fs:read-model`: a remote relay has no resize step and no CAD mesher, so a remote
-pane draws icons.
+falls back to its type icon. Only the local machine answers `fs:thumbnail`: a
+relay has no resize step, so a remote pane's pictures and clips draw their icons.
+A model is different: its bytes are fetched through the target's own API
+(`remotePreview.ts`), so a folder of models on a host turns in the same shared
+renderer as a local one.
 
 In the wall the footer keeps no preview of the cursor's *model* — the tile is the
 preview already, and a footer viewer would mount a second WebGL context and read
@@ -976,6 +978,52 @@ pane's box changing rather than the listing moving, which is a resize
 shell takes no second command, so Enter on an executable while one runs is refused
 with the pane's own notice rather than fed to whatever is running.
 
+### Opening a file on a host is a copy here, opened here
+
+A relay has no desktop of ours to open a file on: it can reach the host's own
+`xdg-open`, but an ssh session usually has no display, and even one that does
+would put the window on the machine the user is *not* sitting at. So the app
+fetches the file over the same connection the panes and the shell already use and
+hands a local copy to the system's default application (`src/main/openRemote.ts`).
+`Shift+Enter` reaches for it on every remote file; `Enter` uses it wherever the app
+has no preview of its own — an office document, an unknown type, or a clip that
+needs an encode ffmpeg cannot run over the link.
+
+The copy is a copy and is not pretended otherwise. It is **read-only** (`0400`, in
+a `0700` directory, so another local user cannot read what came off a host) and
+session-local: the tree lives under the app's temp root and is wiped on startup
+and on quit. Editing a remote file stays F4, which saves through the relay, and
+keeping one stays F5. The gesture has a ceiling — 64 MiB — because a keystroke
+must not quietly pull gigabytes over a wan link; over it the notice says to copy
+the file here first. A program is refused rather than handed to the local
+association, by mode or by the shared name list in `shared/program.ts`: browsing a
+host must not be one keystroke away from running a binary that arrived with the
+click.
+
+`fs:stat` gained `follow` for this (`Lstat` is still what a transfer asks for, so
+a link is recreated as a link): a listing follows a symlink for `kind` and `size`,
+so a link to a regular file opens by its target's bytes, while a FIFO or device is
+recognised before a read could block on it. The copy itself is `fs:readStream`:
+one request, and the host pushes a BLOB frame **per read syscall** — a 32 KiB
+buffer, the ordinary `io.Copy` size, so a frame header is nine bytes of it. The
+app is told about its bytes at a readable rate rather than once per frame (a
+50 ms report); the fill creeps between those reports. `fs:readChunk` would have
+been a request and a response per chunk — large chunks amortised the link's
+latency but made the bar step by them — so a per-file copy got a stream of its
+own. A slow write here blocks the frame pump and therefore the socket, so the
+host is not asked to buffer the file. The relay version moved with the op.
+
+While it runs, the entry being fetched draws the same bottom hairline the playing
+row draws (`FilePanel.vue`; the wall's tile too, `ThumbnailGrid.vue`), in the same
+colours, from the bytes reported over `open:progress`. It is up from the first
+moment and outlives a copy that finishes in a blink by a moment, so the gesture's
+answer is visible even on a fast link; a local open — which resolves at once —
+draws none at all. The row the user made the gesture on is where the answer
+belongs; the pane's notice is left for the failure. A PDF or a model copied for a
+*preview* is the same per-file transfer, and draws the same hairline from
+`preview:progress` (`remotePreview.ts`), so a slow preview says how far it has come
+instead of only spinning.
+
 ### `F7` creates a directory, and the dialog takes a name rather than a path field
 
 Making a folder is the sibling of `F5`/`F6`/`F8`, so it is the same shape: a key
@@ -1116,6 +1164,14 @@ than one file to tell apart and the operation is not a delete — a lone file's 
 bars would be the same bar twice, and a delete has no per-file byte progress at
 all (each unlink is one step), so it draws the `Total` bar alone. Either bar slides
 while its own size is still unknown.
+
+**The fills move between reports.** Main reports bytes when a chunk has been read,
+so a bar drawn straight from the last report would step. `useProgressFill` writes
+each fill as a CSS custom property every animation frame instead: it creeps toward
+the last report at the rate the transfer has shown, held a short lead past it and
+never claiming the end before the bytes are there. A frame of motion re-renders
+nothing; the dialog's fills and the pane's row/tile copy bar all read the same kind
+of variable. The readings inside the bars still show the real bytes.
 
 **The dialog is the job's clock too, and its clock is a bar.** A third bar
 (`Time`) is filled by the share of the estimate that has gone —
@@ -1672,12 +1728,18 @@ The scheme is declared before the app is ready, `media-src` carries it in the CS
 and only previewable extensions are served, so it cannot become a reader for
 anything the bar would not have offered anyway. A `.mov` is served as `video/mp4`:
 Chromium demuxes the H.264 or HEVC inside an ISOBMFF container but will not accept
-the QuickTime type, and `videoMimeFor` is the only place that mapping lives. Its
-shape comes from the element's own metadata — there is no header parser for video
-*dimensions*, as there is for images — so the element is mounted, and therefore
-starts fetching, only once the cursor settles: like the image read, a burst over a
-folder of clips must not start a fetch per row. (What stream to mount at all is a
-header read of its own — see the codec sniff below.)
+the QuickTime type, and `videoMimeFor` is the only place that mapping lives. A
+clip on a relay target is served from the same scheme: the URL names the target,
+and `serveRemoteRange` turns each byte range the element asks for into relay chunk
+reads, so the clip is watched as it arrives rather than copied first. One that
+needs an encode is the exception — ffmpeg wants a seekable local file — so the
+pane opens that one here instead (see "Opening a file on a host is a copy here").
+Its shape comes from the element's own metadata — there is no header parser for
+video *dimensions*, as there is for images — so the element is mounted, and
+therefore starts fetching, only once the cursor settles: like the image read, a
+burst over a folder of clips must not start a fetch per row. (What stream to mount
+at all is a header read of its own — see the codec sniff below. That read is local;
+a remote `.mp4` it cannot sniff is served as it stands.)
 
 Finally the window disables the hardware video decoder (in `src/main/index.ts`):
 its frames reach the compositor as DMA-BUFs that a Linux session without a working
@@ -1691,8 +1753,10 @@ at all: it plays in the pane's own status bar, beside the row it belongs to. The
 extension->MIME map lives in `src/shared/audio.ts` and lists only containers
 Chromium's audio stack decodes; main serves those as ranged bytes over the same
 `mc-media` scheme a video uses, so a long file is read only as far as it is played.
-A format Chromium cannot decode is not audio here at all, exactly as an
-untranscodable video is not: Enter opens it with the system's own player.
+A clip on a relay target is served from that scheme too, one range at a time over
+the connection, so it plays here as a local one does. A format Chromium cannot
+decode is not audio here at all, exactly as an untranscodable video is not: Enter
+opens it with the system's own player.
 
 The player is a plain `<audio>` element, hidden, plus the strip's own controls: a
 play/pause button, the position, a seek track and the length. The element is
@@ -1938,11 +2002,12 @@ copy with a selection up never reaches that path: it is claimed earlier and its 
 is put on the clipboard. (The synthetic event would also reach the app's own capture
 listener, which is why a `forwardingToShell` guard sits at the top of it.)
 
-A page is only offered where main can render it, which is the local filesystem: the
-stream a remote target would need is the relay's business, so as with a clip a PDF
-on a remote is left to the system. It is left out of an archive for the same reason,
-and the page-count read is left out of one too — there is no real path for poppler to
-open either way.
+A page is only offered where poppler is, and poppler reads a real file. A remote
+PDF is therefore copied into the session's temp tree once (`remotePreview.ts`),
+by content identity, and the local reader is pointed at the copy — the same
+answer as a model's bytes and a page's text layer, which also need a file on this
+machine. It is left out of an archive for the same reason: there is no real path
+for poppler to open either way.
 
 ### A document is typeset in the renderer, not handed to a program
 
@@ -2271,7 +2336,9 @@ out of the file's own header: a box walk down `moov` → `trak` whose handler is
 four-character type *is* the codec. Only each box's own header is read, which is
 what makes this a header read and not a file read: `moov` sits after the `mdat` of
 anything written without fast-start, so a prefix of the file would not hold it, and
-the walk seeks instead. Only the ISOBMFF containers are read at all
+the walk seeks instead. `relay/videoCodec.go` is the same walk on a host, answered
+by `fs:videoCodec`, so a remote `.mp4` is judged before it is streamed. Only the
+ISOBMFF containers are read at all
 (`videoCodecSniffable`: `mp4`, `m4v`, `mov`) — those are the ones that carry such a
 stream, while the other containers Chromium demuxes hold the codecs its own parsers
 were written for — and nothing that fails on the way (a header that will not parse,
@@ -2286,18 +2353,20 @@ Both sides have to know, because a clip that needs an encode is a *stream*: `fro
 is what seeks it and `fs:video-duration` is what can say how long it is, so
 `PreviewTarget.encode` carries the answer for the URL, the clock and the seek
 alike. The renderer fills it from `fs:video-codec`, asked by `probeVideoCodec` on
-the cursor move itself — a header read in main, memoized there by path/size/mtime,
-so the pane's question and the stream's own request share one read — and held in a
-reactive map keyed by path *and* size/mtime, so an answer that lands while the
-cursor is already on the row re-derives the target through the same
-`previewTargetFor`: the element is remounted on the other URL, or — a display
-already playing — carries on from where it was. The flag travels with the
-`StageRequest`, so the pane showing a display is told how to play it by the pane
-that asked. With no ffmpeg to encode it, such a file is not media at all: `Enter`
-opens it in the system player, exactly as an AVI with no ffmpeg is. That verdict
-only settles once the header has been read, so its footer preview can collapse a
-moment after the row's extension claimed it — which is the one price of asking the
-file instead of its name.
+the cursor move itself — a header read in main (or in the relay, for a host),
+memoized there by path/size/mtime, so the pane's question and the stream's own
+request share one read — and held in a reactive map keyed by path *and*
+size/mtime, so an answer that lands while the cursor is already on the row
+re-derives the target through the same `previewTargetFor`: the element is
+remounted on the other URL, or — a display already playing — carries on from where
+it was. The flag travels with the `StageRequest`, so the pane showing a display is
+told how to play it by the pane that asked. With no ffmpeg to encode it, such a
+file is not media at all: `Enter` opens it in the system player, exactly as an AVI
+with no ffmpeg is. A *remote* clip that needs an encode is opened here too — its
+file is fetched and handed to the local player, since ffmpeg needs a local file to
+seek in. That verdict only settles once the header has been read, so its footer
+preview can collapse a moment after the row's extension claimed it — which is the
+one price of asking the file instead of its name.
 
 ## Display and full-screen
 
@@ -3446,6 +3515,11 @@ host is the one the panel ↔ shell sync speaks for. What keeps the two honest:
   its models and its previews are answered by that pane's host; the app-wide
   provider — the viewer, the find dialog, the status bar — is the *active pane's*,
   since that is where the keyboard is.
+- **The display carries the asking pane's API.** A display is drawn by the *other*
+  pane, whose host may differ, so `StageRequest.api` is the asking pane's and every
+  read the display makes — an image, a document's relative pictures, a PDF's
+  pages, a model's bytes, a clip's stream — goes through it. The showing pane's own
+  footer and wall go on using its own, because they are about its own rows.
 - **The two panes' connection states are separate.** Each pane subscribes to its
   own target's `onStatus`, so a drop on one host paints that pane's bar and
   re-lists that pane, nowhere else.

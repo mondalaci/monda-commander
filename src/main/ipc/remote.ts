@@ -1,5 +1,6 @@
 import { ipcMain, webContents } from 'electron'
 import { targetRegistry } from '../relay/registry'
+import { openRemoteCopy } from '../openRemote'
 import type { RelayProgress } from '@shared/api'
 import type { Target } from '@shared/target'
 
@@ -35,6 +36,26 @@ export function registerRemoteHandlers(): void {
   // — is never retried by the app itself. This is the gesture that asks again,
   // and it is what puts the system's password dialog back up.
   ipcMain.handle('remote:retry', (_event, targetId: string) => targetRegistry.retry(targetId))
+
+  // A relay target has no desktop of ours, so "open" is a copy in main: the bytes
+  // come over the same connection and the system opens the local copy. Progress
+  // is a target event, keyed by the remote path, so the pane's own row can draw
+  // it — and so a second window or pane does not mistake it for its own.
+  ipcMain.handle('remote:open-copy', (event, targetId: string, path: string) => {
+    if (typeof targetId !== 'string' || typeof path !== 'string') {
+      return Promise.resolve('The file could not be opened')
+    }
+    return openRemoteCopy(targetId, path, (loaded, total) => {
+      if (event.sender.isDestroyed()) return
+      event.sender.send('remote:event', {
+        targetId,
+        type: 'open:progress',
+        path,
+        loaded,
+        total
+      })
+    })
+  })
 
   ipcMain.handle(
     'remote:request',

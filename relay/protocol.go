@@ -61,6 +61,9 @@ type Request struct {
 	Truncate bool   `json:"truncate,omitempty"`
 	Link     string `json:"link,omitempty"`
 	Root     string `json:"root,omitempty"`
+	// Follow asks `fs:stat` to read through a symlink, as a listing does. The
+	// copy uses the default (Lstat), because a link is recreated as a link.
+	Follow bool `json:"follow,omitempty"`
 
 	// Find file's question. Patterns is whether Mask is a shell pattern;
 	// Content is text a regular file must contain.

@@ -20,9 +20,6 @@ import type {
   HideOutcome,
   ImagePreview,
   MoveOutcome,
-  PdfInfo,
-  PdfPageText,
-  PixelSize,
   PtySpawnOptions,
   PtyStateSnapshot,
   Result
@@ -151,8 +148,9 @@ function remoteFs(target: Target): McFsApi {
     // fetches it here, as it does for a local pane.
     docImage: (url) => window.mc.fs.docImage(url),
     imageSize: async (path) => {
-      const response = await request(id, 'fs:imageSize', { path })
-      return response.ok ? ((response.data as PixelSize | null) ?? null) : null
+      // The relay has no header reader of its own; main takes a small prefix and
+      // reads the shape here, where the footer's measurement matters.
+      return await window.mc.remote.imageSize(id, path)
     },
     thumbnail: async () => ({
       // A remote relay has no resize step, so a tile cannot be cut there. The
@@ -177,33 +175,37 @@ function remoteFs(target: Target): McFsApi {
       const response = await request(id, 'fs:videoDuration', { path })
       return response.ok ? ((response.data as number | null) ?? null) : null
     },
-    canRenderPdf: async () => {
-      const response = await request(id, 'fs:canRenderPdf', {})
-      return response.ok ? Boolean(response.data) : false
-    },
-    pdfInfo: async (path) => {
-      const response = await request(id, 'fs:pdfInfo', { path })
-      return response.ok ? ((response.data as PdfInfo | null) ?? null) : null
-    },
-    pdfPage: async (path, page, width) =>
-      toResult<ImagePreview>(await request(id, 'fs:pdfPage', { path, page, width })),
-    pdfText: async (path, page) =>
-      toResult<PdfPageText>(await request(id, 'fs:pdfText', { path, page })),
-    // A model preview is the local machine's: a CAD conversion runs a binary
-    // main can reach, and a mesh travels the bridge whole. The panes gate it the
-    // same way they gate a clip and a PDF.
-    canRenderModel: async () => false,
-    readModel: async () => ({
-      ok: false,
-      error: { code: 'ENOTSUP', message: 'Models are previewed on the local machine only' }
-    }),
+    // A PDF is rendered by poppler on this machine, from a copy main fetched, so
+    // whether it can be rendered is the local probe's answer whatever the host.
+    canRenderPdf: async () => window.mc.fs.canRenderPdf(),
+    pdfInfo: async (path) => window.mc.remote.pdfInfo(id, path),
+    pdfPage: async (path, page, width) => window.mc.remote.pdfPage(id, path, page, width),
+    pdfText: async (path, page) => window.mc.remote.pdfText(id, path, page),
+    // A model is parsed here too, and a CAD document is meshed by the local
+    // FreeCAD; the bytes are fetched over the relay when the display asks.
+    canRenderModel: async () => window.mc.fs.canRenderModel(),
+    readModel: async (path) => window.mc.remote.readModel(id, path),
     write: async (path, text) => {
       const response = await request(id, 'fs:write', { path }, new TextEncoder().encode(text))
       return toResult<string>(response)
     },
-    open: async (path) => {
-      const response = await request(id, 'fs:open', { path })
-      return response.ok ? String(response.data ?? '') : ''
+    open: async (path, onProgress) => {
+      const stop = onProgress
+        ? window.mc.remote.onEvent((event) => {
+            if (event.targetId !== id || event.type !== 'open:progress' || event.path !== path) return
+            onProgress(
+              typeof event.loaded === 'number' ? event.loaded : 0,
+              typeof event.total === 'number' ? event.total : 0
+            )
+          })
+        : () => {}
+      try {
+        return await window.mc.remote.openCopy(id, path)
+      } catch (error) {
+        return error instanceof Error ? error.message : 'The file could not be opened'
+      } finally {
+        stop()
+      }
     },
     openExternal: (url) => window.mc.fs.openExternal(url),
     reveal: async (path) => {

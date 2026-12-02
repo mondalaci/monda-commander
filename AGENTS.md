@@ -59,7 +59,14 @@ src/main/multiplexer.ts  the directory of a shell a multiplexer owns: whether
                          path from the client whose tty is our pty (its own
                          /proc cwd never moves)
 src/main/videoCodec.ts   header-only codec sniff for ISOBMFF (mp4/m4v/mov)
-src/main/media.ts        mc-media scheme: ranged audio/video stream + live ffmpeg transcode
+relay/videoCodec.go      the same walk on a host, answering fs:videoCodec so a
+                         remote clip is judged before it is streamed
+relay/stream.go          fs:readStream: a file pushed as one 32 KiB BLOB frame per
+                         read syscall in one request, so a per-file copy has neither
+                         a round trip per chunk nor a bar that steps by one
+src/main/media.ts        mc-media scheme: ranged audio/video stream + live ffmpeg transcode;
+                         a relay target's clip is proxied range by range over its
+                         connection, so it plays without being copied first
 src/main/pdf.ts          poppler-backed PDF pages: page count and every page's
                          shape (pdfinfo), page -> PNG rasterization (pdftocairo),
                          a page's word boxes for the selection layer (pdftotext
@@ -85,6 +92,15 @@ src/main/relay/ssh.ts    the one ssh argv: multiplexing (ControlMaster, %C,
 src/main/relay/connection.ts  one target's relay connection: re-dials a dropped
                          ssh with a backoff, re-attaches every pty session at its
                          last output offset, emits target:status
+src/main/openRemote.ts   opening a file on a host: fetch it over the target's
+                         connection with fs:readStream into a session-local
+                         read-only temp copy, then shell.openPath; 64 MiB ceiling,
+                         programs refused, progress as open:progress
+src/main/remotePreview.ts  the bytes a local reader needs from a host: a cached
+                         copy for a PDF (poppler), a model (mesh/FreeCAD) or an
+                         image header, under the session's temp tree
+src/main/ipc/remote.ts   IPC: targets:list/add/remove, remote:request/retry and
+                         remote:open-copy; broadcasts the relays' events
 src/main/ipc/window.ts   IPC: window:minimize/toggle-maximize/close/is-maximized
 src/main/ipc/hide.ts     IPC: hide:get, hide:set
 src/main/hideMode.ts     hide mode persisted in userData/hide-mode.json
@@ -184,6 +200,9 @@ src/renderer/src/composables/useDirectory.ts   per-pane navigation state + actio
 src/renderer/src/composables/useHideMode.ts    the hide mode's on/off state
 src/renderer/src/composables/useQuickCd.ts     the app-wide quick cd directory list
 src/renderer/src/composables/useTransfers.ts    the window's running transfers and their progress
+src/renderer/src/composables/useProgressFill.ts  a byte bar that creeps between
+                                                reports at the observed rate, as a
+                                                CSS variable per frame (no re-render)
 src/renderer/src/composables/usePdfView.ts      the app-wide PDF fit + magnification
 src/renderer/src/lib/format.ts        size/date/permission formatting
 src/renderer/src/lib/executable.ts    runnable/green rule and `shouldExecute`
@@ -353,6 +372,25 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   retry rather than dialling their own. The renderer only paints the reconnecting
   bar and re-lists on the way back — main replays into the same `pty:data` stream,
   so nothing above the bridge knows a reconnect happened.
+- **Opening a file on a host is a local copy, not a remote launch.**
+  `openRemoteCopy` (`src/main/openRemote.ts`) fetches it with `fs:readStream` over
+  the target's connection into a session-local `0400` copy and hands that to
+  `shell.openPath`; 64 MiB ceiling, programs/`.desktop` refused, no write-back
+  (F4 edits, F5 keeps). The row draws the same bottom hairline the playing row
+  draws while it copies. `fs:stat`'s `follow` is what lets a symlink to a regular
+  file open while a FIFO is refused before a read can block. Reasoning in
+  [`docs/design.md`](docs/design.md), "Opening a file on a host is a copy here".
+- **A remote preview follows the asking pane, not the pane drawing it.** A display
+  is rendered by the other pane, so `StageRequest.api` carries the asking pane's
+  target and every read the stage makes goes through it — an image, a document's
+  relative pictures, a PDF's pages, a model's bytes, a clip's stream. Images/docs
+  use `fs:read`/`fs:readImage`; video/audio stream through `mc-media` with the
+  target in the URL (ranged over the relay); a PDF or a model is copied under the
+  session's temp tree by `src/main/remotePreview.ts` and the local reader is
+  pointed at it (an image's shape is read from a small prefix instead), with the
+  same row hairline from `preview:progress` while it copies. A remote
+  clip that needs an encode is the one
+  exception: it is opened here instead of shown, since ffmpeg needs a local file.
 - **A relay watch belongs to the connection.** `stopWatchesFor` drops a
   connection's watches when it ends, so a pane's `reconnect()` clears its watch
   bookkeeping to make the re-list re-register both the directory watch and the
@@ -530,8 +568,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   exhaust the browser's contexts (`ModelViewer` gives its own back on unmount for
   the same reason), so every model is painted through a scissor box the size of
   its tile, in an async chunk fetched only where the folder could hold a model. A
-  model that will not read or parse falls back to its icon, and a remote target
-  draws icons too (the relay has no resize step and no CAD mesher). In the wall
+  model that will not read or parse falls back to its icon; a remote pane's
+  pictures and clips draw icons too (the relay has no resize step), but a model's
+  bytes come through the target's own API, so it turns like a local one. In the wall
   the footer keeps no preview of a model (a second WebGL context and a re-read per
   cursor step is what stutters the rotation), so a display is revealed out of the
   cursor's *tile* instead — `ThumbnailGrid.cellRect`, reached from
@@ -883,7 +922,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   other (`12 of 340 files` … `1.2 GB of 4.0 GB`, kept apart rather than run into
   one line) — so the line beneath the bars is not needed; either bar slides while
   its size is still unknown (`0`). The bars are squared off (`rounded-xs`), not
-  pills.
+  pills. Their fills are drawn by `useProgressFill` (a CSS variable per frame),
+  which creeps between reports at the observed rate instead of stepping by a
+  chunk; the pane's row/tile copy bar uses the same composable.
 - **`fs.cp` cannot report progress, so main walks the tree itself**
   (`copyTree`/`deleteTree`/`measureCopy` in `ipc/fs.ts`): a copy recreates a link,
   streams a file (byte-counted from its `data`), and makes a folder, fills it and

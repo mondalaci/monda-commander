@@ -141,7 +141,7 @@ const INFO_CACHE_MAX_ENTRIES = 128
  * is memoized by the file's size and mtime, so a pane's question and a later
  * one about the same document share a single `pdfinfo`.
  */
-async function pdfInfoFor(target: string): Promise<PdfInfo | null> {
+export async function pdfInfoFor(target: string): Promise<PdfInfo | null> {
   let stats
   try {
     stats = await fs.stat(target)
@@ -206,7 +206,7 @@ function writePageCache(key: string, dataUrl: string): void {
  * what lets the bytes travel without a temporary file ever touching the disk.
  * The height follows the page's own aspect (`-scale-to-y -1`).
  */
-async function renderPdfPage(input: string, page: number, width: number): Promise<ImagePreview> {
+export async function renderPdfPage(input: string, page: number, width: number): Promise<ImagePreview> {
   const target = path.resolve(input)
   if (!isPdfName(target)) {
     throw Object.assign(new Error(`"${path.basename(target)}" is not a PDF`), { code: 'EINVAL' })
@@ -344,7 +344,7 @@ const TEXT_CACHE_MAX_ENTRIES = 32
  * words is cached as an answer rather than missed again, so a textless page of a
  * scanned document is asked for once.
  */
-async function pdfTextFor(input: string, page: number): Promise<PdfPageText | null> {
+export async function pdfTextFor(input: string, page: number): Promise<PdfPageText | null> {
   const target = path.resolve(input)
   const stats = await fs.stat(target)
   if (!stats.isFile()) return null

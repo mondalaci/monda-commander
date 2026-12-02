@@ -229,6 +229,18 @@ const api: McApi = {
     request: (targetId: string, op: string, args: Record<string, unknown>, blob?: Uint8Array) =>
       ipcRenderer.invoke('remote:request', targetId, op, args, blob),
     retry: (targetId: string) => ipcRenderer.invoke('remote:retry', targetId),
+    openCopy: (targetId: string, path: string) =>
+      ipcRenderer.invoke('remote:open-copy', targetId, path),
+    imageSize: (targetId: string, path: string) =>
+      ipcRenderer.invoke('remote:image-size', targetId, path),
+    pdfInfo: (targetId: string, path: string) =>
+      ipcRenderer.invoke('remote:pdf-info', targetId, path),
+    pdfPage: (targetId: string, path: string, page: number, width: number) =>
+      ipcRenderer.invoke('remote:pdf-page', targetId, path, page, width),
+    pdfText: (targetId: string, path: string, page: number) =>
+      ipcRenderer.invoke('remote:pdf-text', targetId, path, page),
+    readModel: (targetId: string, path: string) =>
+      ipcRenderer.invoke('remote:read-model', targetId, path),
     onEvent: (handler: (event: McRemoteEvent) => void) => {
       const listener = (_event: IpcRendererEvent, payload: McRemoteEvent) => handler(payload)
       ipcRenderer.on('remote:event', listener)

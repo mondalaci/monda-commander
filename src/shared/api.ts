@@ -191,7 +191,13 @@ export interface McFsApi {
    * Returns the resolved path that was written.
    */
   write(target: string, text: string): Promise<Result<string>>
-  open(target: string): Promise<string>
+  /**
+   * Hand a file to the system's default application. A relay target fetches a
+   * temporary copy first, and reports its bytes through `onProgress` — the pane
+   * draws that as a hairline under the row. The local path resolves at once and
+   * never calls it. An empty answer is success; anything else is the notice.
+   */
+  open(target: string, onProgress?: (loaded: number, total: number) => void): Promise<string>
   /**
    * Hand an addressed page to the system's browser — what a link in a
    * typeset document does. Only `http:`, `https:` and `mailto:` are accepted;
@@ -517,6 +523,12 @@ export interface McRemoteEvent {
   cwd?: string
   /** For a `pty:state` event: whether the shell owns the terminal's foreground. */
   idle?: boolean
+  /** For an `open:progress` event: the bytes of a remote open copied so far. */
+  loaded?: number
+  /** For an `open:progress` event: the file's size, as far as it was known. */
+  total?: number
+  /** For a `preview:done` event: whether the copy could not be made. */
+  failed?: boolean
   /** For a `find:hit` event: the batch of matches, and how many so far. */
   hits?: FindHit[]
   found?: number
@@ -526,7 +538,8 @@ export interface McRemoteEvent {
  * The door to the relays. One generic request rather than one method per
  * operation: the relay's protocol is the operation table, so a new operation is
  * taught to the relay and the target API wrapper, not wired into another IPC
- * handler.
+ * handler. The one method beside it is work the app does *for* a target rather
+ * than through the relay — opening a copy of a remote file here.
  */
 export interface McRemoteApi {
   request(
@@ -542,5 +555,31 @@ export interface McRemoteApi {
    * the app only does it when the user says so.
    */
   retry(targetId: string): Promise<void>
+  /**
+   * Fetch a file from the target and open a local copy of it with the system's
+   * default application. A relay target has no desktop of ours, so the bytes
+   * come over the same connection the panes use. Answers an empty string on
+   * success, or what the pane's notice should say; progress arrives as
+   * `open:progress` events, keyed by the remote path.
+   */
+  openCopy(targetId: string, path: string): Promise<string>
+  /**
+   * The shape of a remote image, read from its header so a footer can reserve
+   * the box before the picture arrives. Null when the header does not say.
+   */
+  imageSize(targetId: string, path: string): Promise<PixelSize | null>
+  /**
+   * A remote PDF's page count and shapes, rendered page rasters and page text:
+   * poppler cannot read over the relay, so main copies the document to the
+   * session's temp tree once and points the local reader at it.
+   */
+  pdfInfo(targetId: string, path: string): Promise<PdfInfo | null>
+  pdfPage(targetId: string, path: string, page: number, width: number): Promise<Result<ImagePreview>>
+  pdfText(targetId: string, path: string, page: number): Promise<Result<PdfPageText>>
+  /**
+   * A remote model's bytes, or a CAD document meshed here. The copy is fetched
+   * over the same connection; the renderer parses a mesh, as it does locally.
+   */
+  readModel(targetId: string, path: string): Promise<Result<ModelData>>
   onEvent(handler: (event: McRemoteEvent) => void): () => void
 }

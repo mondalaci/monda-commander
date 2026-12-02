@@ -74,6 +74,12 @@ const props = defineProps<{
    * becomes, so the wall and the row list read the same way.
    */
   audioPlaying?: boolean
+  /**
+   * The path of an entry a relay open is fetching a local copy of, or null. Its
+   * tile draws the same hairline the listing's row draws, inheriting the pane's
+   * `--file-copy-progress` fill.
+   */
+  openingPath?: string | null
 }>()
 
 const emit = defineEmits<{
@@ -716,6 +722,20 @@ function enterStyle(order: number): { animationDelay: string } | null {
             <span
               class="absolute inset-y-0 left-0 w-full origin-left bg-fg-bright"
               :style="{ transform: `scaleX(${audioRatio ?? 0})` }"
+            />
+          </span>
+
+          <!-- The same hairline while a relay open copies this entry here, in
+               the colours the playing tile uses. -->
+          <span
+            v-if="cell.entry.path === openingPath"
+            class="pointer-events-none absolute inset-x-0 bottom-0 h-0.5"
+            aria-hidden="true"
+          >
+            <span class="absolute inset-0 bg-fg-bright/25" />
+            <span
+              class="absolute inset-y-0 left-0 w-full origin-left bg-fg-bright"
+              :style="{ transform: 'scaleX(var(--file-copy-progress, 0))' }"
             />
           </span>
         </span>

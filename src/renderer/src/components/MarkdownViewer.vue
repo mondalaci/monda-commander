@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import { FAILSAFE_SCHEMA, load as loadYaml } from 'js-yaml'
 import { injectTargetApi } from '@renderer/lib/targetContext'
 import { highlightCode } from '@renderer/lib/shiki'
+import type { TargetApi } from '@renderer/lib/targetApi'
 import { archiveDisplay } from '@shared/archive'
 import { resolveDocRef, splitFrontMatter, type DocFormat, type FrontMatter } from '@shared/doc'
 
@@ -28,11 +29,18 @@ const props = defineProps<{
   path: string
   /** Whether main stopped short of the end of the file, so the display says so. */
   truncated?: boolean
+  /**
+   * The target the document came from. A display is drawn by the other pane,
+   * whose host may differ, so a relative image is read through the asking
+   * pane's API rather than this component's own.
+   */
+  api?: TargetApi
 }>()
 
 const emit = defineEmits<{ ready: []; error: []; navigate: [path: string] }>()
 
-const api = injectTargetApi()
+const injectedApi = injectTargetApi()
+const api = computed(() => props.api ?? injectedApi)
 
 /** Where the typeset document goes. */
 const bodyEl = ref<HTMLElement | null>(null)
@@ -526,7 +534,7 @@ async function resolveImages(host: HTMLElement, token: number): Promise<void> {
       }
       let dataUrl = imageCache.get(resolved)
       if (dataUrl === undefined) {
-        const result = await api.fs.readImage(resolved)
+        const result = await api.value.fs.readImage(resolved)
         if (token !== renderToken) return
         dataUrl = result.ok ? result.data.dataUrl : null
         remember(imageCache, resolved, dataUrl, IMAGE_CACHE_MAX)
@@ -553,7 +561,7 @@ async function showRemoteImage(
 ): Promise<void> {
   let dataUrl = imageCache.get(url)
   if (dataUrl === undefined) {
-    const result = await api.fs.docImage(url)
+    const result = await api.value.fs.docImage(url)
     dataUrl = result.ok ? result.data.dataUrl : null
     remember(imageCache, url, dataUrl, IMAGE_CACHE_MAX)
   }
@@ -718,7 +726,7 @@ function onClick(event: MouseEvent): void {
     return
   }
   if (/^(https?|mailto):/i.test(href) || href.startsWith('//')) {
-    void api.fs.openExternal(href)
+    void api.value.fs.openExternal(href)
     return
   }
   const resolved = resolveDocRef(props.path, href)

@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, p
 import type { ComponentPublicInstance } from 'vue'
 import type { PaneController, PaneEntry, ScrollAlign, SortKey } from '@renderer/composables/useDirectory'
 import { COLUMN_TYPES } from '@renderer/composables/useDirectory'
+import { useProgressFill } from '@renderer/composables/useProgressFill'
 import { isRunnable } from '@renderer/lib/executable'
 import { canMorphView, withViewTransition } from '@renderer/lib/viewTransition'
 import { playHideAnimation } from '@renderer/lib/hideAnimation'
@@ -36,6 +37,7 @@ import {
 } from '@renderer/lib/pdf'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import type { PaneMenuRequest } from '@renderer/lib/paneMenu'
+import type { TargetApi } from '@renderer/lib/targetApi'
 import {
   dotStyle,
   markSummary,
@@ -890,11 +892,11 @@ function cellText(entry: PaneEntry, key: SortKey): string {
  */
 const previewTarget = computed(() => {
   const target = previewTargetFor(entry.value)
-  // A clip is streamed by main from a real local file (`mc-media`); on a remote
-  // target that stream would serve a same-named local file. An image and a
-  // document are read through the target's own API, so they preview safely; a
-  // clip does not.
-  if (target && target.kind !== 'image' && target.kind !== 'doc' && api.target.kind !== 'local') {
+  // A clip that needs an encode is streamed by ffmpeg from a local file, so a
+  // remote one is not a footer preview: Enter fetches it and opens it here
+  // instead (see `openRemote.ts`). Everything else — images, documents, audio,
+  // a clip Chromium plays, a PDF, a model — is read through the target's API.
+  if (target && target.kind === 'video' && target.encode && api.target.kind !== 'local') {
     return null
   }
   // The wall already draws the cursor's model in its own tile, with the one
@@ -1100,8 +1102,8 @@ const previewWaiting = computed(() => footerTall.value && !previewVisible.value)
  * fetches only the metadata and the frames it needs rather than a preview's
  * worth of a file that can be a hundred megabytes long.
  */
-function mediaUrlFor(path: string, from = 0): string {
-  const base = `${MEDIA_SCHEME}://file/?path=${encodeURIComponent(path)}`
+function mediaUrlFor(path: string, from = 0, targetId = 'local'): string {
+  const base = `${MEDIA_SCHEME}://file/?target=${encodeURIComponent(targetId)}&path=${encodeURIComponent(path)}`
   return from > 0 ? `${base}&from=${from}` : base
 }
 
@@ -1119,7 +1121,7 @@ const stageFrom = ref(0)
 const videoUrl = computed(() => {
   const target = previewTarget.value
   if (!target || target.kind !== 'video') return null
-  return mediaUrlFor(target.path, target.encode ? footerFrom.value : 0)
+  return mediaUrlFor(target.path, target.encode ? footerFrom.value : 0, api.target.id)
 })
 
 /**
@@ -1130,7 +1132,7 @@ const videoUrl = computed(() => {
 const audioUrl = computed(() => {
   const target = previewTarget.value
   if (!target || target.kind !== 'audio') return null
-  return mediaUrlFor(target.path)
+  return mediaUrlFor(target.path, 0, api.target.id)
 })
 
 const showImage = computed(() => previewTarget.value?.kind === 'image' && frame.value !== null)
@@ -1278,13 +1280,17 @@ async function loadImage(token: number, path: string): Promise<void> {
  * a lookup rather than a render, and a slow render for a page already left cannot
  * land on the newer one.
  */
-async function loadPdfPage(token: number, target: PreviewTarget): Promise<void> {
+async function loadPdfPage(
+  token: number,
+  target: PreviewTarget,
+  source: TargetApi = api
+): Promise<void> {
   // A page being turned keeps its predecessor on screen until the new raster is
   // there — the box is already showing a page, and a spinner over it between two
   // pages would read as the document hiccuping. Only a first page, with nothing
   // to keep, reserves the space with a spinner.
   if (pdfFrame.value === null) previewState.value = 'loading'
-  const result = await api.fs.pdfPage(target.path, pdfPageFor(target), PDF_PREVIEW_WIDTH)
+  const result = await source.fs.pdfPage(target.path, pdfPageFor(target), PDF_PREVIEW_WIDTH)
   if (token !== previewToken) return
   if (result.ok) {
     pdfFrame.value = result.data.dataUrl
@@ -1377,14 +1383,17 @@ watch(
     // PDF's shape and page count come from one header read of its own, which is
     // what lets the box be reserved at the page's ratio before it is rendered.
     if (target.kind === 'image') void loadImageSizeHint(token, target.path)
-    else if (target.kind === 'video') probeVideoCodec(target)
+    else if (target.kind === 'video') probeVideoCodec(target, api)
     else if (target.kind === 'model') {
       // A model has no header to measure and no page to lay out, so the box is
       // reserved square — a solid reads as one either way — until the viewer's
       // own first frame arrives.
       sizeHint.value = { width: 1, height: 1 }
     } else {
-      ensurePdfInfo(target, api)
+      // A local header read is cheap enough to ask on the cursor move; a remote
+      // one is a whole transfer, so it waits for the settle below and a burst of
+      // arrow keys does not pull a folder of PDFs across the link.
+      if (api.target.kind === 'local') ensurePdfInfo(target, api)
       // A shape the header already gave keeps the box's ratio straight away; one
       // that has not answered yet leaves the row just left's shape standing, as
       // an image's does, rather than collapsing the box to nothing.
@@ -1399,8 +1408,10 @@ watch(
       // from here; an image is read outright, and a PDF's page is rendered.
       settled.value = true
       if (target.kind === 'image') void loadImage(token, target.path)
-      else if (target.kind === 'pdf') void loadPdfPage(token, target)
-      else if (target.kind === 'model') void loadModel(token, target)
+      else if (target.kind === 'pdf') {
+        if (api.target.kind !== 'local') ensurePdfInfo(target, api)
+        void loadPdfPage(token, target)
+      } else if (target.kind === 'model') void loadModel(token, target)
     }, PREVIEW_SETTLE_MS)
   }
 )
@@ -1650,7 +1661,7 @@ let contentBlur: Animation | null = null
 const stageVideoUrl = computed(() => {
   const stage = shownStage.value
   if (!stage || stage.target.kind !== 'video') return null
-  return mediaUrlFor(stage.target.path, stage.target.encode ? stageFrom.value : 0)
+  return mediaUrlFor(stage.target.path, stage.target.encode ? stageFrom.value : 0, stage.api.target.id)
 })
 
 /** An image being displayed on behalf of another pane, as a `data:` URL. */
@@ -2126,7 +2137,7 @@ async function loadStage(stage: StageRequest): Promise<void> {
       else stageState.value = 'failed'
       return
     }
-    const result = await api.fs.read(stage.target.path)
+    const result = await stage.api.fs.read(stage.target.path)
     if (token !== stageToken) return
     if (result.ok && format !== null) {
       stageDoc.value = {
@@ -2142,7 +2153,7 @@ async function loadStage(stage: StageRequest): Promise<void> {
     // A model is not a raster: main hands over the bytes (a CAD document meshed
     // through FreeCAD first) and the viewer parses them. Its first frame is what
     // reports `ready`, through `onStageShown` — which is also the reveal.
-    const result = await api.fs.readModel(stage.target.path)
+    const result = await stage.api.fs.readModel(stage.target.path)
     if (token !== stageToken) return
     if (result.ok) stageModel.value = result.data
     else stageState.value = 'failed'
@@ -2158,13 +2169,13 @@ async function loadStage(stage: StageRequest): Promise<void> {
     pdfLoading.clear()
     pdfTextLoading.clear()
     pdfScrollTop.value = 0
-    await positionPdfStage(token, stage.target)
+    await positionPdfStage(token, stage.target, stage.api)
     return
   }
 
   if (stage.target.kind !== 'image') return
 
-  const result = await api.fs.readImage(stage.target.path)
+  const result = await stage.api.fs.readImage(stage.target.path)
   if (token !== stageToken) return
   if (result.ok) stageFrame.value = result.data.dataUrl
   else stageState.value = 'failed'
@@ -2483,8 +2494,12 @@ function scrollToPdfPage(page: number): void {
  * the footer — where the cursor stepped through the thumbnail, or a display was
  * dismissed on — is picked up here rather than starting at the first page.
  */
-async function positionPdfStage(token: number, target: PreviewTarget): Promise<void> {
-  const info = await ensurePdfInfo(target, api)
+async function positionPdfStage(
+  token: number,
+  target: PreviewTarget,
+  source: TargetApi
+): Promise<void> {
+  const info = await ensurePdfInfo(target, source)
   if (token !== stageToken) return
   if (!info) {
     stageState.value = 'failed'
@@ -2911,6 +2926,7 @@ function boundPdfCache<T>(map: Map<string, T>, max: number): Map<string, T> {
 function pumpPdfContent(): void {
   const target = pdfDisplayTarget.value
   if (!target) return
+  const source = shownStage.value?.api ?? api
   const width = pdfRenderWidth.value
 
   for (const item of pdfVisiblePages.value) {
@@ -2919,7 +2935,7 @@ function pumpPdfContent(): void {
     const frameKey = pdfFrameKey(item.page)
     if (frameKey !== '' && !pdfFrames.value.has(frameKey) && !pdfLoading.has(frameKey)) {
       pdfLoading.add(frameKey)
-      void api.fs
+      void source.fs
         .pdfPage(target.path, item.page, width)
         .then((result) => {
           pdfLoading.delete(frameKey)
@@ -2935,7 +2951,7 @@ function pumpPdfContent(): void {
     const textKey = pdfTextKey(item.page)
     if (textKey !== '' && !pdfTexts.value.has(textKey) && !pdfTextLoading.has(textKey)) {
       pdfTextLoading.add(textKey)
-      void api.fs
+      void source.fs
         .pdfText(target.path, item.page)
         .then((result) => {
           pdfTextLoading.delete(textKey)
@@ -3752,6 +3768,26 @@ const audioRowPath = computed(() => {
   if (!target || target.kind !== 'audio' || !audioStarted.value) return null
   return target.path
 })
+
+/**
+ * The row a per-file copy here is working on — an open copy, or the bytes a PDF
+ * or model preview needs — and how much has arrived. The row draws the same
+ * hairline the playing row draws: the wait is answered where the eye already is,
+ * rather than in a dialog or a notice far from the file.
+ */
+const openingPath = computed(
+  () => props.controller.state.opening?.path ?? props.controller.state.copying?.path ?? null
+)
+
+/** The copy being drawn, as the fill composable wants it: bytes, total, and what it is. */
+const fileProgress = computed(() => {
+  const active = props.controller.state.opening ?? props.controller.state.copying
+  return active ? { loaded: active.loaded, total: active.total, key: active.path } : null
+})
+
+// Painted on the pane's own content so the row and the wall's tile inherit the
+// same value; a frame of motion never re-renders this component.
+useProgressFill(() => fileProgress.value, paneContent, '--file-copy-progress')
 
 /**
  * Where the enlarged clip has got to, published for the pane that asked for it:
@@ -6343,6 +6379,7 @@ function onRenameBlur(): void {
         :audio-path="audioRowPath"
         :audio-ratio="audioRatio"
         :audio-playing="audioPlaying"
+        :opening-path="openingPath"
         @left-down="onRowLeftDown"
         @right-down="onRowRightDown"
         @enter="onRowEnter"
@@ -6397,6 +6434,22 @@ function onRenameBlur(): void {
             <span
               class="absolute inset-y-0 left-0 w-full origin-left bg-fg-bright"
               :style="{ transform: `scaleX(${audioRatio})` }"
+            />
+          </span>
+
+          <!-- The same hairline while a relay open copies the file here: the row
+               being fetched from says how far it has got, in the colours the
+               playing row uses. A local open resolves at once and draws
+               nothing. -->
+          <span
+            v-if="row.entry.path === openingPath"
+            class="pointer-events-none absolute inset-x-0 bottom-0 h-0.5"
+            aria-hidden="true"
+          >
+            <span class="absolute inset-0 bg-fg-bright/25" />
+            <span
+              class="absolute inset-y-0 left-0 w-full origin-left bg-fg-bright"
+              :style="{ transform: 'scaleX(var(--file-copy-progress, 0))' }"
             />
           </span>
           <template v-for="col in displayColumns" :key="col">
@@ -7248,6 +7301,7 @@ function onRenameBlur(): void {
           >
             <MarkdownViewer
               :key="previewKeyFor(shownStage?.target ?? null) ?? undefined"
+              :api="shownStage?.api"
               :text="stageDoc.text"
               :format="stageDoc.format"
               :path="shownStage?.target.path ?? ''"

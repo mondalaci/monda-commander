@@ -504,13 +504,14 @@ const stageTarget = computed(() => {
   // Audio has no picture to enlarge: it plays where its row is, in the pane's
   // own status bar, so a display has nothing to show for it.
   if (target && target.kind === 'audio') return null
-  // As in the footer: a clip's stream is main's local file, so a remote target
-  // offers no display for it. Images and documents travel through the target's
-  // API, so both preview safely.
+  // A clip that needs an encode runs from a local file, so a remote one has no
+  // display; the pane opens it here instead. The rest are read through the
+  // asking pane's API (`stageRequest.api`), so a foreign pane's media shows
+  // correctly even when the displaying pane is on another host.
   if (
     target &&
-    target.kind !== 'image' &&
-    target.kind !== 'doc' &&
+    target.kind === 'video' &&
+    target.encode &&
     (side === 'left' ? left.value : right.value).api.target.kind !== 'local'
   ) {
     return null
@@ -564,10 +565,14 @@ const stageRequest = computed<StageRequest | null>(() => {
   if (target === null || side === null) return null
 
   const asking = side === 'left' ? leftPanel : rightPanel
+  const pane = side === 'left' ? left.value : right.value
   const held = stageResume.value
 
   return {
     target,
+    // The asking pane's API, so the display reads the media where it actually
+    // is — the showing pane may be on another host.
+    api: pane.api,
     // A live document carries its own text: the display typesets the buffer
     // rather than reading a file, and a changed text on the same target is what
     // re-typesets it in place.
@@ -651,18 +656,22 @@ function activateRow(side: PanelSide, again: boolean, force = false): void {
   }
 
   // Audio has no picture to enlarge: Enter is its play/pause, in the pane's own
-  // status bar. A remote target has no stream to play, so there the row opens
-  // the way an ordinary file always did.
+  // status bar. A relay target streams it through the same ranged proxy a local
+  // one uses, so it plays here too; an element that cannot decode it falls back
+  // to opening the file locally.
   if (target.kind === 'audio') {
-    if (pane.api.target.kind !== 'local') {
-      void pane.activate()
-      return
-    }
     if (stageSide.value !== null) exitStage()
     const panel = side === 'left' ? leftPanel : rightPanel
     if (panel.value?.togglePreviewPlayback() === true) return
     // The element could not decode the file, so there is nothing to play here:
     // hand it to the system's own player instead.
+    void pane.activate()
+    return
+  }
+
+  // A clip only ffmpeg can make playable needs a local file to encode from, so a
+  // remote one is fetched and opened here rather than displayed with nothing.
+  if (target.kind === 'video' && target.encode && pane.api.target.kind !== 'local') {
     void pane.activate()
     return
   }
@@ -725,6 +734,10 @@ function showStage(side: PanelSide): void {
   const pane = side === 'left' ? left.value : right.value
   const target = previewTargetFor(pane.current())
   if (target === null || target.kind === 'audio') return
+  if (target.kind === 'video' && target.encode && pane.api.target.kind !== 'local') {
+    void pane.activate()
+    return
+  }
 
   const asking = side === 'left' ? leftPanel : rightPanel
   // Taken before the display exists, because the display is what takes the
@@ -757,6 +770,7 @@ function toggleFullscreen(side: PanelSide): void {
     const target = previewTargetFor(pane.current())
     if (target === null || target.kind === 'audio') return
     showStage(side)
+    if (stageSide.value === null) return
   } else if (stageTarget.value === null) {
     return
   }
@@ -777,6 +791,7 @@ function openFullscreen(side: PanelSide): void {
     const target = previewTargetFor(pane.current())
     if (target === null || target.kind === 'audio') return
     showStage(side)
+    if (stageSide.value === null) return
   } else if (stageTarget.value === null) {
     return
   }

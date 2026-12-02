@@ -20,7 +20,7 @@ import (
 // operation to the protocol is what bumps it — and so is a change in what an
 // existing request takes or what its answer means, since a stale daemon answering
 // the old way would be taken as current.
-const relayVersion = 19
+const relayVersion = 23
 
 type HelloInfo struct {
 	Version      int    `json:"version"`
@@ -184,7 +184,7 @@ func handle(conn *Conn, req Request, id uint32) {
 		respond(resolved, err)
 
 	case "fs:stat":
-		info, err := statPath(req.Path)
+		info, err := statPath(req.Path, req.Follow)
 		respond(info, err)
 
 	case "fs:readdir":
@@ -248,6 +248,12 @@ func handle(conn *Conn, req Request, id uint32) {
 			Response{Ok: true, Data: map[string]any{"eof": len(data) < req.Length}},
 			data,
 		)
+
+	case "fs:readStream":
+		// One request and a continuous stream: the per-file copies read this way
+		// so the bar is not tied to a round trip per chunk.
+		streamFile(conn, req, id)
+		return
 
 	case "fs:writeChunk":
 		written, err := writeChunk(req.Path, req.Offset, req.Blob, req.Mode, req.Truncate)
@@ -324,14 +330,15 @@ func handle(conn *Conn, req Request, id uint32) {
 	case "fs:canArchive":
 		respond(canExec("7z") || canExec("7za"), nil)
 
-	case "fs:videoCodec", "fs:videoDuration":
-		respond(nil, nil)
+	case "fs:videoCodec":
+		// Only a container Chromium demuxes can hold a stream it cannot decode,
+		// and only the file's own header can say which. An empty answer is the
+		// file served as it stands, as it always was.
+		codec, err := videoCodecOf(req.Path)
+		respond(codec, err)
 
-	case "fs:open":
-		// A remote file cannot be handed to the target's desktop from here; the
-		// renderer offers "extract" only locally. A non-empty message is the
-		// app's way of saying a failure came back.
-		respond("Opening files on a remote target is not supported yet", nil)
+	case "fs:videoDuration":
+		respond(nil, nil)
 
 	case "fs:reveal":
 		respond(nil, fsError("ENOTSUP", "Revealing files on a remote target is not supported yet"))

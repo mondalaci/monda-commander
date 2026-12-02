@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDuration, formatSize } from '@renderer/lib/format'
+import { useProgressFill } from '@renderer/composables/useProgressFill'
 import { transferPhrase, type TransferTask } from '@renderer/composables/useTransfers'
 import { TRANSFER_BACKGROUND_LABEL, TRANSFER_CANCEL_LABEL } from '@shared/transfer'
 
@@ -86,6 +87,24 @@ const fileFraction = computed(() => {
 const fileIndeterminate = computed(() => props.task.status === 'running' && props.task.fileTotal === 0)
 
 const filePercent = computed(() => Math.floor(fileFraction.value * 100))
+
+/** The two fills, in the shape the progress composable draws between reports. */
+const totalProgress = computed(() =>
+  props.task.total > 0
+    ? { loaded: props.task.copied, total: props.task.total, key: props.task.id }
+    : null
+)
+const fileProgress = computed(() =>
+  props.task.fileTotal > 0
+    ? {
+        loaded: props.task.fileCopied,
+        total: props.task.fileTotal,
+        key: props.task.current ?? ''
+      }
+    : null
+)
+useProgressFill(() => totalProgress.value, card, '--transfer-total')
+useProgressFill(() => fileProgress.value, card, '--transfer-file')
 
 /**
  * The whole job's two readings — how many of the files are done, and how many
@@ -321,9 +340,9 @@ const notes = computed(() => {
               ></div>
               <div
                 v-else
-                class="absolute inset-y-0 left-0 rounded-xs transition-[width] duration-150 ease-out"
+                class="absolute inset-y-0 left-0 rounded-xs"
                 :class="task.status === 'error' ? 'bg-danger' : 'bg-accent-strong'"
-                :style="{ width: `${fileFraction * 100}%` }"
+                :style="{ width: 'calc(var(--transfer-file, 0) * 100%)' }"
               ></div>
               <span
                 v-if="fileSummary"
@@ -350,9 +369,9 @@ const notes = computed(() => {
             ></div>
             <div
               v-else
-              class="absolute inset-y-0 left-0 rounded-xs transition-[width] duration-150 ease-out"
+              class="absolute inset-y-0 left-0 rounded-xs"
               :class="task.status === 'error' ? 'bg-danger' : 'bg-accent-strong'"
-              :style="{ width: `${fraction * 100}%` }"
+              :style="{ width: 'calc(var(--transfer-total, 0) * 100%)' }"
             ></div>
             <span
               v-if="fileCountText || byteText"

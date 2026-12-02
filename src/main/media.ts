@@ -11,6 +11,7 @@ import {
   videoMimeFor
 } from '@shared/video'
 import { videoCodecOf } from './videoCodec'
+import { targetRegistry } from './relay/registry'
 
 /**
  * A range of bytes a media element asked for.
@@ -74,12 +75,19 @@ function startOffsetFromUrl(url: URL): number {
 }
 
 /**
- * The requested file, or null if the URL does not name one. The path travels in
- * a query parameter rather than as the pathname: a `standard` scheme's pathname
- * is normalised and percent-decoded by the URL parser, which mangles an
- * absolute path (`//`, `%2F`, and friends) often enough to not risk it.
+ * The requested file and the target it lives on. The path travels in a query
+ * parameter rather than as the pathname: a `standard` scheme's pathname is
+ * normalised and percent-decoded by the URL parser, which mangles an absolute
+ * path (`//`, `%2F`, and friends) often enough to not risk it. A relay target
+ * names the connection the bytes come from; local is the default so a URL
+ * without one still means what it always did.
  */
-function mediaPathFromUrl(url: string): string | null {
+interface MediaRequest {
+  targetId: string
+  path: string
+}
+
+function mediaRequestFromUrl(url: string): MediaRequest | null {
   let parsed: URL
   try {
     parsed = new URL(url)
@@ -87,7 +95,11 @@ function mediaPathFromUrl(url: string): string | null {
     return null
   }
   const target = parsed.searchParams.get('path')
-  return target !== null && target.startsWith('/') ? target : null
+  if (target === null || target.length === 0) return null
+  const targetId = parsed.searchParams.get('target') ?? 'local'
+  // A local path is absolute; a host's own spelling is the relay's business.
+  if (targetId === 'local' && !target.startsWith('/')) return null
+  return { targetId, path: target }
 }
 
 /**
@@ -154,6 +166,133 @@ function serveFile(
 
   const body = (start: number, end: number): ReadableStream =>
     Readable.toWeb(createReadStream(target, { start, end })) as ReadableStream
+
+  if (range === null) {
+    const headers = { ...head, 'Content-Length': String(size) }
+    if (method === 'HEAD') return new Response(null, { status: 200, headers })
+    return new Response(body(0, size - 1), { status: 200, headers })
+  }
+
+  const headers = {
+    ...head,
+    'Content-Range': `bytes ${range.start}-${range.end}/${size}`,
+    'Content-Length': String(range.end - range.start + 1)
+  }
+  if (method === 'HEAD') return new Response(null, { status: 206, headers })
+  return new Response(body(range.start, range.end), { status: 206, headers })
+}
+
+/**
+ * The most one relay request carries while a clip streams. A media element
+ * plays as it reads, so a smaller chunk keeps the first picture arriving sooner
+ * and the relay's connection shared with the panes' own requests; one megabyte
+ * per round trip is still far more than playback needs.
+ */
+const REMOTE_MEDIA_CHUNK = 1 * 1024 * 1024
+
+/**
+ * Serve a clip that lives on a relay target. The bytes come over the same
+ * connection the panes use, a range at a time, so a hundred-megabyte clip is
+ * watched rather than downloaded first — exactly what `serveFile` does with a
+ * local file, with the relay standing in for the file handle.
+ *
+ * Only a container Chromium can play is served here. One that needs an encode is
+ * fetched and opened on this machine instead, since ffmpeg would need a local
+ * file to seek in and a remote stream would make every seek start over.
+ */
+async function serveRemote(requested: MediaRequest, request: Request): Promise<Response> {
+  const { targetId, path: target } = requested
+  const audioMime = audioMimeFor(target)
+  const videoMime = audioMime === null ? videoMimeFor(target) : null
+  const mime = audioMime ?? videoMime
+  if (mime === null) return new Response('Not previewable', { status: 415 })
+
+  let stat: Awaited<ReturnType<typeof targetRegistry.request>>
+  try {
+    stat = await targetRegistry.request(targetId, 'fs:stat', { path: target, follow: true })
+  } catch {
+    return new Response('Not found', { status: 404 })
+  }
+  if (!stat.ok) return new Response('Not found', { status: 404 })
+
+  const info = (stat.data ?? {}) as { kind?: unknown; size?: unknown }
+  if (info.kind !== 'file') return new Response('Not a file', { status: 403 })
+  const size = typeof info.size === 'number' ? info.size : 0
+
+  return serveRemoteRange(
+    targetId,
+    target,
+    mime,
+    size,
+    request.headers.get('range'),
+    request.method
+  )
+}
+
+/**
+ * The ranged answer for a remote clip: the same headers as `serveFile`, with the
+ * body pulled from the relay only as the element reads it.
+ */
+function serveRemoteRange(
+  targetId: string,
+  target: string,
+  mime: string,
+  size: number,
+  rangeHeader: string | null,
+  method: string
+): Response {
+  const range = parseRange(rangeHeader, size)
+  if (rangeHeader !== null && range === null) {
+    return new Response('Range not satisfiable', {
+      status: 416,
+      headers: { 'Content-Range': `bytes */${size}` }
+    })
+  }
+
+  const head = {
+    'Content-Type': mime,
+    'Accept-Ranges': 'bytes',
+    'Cache-Control': 'no-store'
+  }
+
+  if (size === 0) return new Response(null, { status: 200, headers: head })
+
+  const body = (start: number, end: number): ReadableStream<Uint8Array> => {
+    let offset = start
+    return new ReadableStream<Uint8Array>({
+      async pull(controller) {
+        if (controller.desiredSize === null) return
+        if (offset > end) {
+          controller.close()
+          return
+        }
+        const length = Math.min(REMOTE_MEDIA_CHUNK, end - offset + 1)
+        try {
+          const answer = await targetRegistry.request(targetId, 'fs:readChunk', {
+            path: target,
+            offset,
+            length
+          })
+          if (controller.desiredSize === null) return
+          if (!answer.ok) {
+            controller.error(new Error(answer.error?.message ?? 'The clip could not be read'))
+            return
+          }
+          const chunk = answer.blob
+          if (!chunk || chunk.length === 0) {
+            controller.close()
+            return
+          }
+          controller.enqueue(chunk)
+          offset += chunk.length
+        } catch (error) {
+          // A stream the element walked away from (a seek) is already closed;
+          // only a live one is told the read failed.
+          if (controller.desiredSize !== null) controller.error(error)
+        }
+      }
+    })
+  }
 
   if (range === null) {
     const headers = { ...head, 'Content-Length': String(size) }
@@ -409,9 +548,11 @@ async function serveEncoded(target: string, method: string, url: URL): Promise<R
  */
 export function registerMediaProtocol(): void {
   protocol.handle(MEDIA_SCHEME, async (request) => {
-    const target = mediaPathFromUrl(request.url)
-    if (target === null) return new Response('Bad request', { status: 400 })
+    const requested = mediaRequestFromUrl(request.url)
+    if (requested === null) return new Response('Bad request', { status: 400 })
+    if (requested.targetId !== 'local') return serveRemote(requested, request)
 
+    const target = requested.path
     const audioMime = audioMimeFor(target)
     const mime = videoMimeFor(target)
     // Whether the extension alone names a container Chromium has nothing for,

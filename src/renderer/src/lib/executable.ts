@@ -1,41 +1,6 @@
 import type { PaneEntry } from '@renderer/composables/useDirectory'
 import { isKnownName } from '@renderer/lib/fileIcon'
-
-/**
- * Extensions that name something the user runs: a shell or another interpreter,
- * or a native binary or loadable object. `.appimage` is here rather than with
- * the archives it is shaped like, because it is a program in a self-mounting
- * package.
- */
-const PROGRAM_EXTENSIONS = new Set([
-  'sh',
-  'bash',
-  'zsh',
-  'fish',
-  'ksh',
-  'csh',
-  'tcsh',
-  'dash',
-  'bat',
-  'cmd',
-  'ps1',
-  'psm1',
-  'exe',
-  'dll',
-  'so',
-  'dylib',
-  'o',
-  'a',
-  'bin',
-  'elf',
-  'com',
-  'scr',
-  'class',
-  'pyc',
-  'pyo',
-  'wasm',
-  'appimage'
-])
+import { isDesktopEntry, PROGRAM_EXTENSIONS } from '@shared/program'
 
 /** The text after a name's last dot, or '' when it has no extension. */
 function extensionOf(name: string): string {
@@ -71,5 +36,5 @@ export function isRunnable(entry: PaneEntry): boolean {
  * and the system is exactly what knows how to launch those.
  */
 export function shouldExecute(entry: PaneEntry): boolean {
-  return isRunnable(entry) && !entry.name.toLowerCase().endsWith('.desktop')
+  return isRunnable(entry) && !isDesktopEntry(entry.name)
 }

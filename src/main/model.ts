@@ -182,67 +182,73 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : 'Unknown model error'
 }
 
+/**
+ * Read a model from a path on this machine — the local pane's own file, or a
+ * copy main fetched from a relay target. The bytes are the renderer's to parse
+ * for a mesh; a CAD document is meshed through FreeCAD here first.
+ */
+export async function readModelAt(target: string): Promise<Result<ModelData>> {
+  if (typeof target !== 'string' || target.length === 0) {
+    return fail('EINVAL', 'No model to read')
+  }
+  // An entry inside an archive has no real path to read or hand to FreeCAD.
+  if (isArchivePath(target)) {
+    return fail('ENOTSUP', 'Reading a model inside an archive is not supported')
+  }
+
+  const resolved = path.resolve(target)
+  if (!isModelName(resolved)) return fail('EINVAL', 'Not a model file')
+
+  let stats
+  try {
+    stats = await fs.stat(resolved)
+  } catch {
+    return fail('ENOENT', 'The model file could not be found')
+  }
+  if (!stats.isFile()) return fail('EINVAL', 'Not a regular file')
+
+  // A mesh is the file's own triangles: it goes over as it stands.
+  const mesh = meshFormatFor(resolved)
+  if (mesh !== null) {
+    if (stats.size > MODEL_READ_MAX_BYTES) {
+      return fail('EFBIG', 'The model is too large to preview')
+    }
+    try {
+      const bytes = await fs.readFile(resolved)
+      return { ok: true, data: { format: mesh, bytes: new Uint8Array(bytes) } }
+    } catch (error) {
+      return fail('EREAD', messageOf(error))
+    }
+  }
+
+  // A CAD document is a boundary representation: it is meshed through
+  // FreeCAD first, and only where FreeCAD is there to do it.
+  if (!isCadModelName(resolved)) return fail('EINVAL', 'Not a model file')
+  if (!(await freecadAvailable())) {
+    return fail('ENOTSUP', 'No CAD converter available')
+  }
+
+  const key = `${resolved}\u0000${stats.mtimeMs}:${stats.size}`
+  const cached = readConversion(key)
+  if (cached !== null) return { ok: true, data: { format: 'stl', bytes: cached } }
+
+  try {
+    const stl = await convertToStl(resolved)
+    if (stl === null) {
+      return fail('ERENDER', `Could not convert "${path.basename(resolved)}" to a mesh`)
+    }
+    const bytes = new Uint8Array(stl)
+    writeConversion(key, bytes)
+    return { ok: true, data: { format: 'stl', bytes } }
+  } catch (error) {
+    return fail('ERENDER', messageOf(error))
+  }
+}
+
 export function registerModelHandlers(): void {
   ipcMain.handle('fs:can-render-model', () => freecadAvailable())
 
-  ipcMain.handle(
-    'fs:read-model',
-    async (_event, target: string): Promise<Result<ModelData>> => {
-      if (typeof target !== 'string' || target.length === 0) {
-        return fail('EINVAL', 'No model to read')
-      }
-      // An entry inside an archive has no real path to read or hand to FreeCAD.
-      if (isArchivePath(target)) {
-        return fail('ENOTSUP', 'Reading a model inside an archive is not supported')
-      }
-
-      const resolved = path.resolve(target)
-      if (!isModelName(resolved)) return fail('EINVAL', 'Not a model file')
-
-      let stats
-      try {
-        stats = await fs.stat(resolved)
-      } catch {
-        return fail('ENOENT', 'The model file could not be found')
-      }
-      if (!stats.isFile()) return fail('EINVAL', 'Not a regular file')
-
-      // A mesh is the file's own triangles: it goes over as it stands.
-      const mesh = meshFormatFor(resolved)
-      if (mesh !== null) {
-        if (stats.size > MODEL_READ_MAX_BYTES) {
-          return fail('EFBIG', 'The model is too large to preview')
-        }
-        try {
-          const bytes = await fs.readFile(resolved)
-          return { ok: true, data: { format: mesh, bytes: new Uint8Array(bytes) } }
-        } catch (error) {
-          return fail('EREAD', messageOf(error))
-        }
-      }
-
-      // A CAD document is a boundary representation: it is meshed through
-      // FreeCAD first, and only where FreeCAD is there to do it.
-      if (!isCadModelName(resolved)) return fail('EINVAL', 'Not a model file')
-      if (!(await freecadAvailable())) {
-        return fail('ENOTSUP', 'No CAD converter available')
-      }
-
-      const key = `${resolved}\u0000${stats.mtimeMs}:${stats.size}`
-      const cached = readConversion(key)
-      if (cached !== null) return { ok: true, data: { format: 'stl', bytes: cached } }
-
-      try {
-        const stl = await convertToStl(resolved)
-        if (stl === null) {
-          return fail('ERENDER', `Could not convert "${path.basename(resolved)}" to a mesh`)
-        }
-        const bytes = new Uint8Array(stl)
-        writeConversion(key, bytes)
-        return { ok: true, data: { format: 'stl', bytes } }
-      } catch (error) {
-        return fail('ERENDER', messageOf(error))
-      }
-    }
-  )
+  ipcMain.handle('fs:read-model', async (_event, target: string): Promise<Result<ModelData>> => {
+    return readModelAt(target)
+  })
 }

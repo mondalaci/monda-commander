@@ -12,6 +12,7 @@ import {
   videoMimeFor
 } from '@shared/video'
 import type { PaneEntry } from '@renderer/composables/useDirectory'
+import type { TargetApi } from '@renderer/lib/targetApi'
 
 /**
  * Whether main can transcode what Chromium cannot play itself. Until the answer
@@ -108,7 +109,7 @@ function codecOf(entry: PaneEntry): string | null | undefined {
  * header read in main, no decode — which is what has the answer in hand before
  * the settle lets the element fetch anything.
  */
-export function probeVideoCodec(target: PreviewTarget | null): void {
+export function probeVideoCodec(target: PreviewTarget | null, api: TargetApi): void {
   if (target === null || target.kind !== 'video' || target.encode) return
   if (!videoCodecSniffable(target.name)) return
 
@@ -116,7 +117,7 @@ export function probeVideoCodec(target: PreviewTarget | null): void {
   if (videoCodecs.value.has(identity) || probing.has(identity)) return
 
   probing.add(identity)
-  void window.mc.fs.videoCodec(target.path).then((codec) => {
+  void api.fs.videoCodec(target.path).then((codec) => {
     probing.delete(identity)
     videoCodecs.value.set(identity, codec)
   })
@@ -257,6 +258,12 @@ export interface OsdFlash {
  */
 export interface StageRequest {
   target: PreviewTarget
+  /**
+   * The asking pane's own API. A display is drawn by the *other* pane, whose
+   * host can differ from the media's, so every read the display makes goes
+   * through this one rather than through the component's own target.
+   */
+  api: TargetApi
   /**
    * The document's text when the display is showing a *live* document — the
    * buffer of an edit session in the asking pane — rather than a file on disk.

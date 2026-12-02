@@ -33,12 +33,16 @@ type EntryInfo struct {
 	MtimeMs float64 `json:"mtimeMs"`
 }
 
-func statPath(input string) (*EntryInfo, error) {
+func statPath(input string, follow bool) (*EntryInfo, error) {
 	target, err := filepath.Abs(input)
 	if err != nil {
 		return nil, err
 	}
-	info, err := os.Lstat(target)
+	stat := os.Lstat
+	if follow {
+		stat = os.Stat
+	}
+	info, err := stat(target)
 	if err != nil {
 		return nil, err
 	}
