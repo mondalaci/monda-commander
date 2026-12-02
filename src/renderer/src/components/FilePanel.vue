@@ -5804,30 +5804,40 @@ function onRenameBlur(): void {
                the one mark that says a pane is on another machine than the tab:
                the tab can only speak for its shell. Hidden in the two modes whose
                title is a question rather than a place. -->
+          <!-- The frame is never faded with the label: on the inactive pane the
+               title is already `text-fg-dim`, and the chip's own opacity on top
+               of that left nothing of its outline. So the lesser state dims the
+               contents and keeps a translucent frame that still reads on the
+               plain and the accent title alike. -->
           <button
             v-if="!findMode && !quickCdMode"
             type="button"
-            class="mr-2 flex h-5 max-w-[45%] shrink-0 items-center gap-1 rounded border px-1.5 transition-colors hover:bg-hover"
-            :class="paneForeign ? 'border-current' : 'border-border-subtle opacity-60 hover:opacity-100'"
+            class="group mr-2 flex h-5 max-w-[45%] shrink-0 items-center rounded border px-1.5 transition-colors hover:bg-hover"
+            :class="paneForeign ? 'border-current' : 'border-fg-dim/25 hover:border-fg-dim/60'"
             :title="hostTooltip"
             aria-label="Change this pane's host"
             @click.stop="emit('change-host')"
           >
-            <svg
-              viewBox="0 0 24 24"
-              class="h-3 w-3 shrink-0"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="1.7"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
+            <span
+              class="flex min-w-0 items-center gap-1 transition-opacity"
+              :class="paneForeign ? '' : 'opacity-70 group-hover:opacity-100'"
             >
-              <circle cx="12" cy="12" r="9" />
-              <path d="M3 12h18" />
-              <path d="M12 3c2.5 2.6 3.9 5.6 3.9 9s-1.4 6.4-3.9 9c-2.5-2.6-3.9-5.6-3.9-9S9.5 5.6 12 3z" />
-            </svg>
-            <span class="truncate">{{ paneHost }}</span>
+              <svg
+                viewBox="0 0 24 24"
+                class="h-3 w-3 shrink-0"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="12" cy="12" r="9" />
+                <path d="M3 12h18" />
+                <path d="M12 3c2.5 2.6 3.9 5.6 3.9 9s-1.4 6.4-3.9 9c-2.5-2.6-3.9-5.6-3.9-9S9.5 5.6 12 3z" />
+              </svg>
+              <span class="truncate">{{ paneHost }}</span>
+            </span>
           </button>
           <!-- Find file's results are not a place, so the title names the search
                instead of a path: the mask, and the count or the word for how it
