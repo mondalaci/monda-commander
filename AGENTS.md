@@ -190,6 +190,14 @@ src/renderer/src/components/ColumnDropMarker.vue  the arrow + line insertion poi
 src/renderer/src/components/ConnectLog.vue       a relay connect's operations, one per
                                                  line: finished steps checked, the
                                                  one under way bright
+src/renderer/src/components/HelpOverlay.vue      F1's live interface help: one veil over
+                                                 the window, and measured, collision-aware
+                                                 callout cards whose pointers aim at the
+                                                 element each one is about
+src/renderer/src/lib/help.ts         what F1 says: the callouts as a function of the
+                                      pane's mode, the terminal, the cursor's media
+                                      and whatever is displayed, each naming a
+                                      `data-help` topic the views carry
 src/renderer/src/composables/useWorkspace.ts   one tab: its two panes, each on its own
                                                target (the tab's, or one re-pointed),
                                                its shell, cwd sync, a connect's
@@ -252,8 +260,8 @@ src/renderer/src/lib/paneMenu.ts      the context menu's model
 ```
 
 Styles are referenced inline below: `styles/mark.css`, `hold.css`, `notice.css`,
-`flash.css`, `hide.css`, `osd.css`, `swap.css`, `transfer.css`, `view.css`,
-`viewer.css`, `diff.css`, `columns.css`, `markdown.css`, all under
+`flash.css`, `help.css`, `hide.css`, `osd.css`, `swap.css`, `transfer.css`,
+`view.css`, `viewer.css`, `diff.css`, `columns.css`, `markdown.css`, all under
 `src/renderer/src/`.
 
 ## Gotchas

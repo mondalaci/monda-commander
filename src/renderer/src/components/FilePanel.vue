@@ -5805,6 +5805,7 @@ function onRenameBlur(): void {
 <template>
   <section
     ref="sectionEl"
+    :data-help-pane="active ? 'active' : 'inactive'"
     class="relative flex min-w-0 flex-1 flex-col border"
     :class="active ? 'border-accent' : 'border-transparent'"
     @mousedown="onPointerDown"
@@ -5815,6 +5816,7 @@ function onRenameBlur(): void {
          so the blur would spill over the border into the pane next door. -->
     <div ref="paneContent" class="flex min-h-0 grow flex-col [clip-path:inset(0)]">
       <div
+        data-help="pane-title"
         class="relative flex h-7 shrink-0 items-center gap-2 border-b border-border-subtle px-3"
         :class="active ? 'bg-accent text-fg-bright' : 'bg-surface text-fg-dim'"
       >
@@ -6153,6 +6155,7 @@ function onRenameBlur(): void {
       <div
         v-if="!quickCdMode && !thumbnails"
         ref="headerEl"
+        data-help="pane-header"
         class="pane-header-gutter group relative flex h-6 shrink-0 items-center gap-1.5 border-b border-border-subtle pl-3 text-ui-sm text-fg-dim transition-colors"
         :class="columnEdit ? 'bg-surface-2' : 'bg-bg'"
         @dragover.prevent="onHeaderDragOver"
@@ -6324,6 +6327,7 @@ function onRenameBlur(): void {
         <div v-if="controller.state.searchActive" class="shrink-0 overflow-hidden">
           <div
             data-search
+            data-help="pane-search"
             class="flex h-7 items-center gap-2 border-b border-border-subtle bg-bg-alt px-3"
           >
             <svg
@@ -6398,6 +6402,7 @@ function onRenameBlur(): void {
       <ThumbnailGrid
         v-if="thumbnails"
         ref="gridEl"
+        data-help="pane-wall"
         :controller="controller"
         :active="active"
         :enter="viewEnter"
@@ -6420,6 +6425,7 @@ function onRenameBlur(): void {
         v-else
         ref="listEl"
         data-list
+        data-help="pane-list"
         class="pane-scrollbar relative min-h-0 flex-1 overflow-y-auto"
         :style="listSlackStyle"
         @scroll="onListScroll"
@@ -6433,6 +6439,7 @@ function onRenameBlur(): void {
           v-for="(row, order) in visibleRows"
           :key="row.entry.path"
           :data-path="row.entry.path"
+          :data-help="row.index === controller.state.cursor ? 'pane-cursor' : undefined"
           class="relative flex cursor-default items-center gap-1.5 px-3 text-ui"
           :style="[
             { height: `${ROW_HEIGHT}px` },
@@ -6601,6 +6608,7 @@ function onRenameBlur(): void {
 
       <div
         ref="footerEl"
+        data-help="pane-footer"
         class="flex shrink-0 items-center gap-3 overflow-hidden border-t border-border-subtle bg-surface px-3 text-ui-sm text-fg-dim transition-[min-height] ease-out"
         :style="{
           minHeight: `${footerTall ? FOOTER_PREVIEW_HEIGHT : FOOTER_HEIGHT}px`,
@@ -6613,6 +6621,7 @@ function onRenameBlur(): void {
         <div
           v-show="previewVisible"
           ref="previewEl"
+          data-help="pane-preview"
           :style="previewBoxStyle"
           class="relative flex shrink-0 items-center justify-center overflow-hidden rounded border border-border-subtle bg-bg"
           @wheel="onFooterWheel"
@@ -6706,6 +6715,7 @@ function onRenameBlur(): void {
                  length. The element itself is hidden and ranged like a clip's. -->
             <div
               v-if="showAudio"
+              data-help="pane-audio"
               class="flex min-w-0 shrink-0 items-center gap-2 tabular-nums text-ui-sm text-fg-dim"
             >
               <button
@@ -6886,6 +6896,7 @@ function onRenameBlur(): void {
          carry over untouched. -->
     <div
       v-if="displaying || shownStage"
+      data-help="pane-display"
       class="flex flex-col"
       :class="[stagePresentation, shownStage?.target.kind === 'doc' ? 'bg-bg' : '']"
       @mousedown="onStagePointerDown"
@@ -7408,6 +7419,7 @@ function onRenameBlur(): void {
     <FileViewer
       v-if="editor"
       ref="embeddedEditor"
+      data-help="pane-editor"
       :key="`doc-edit:${editor.path}`"
       :path="editor.path"
       mode="edit"

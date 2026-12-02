@@ -1,0 +1,29 @@
+/*
+ * F1's callout cards: each float in from a little behind its own pointer and
+ * settle on the element it points at. The offset is a per-card custom property
+ * (`--help-x` / `--help-y`, set by HelpOverlay from the pointer's side), so the
+ * motion is always along the tooltip's own arrow rather than a uniform slide.
+ * Closing the help reverses it: the root gets `help-offset` again while it fades.
+ */
+.help-card {
+  transition:
+    transform 200ms cubic-bezier(0.22, 0.95, 0.32, 1),
+    opacity 60ms ease-out;
+  will-change: transform, opacity;
+}
+
+/*
+ * Before the entrance the card is put at its offset with no transition: the
+ * offset and the card's side are only known once the card has been measured, so
+ * a transition here would animate *into* the offset and then be interrupted by
+ * the reveal, leaving no visible motion. `help-offset` is the closing state,
+ * where the same offset is reached with the transition running.
+ */
+.help-prepare .help-card {
+  transform: translate3d(var(--help-x, 0px), var(--help-y, 0px), 0);
+  transition: none;
+}
+
+.help-offset .help-card {
+  transform: translate3d(var(--help-x, 0px), var(--help-y, 0px), 0);
+}

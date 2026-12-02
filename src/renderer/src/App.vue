@@ -17,6 +17,8 @@ import TransferDialog from '@renderer/components/TransferDialog.vue'
 import TransferPill from '@renderer/components/TransferPill.vue'
 import ConflictDialog from '@renderer/components/ConflictDialog.vue'
 import ConnectLog from '@renderer/components/ConnectLog.vue'
+import HelpOverlay from '@renderer/components/HelpOverlay.vue'
+import { buildHelpEntries } from '@renderer/lib/help'
 import { loadHideMode, hideMode, toggleHideMode } from '@renderer/composables/useHideMode'
 import { addQuickCd, isQuickCd, loadQuickCd, quickCdDirs, removeQuickCd, reorderQuickCd } from '@renderer/composables/useQuickCd'
 import { loadPdfView, setPdfFit } from '@renderer/composables/usePdfView'
@@ -518,6 +520,57 @@ const stageTarget = computed(() => {
   }
   return target
 })
+
+/**
+ * F1 is the interface's own help: instead of opening a manual beside the app, it
+ * annotates what is on screen — the tabs, the terminal, the divider, the active
+ * pane from its title down to its footer, and whatever mode those are in. The
+ * overlay owns only the drawing; `buildHelpEntries` reads the live state and
+ * decides which callouts the surface actually affords. While it is up it holds
+ * every key, so the surface cannot change under the cards.
+ */
+const helpOpen = ref(false)
+
+function closeHelp(): void {
+  helpOpen.value = false
+}
+
+function toggleHelp(): void {
+  if (helpOpen.value) closeHelp()
+  else helpOpen.value = true
+}
+
+/**
+ * The state the help content is a function of. It is read from the active pane
+ * because the keys are the active pane's, and from the display and the viewer
+ * because those are drawn by the other pane or over everything.
+ */
+const helpContext = computed(() => {
+  const pane = activePane.value
+  const preview = previewTargetFor(pane.current())
+  return {
+    terminalExpanded: terminalExpanded.value,
+    archiveMode: archiveMode.value,
+    quickCd: pane.state.quickCd,
+    findActive: pane.state.find !== null,
+    findScanning: pane.state.find?.scanning ?? false,
+    thumbnails: pane.state.viewMode === 'thumbnails',
+    columnEdit: pane.state.columnEdit,
+    searchActive: pane.state.searchActive,
+    hideListed: pane.state.hideNames.size > 0,
+    // A commit is a local write, and the relay has no commit op: the chip — and
+    // so the key the help offers — exists only on a pane this app can write.
+    hasGit: pane.state.git !== null && pane.api.target.kind === 'local',
+    previewKind: preview?.kind ?? null,
+    displayActive: stageSide.value !== null,
+    displayKind: stageTarget.value?.kind ?? null,
+    displayFullscreen: stageFullscreen.value,
+    viewerMode: viewerPath.value !== null ? viewerMode.value : null,
+    editingDoc: docEdit.value !== null
+  }
+})
+
+const helpEntries = computed(() => buildHelpEntries(helpContext.value))
 
 /**
  * The reveal is for arriving in the mode, not for every row the cursor crosses
@@ -3104,10 +3157,52 @@ function handlePaneKey(event: KeyboardEvent): void {
   }
 }
 
+/**
+ * Whether F1 may open the help. A modal dialog is a surface the help does not
+ * annotate — its cards would point at panes the dialog is covering — so the key
+ * is not taken as a request to open it there. The viewer is not on this list: it
+ * is annotated as itself (`buildHelpEntries` returns its one card).
+ */
+function canOpenHelp(): boolean {
+  return !(
+    targetPickerOpen.value ||
+    findOpen.value ||
+    paneMenu.value !== null ||
+    discardOpen.value ||
+    foregroundTasks.value.length > 0 ||
+    conflictingTasks.value.length > 0 ||
+    mkdirOpen.value ||
+    selectGroup.value !== null ||
+    deleteTargets.value.length > 0 ||
+    copyJob.value !== null ||
+    moveJob.value !== null ||
+    commitJob.value !== null
+  )
+}
+
 function onKeydown(event: KeyboardEvent): void {
   // A key handed to the terminal is re-dispatched as a synthetic event, which the
   // capture listener here would otherwise see as a second key and hand on again.
   if (forwardingToShell) return
+
+  // F1 annotates the interface rather than opening a manual: it is a mode of its
+  // own, and while it is up it holds every key so the surface cannot move under
+  // the callouts. It is claimed above the dialogs because it has to be able to
+  // close itself wherever the keyboard is, but it only *opens* where there is a
+  // surface the callouts know about.
+  if (event.key === 'F1') {
+    consume(event)
+    // Holding F1 must not flip the mode open and shut once per repeat.
+    if (event.repeat) return
+    if (helpOpen.value) closeHelp()
+    else if (canOpenHelp()) toggleHelp()
+    return
+  }
+  if (helpOpen.value) {
+    consume(event)
+    if (event.key === 'Escape') closeHelp()
+    return
+  }
 
   // The target picker is modal and owns its keys while it is up: Escape closes
   // it, and the arrows and Enter are handled on the dialog itself. Nothing below
@@ -3813,6 +3908,7 @@ onBeforeUnmount(() => {
   <div class="flex h-full flex-col overflow-hidden bg-bg text-fg select-none">
     <TitleBar>
       <WorkspaceTabs
+        data-help="tabs"
         :tabs="workspaces"
         :active-index="activeIndex"
         :terminal-expanded="terminalExpanded"
@@ -3956,7 +4052,11 @@ onBeforeUnmount(() => {
              which are outside it, still cover everything. It is drawn between
              the two panes whichever column each is in — `order` is what puts it
              back in the middle when a Ctrl+U exchange has moved them. -->
-        <div class="relative z-30 w-px shrink-0 bg-border" :style="{ order: 1 }">
+        <div
+          data-help="divider"
+          class="relative z-30 w-px shrink-0 bg-border"
+          :style="{ order: 1 }"
+        >
           <div
             class="absolute inset-y-0 -left-1 -right-1 z-10 cursor-col-resize"
             @pointerdown="startSplitDrag"
@@ -4058,6 +4158,7 @@ onBeforeUnmount(() => {
 
       <TerminalPane
         ref="terminalRef"
+        data-help="terminal"
         :key="activeWorkspace.id"
         :shell="activeWorkspace.shell"
         :expanded="terminalExpanded"
@@ -4069,6 +4170,7 @@ onBeforeUnmount(() => {
       <FileViewer
         v-if="viewerPath !== null && viewerContent !== null"
         ref="viewerRef"
+        data-help="viewer"
         :key="`${viewerMode}:${viewerPath}`"
         :path="viewerPath"
         :mode="viewerMode"
@@ -4185,5 +4287,17 @@ onBeforeUnmount(() => {
       @confirm="confirmDiscard"
       @cancel="cancelDiscard"
     />
+
+    <!-- F1: the live interface annotated, rather than a manual beside it. The
+         whole surface fades rather than snapping in and out: the cards are read
+         at once, and a veil that appears in an instant reads as a glitch. -->
+    <Transition
+      enter-active-class="transition-opacity duration-200 ease-out"
+      enter-from-class="opacity-0"
+      leave-active-class="pointer-events-none transition-opacity duration-200 ease-in"
+      leave-to-class="opacity-0 help-offset"
+    >
+      <HelpOverlay v-if="helpOpen" :entries="helpEntries" @close="closeHelp" />
+    </Transition>
   </div>
 </template>

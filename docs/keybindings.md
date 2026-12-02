@@ -6,6 +6,21 @@ The panes' keys — everything below — are claimed by the window capture handl
 owns `Tab` and `Escape`. While the terminal is collapsed, printable characters go
 to the shell and the navigation keys still drive the panes.
 
+## Help
+
+`F1` does not open a manual: it annotates the interface that is actually on
+screen. The window dims, and every region a gesture belongs to gets a tooltip
+whose pointer aims at it and whose keys and words say what the keyboard and the
+pointer do there — the tab strip, the command line or the expanded terminal, the
+divider, the pane title's controls, the column headers, the listing under the
+cursor, the footer's preview and file operations, and whatever mode the pane is
+in (quick cd, find results, the thumbnail wall, the column editor, a display). The active pane gets the full
+set; the other one says how to make it active. The cards are read from the live
+state, so a key that cannot do anything where the pane is now is not offered: an
+archive is read-only, quick cd has no file operations, and a document's display
+offers selection rather than a playhead. `F1` again, `Escape`, or a click
+outside the cards puts it away.
+
 ## Panes
 
 `Tab` switches panes, arrows/`Home`/`End`/`PgUp`/`PgDn` move the cursor
@@ -347,7 +362,7 @@ gestures of ours *and* of mc's, and a plain shell's readline has `Ctrl+R`,
 (abort) of its own.
 Above that line is only the
 app's own chrome — the overlays,
-`Ctrl+O`, the tab keys, and the `Escape` of a display that covers the whole
+`F1`, `Ctrl+O`, the tab keys, and the `Escape` of a display that covers the whole
 window.
 
 While it is collapsed, printable characters go to the shell and navigation keys

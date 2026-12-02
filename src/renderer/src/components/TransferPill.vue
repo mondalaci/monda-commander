@@ -37,6 +37,7 @@ const title = computed(
   <button
     type="button"
     data-transfer-pill
+    data-help="transfer-pill"
     class="flex h-5 items-center gap-1.5 rounded-full border border-border bg-surface-2 px-2 text-2xs text-fg-dim transition-colors hover:border-accent-strong hover:text-fg"
     :style="{ 'view-transition-name': `transfer-${task.id}` }"
     :title="title"
