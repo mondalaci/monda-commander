@@ -50,6 +50,18 @@ type Request struct {
 	// the client sends the last offset it applied and is replayed what follows.
 	Since int64 `json:"since,omitempty"`
 
+	// The cross-target copy's own fields: the byte range a `fs:readChunk` asks
+	// for (and a `fs:writeChunk` places), the mode a created entry takes, whether
+	// a created file is emptied first, the text a symlink stores, and the name a
+	// packed tree takes in its archive. A `fs:mkdirPath` says whether it may make
+	// a chain through `Recursive` above.
+	Offset   int64  `json:"offset,omitempty"`
+	Length   int    `json:"length,omitempty"`
+	Mode     uint32 `json:"mode,omitempty"`
+	Truncate bool   `json:"truncate,omitempty"`
+	Link     string `json:"link,omitempty"`
+	Root     string `json:"root,omitempty"`
+
 	// Find file's question. Patterns is whether Mask is a shell pattern;
 	// Content is text a regular file must contain.
 	Mask          string `json:"mask,omitempty"`

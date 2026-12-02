@@ -217,6 +217,13 @@ function remoteFs(target: Target): McFsApi {
       toResult<CopyOutcome>(await request(id, 'fs:copy', { sources, destination, baseDir })),
     move: async (_id, sources, destination, baseDir) =>
       toResult<MoveOutcome>(await request(id, 'fs:move', { sources, destination, baseDir })),
+    // A cross-target transfer is the window's, not a host's: neither end can
+    // answer for the other, so these go to main's own bridge, which can reach
+    // both. See `runCrossTransfer` in main.
+    crossCopy: (transferId, sourceTarget, sources, destTarget, destination, baseDir) =>
+      window.mc.fs.crossCopy(transferId, sourceTarget, sources, destTarget, destination, baseDir),
+    crossMove: (transferId, sourceTarget, sources, destTarget, destination, baseDir) =>
+      window.mc.fs.crossMove(transferId, sourceTarget, sources, destTarget, destination, baseDir),
     cancelTransfer: () => {
       // A relay copy is one request; there is no in-flight copy to interrupt
       // from here. The dialog's own stop still takes the transfer off screen.

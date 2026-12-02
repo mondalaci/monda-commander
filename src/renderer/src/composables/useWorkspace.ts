@@ -18,7 +18,7 @@ import {
   resolveDirectoryTarget
 } from '@renderer/lib/directoryChange'
 import { isArchivePath, splitArchivePath } from '@shared/archive'
-import type { Target } from '@shared/target'
+import { targetHostLabel, type Target } from '@shared/target'
 import type { PanelSide } from '@shared/types'
 
 /**
@@ -27,19 +27,36 @@ import type { PanelSide } from '@shared/types'
  * watchers that used to be global — the active side, the terminal's expanded
  * and focused flags, and the panel <-> shell cwd sync — so switching tabs is
  * just switching which one is rendered.
+ *
+ * The tab is one connection: its shell lives on `target`, and a pane that has
+ * not been pointed elsewhere is on that host too. A pane *can* be pointed at
+ * another target (`setPaneTarget`), which is how a local folder and a host's are
+ * compared side by side; the shell stays on the tab's host, so the sync runs only
+ * from the pane that shares it.
  */
 export interface Workspace {
   readonly id: string
   readonly label: string
   /**
-   * The connection this workspace lives on. Both panes and the shell belong to
-   * it, so there is one filesystem in play and the panel ↔ shell sync stays
-   * honest without a target-equality guard.
+   * The tab's host: the shell's. A pane's own host is `paneTarget(side)`, which
+   * may differ — nothing above the bridge may read this and assume it is the
+   * pane's.
    */
   readonly target: Target
   readonly api: TargetApi
   readonly left: Ref<PaneController>
   readonly right: Ref<PaneController>
+  /** Where `side`'s pane lives. */
+  paneTarget(side: PanelSide): Target
+  /** `side`'s own API — the filesystem, git and events of that pane's host. */
+  paneApi(side: PanelSide): TargetApi
+  /**
+   * Point one pane at another host. The pane is rebuilt rather than re-bound:
+   * its watchers, its size walks and its find belong to the connection that
+   * answered them, and its listing starts again at the new host's home. The
+   * tab, its shell and the other pane are untouched.
+   */
+  setPaneTarget(side: PanelSide, target: Target): Promise<void>
   readonly shell: Shell
   readonly activeSide: Ref<PanelSide>
   /**
@@ -54,14 +71,17 @@ export interface Workspace {
   readonly inactivePane: ComputedRef<PaneController>
   readonly activePanePath: ComputedRef<string>
   /**
-   * The operations an ssh target's first connect goes through, in order —
-   * opening the channel, checking the host's relay, uploading a stale one,
-   * starting it, then the home directory read — so the pane row can say what is
-   * being done while it waits, line by line, rather than only that something is.
-   * Empty for a local or root target, and cleared once both panes have their
+   * The operations a pane's connect goes through, in order — opening the
+   * channel, checking the host's relay, uploading a stale one, starting it, then
+   * the home directory read — so the pane can say what is being done while it
+   * waits, line by line, rather than only that something is. One log per pane,
+   * because a connect belongs to the pane whose host it reaches: a tab opening
+   * brings both up on one connection (the app draws their identical steps once,
+   * across the row), while a pane re-pointed on its own shows its own steps in
+   * itself. Empty for a local or root target, and cleared once the pane has its
    * listing.
    */
-  readonly connectLog: Ref<string[]>
+  connectLog(side: PanelSide): Ref<string[]>
   swapPanels(): void
   init(): Promise<void>
   dispose(): void
@@ -102,29 +122,99 @@ export function createWorkspace(id: string, label: string, target: Target): Work
   scope.run(() => {
     const targetApi = createTargetApi(target)
     /**
-     * The first connect's operations, collected for the pane row. Only during
-     * `init` — a later re-launch after a drop reports its own progress, and that
-     * belongs to the title bar's `Reconnecting…`, not to a log of a connect the
-     * user has already been through.
+     * The connect's steps, one log per pane: a connect is a pane's, since a pane
+     * may be re-pointed on its own. `trackingPanes` marks the panes whose log is
+     * being kept — both for a tab opening (their two logs are the same steps, and
+     * the app draws one of them across the row), the one being re-pointed for a
+     * host change.
      */
-    const connectLog = ref<string[]>([])
-    let trackingConnect = false
+    const connectLogs: Record<PanelSide, Ref<string[]>> = {
+      left: ref<string[]>([]),
+      right: ref<string[]>([])
+    }
+    const trackingPanes = new Set<PanelSide>()
 
-    function noteConnectStep(phase: string): void {
-      if (!trackingConnect) return
-      // Both panes report the same connect; the same step arriving twice in a
-      // row is the same line, not two.
-      const steps = connectLog.value
+    function noteConnectStep(side: PanelSide, phase: string): void {
+      if (!trackingPanes.has(side)) return
+      const log = connectLogs[side]
+      // The same step arriving twice in a row is the same line, not two.
+      const steps = log.value
       if (steps[steps.length - 1] === phase) return
-      connectLog.value = [...steps, phase]
+      log.value = [...steps, phase]
     }
 
-    const left = shallowRef<PaneController>(
-      useDirectory('left', { run: runInShell, api: targetApi, noteConnectStep })
-    )
-    const right = shallowRef<PaneController>(
-      useDirectory('right', { run: runInShell, api: targetApi, noteConnectStep })
-    )
+    const left = shallowRef<PaneController>(undefined as unknown as PaneController)
+    const right = shallowRef<PaneController>(undefined as unknown as PaneController)
+    const panes: Record<PanelSide, Ref<PaneController>> = { left, right }
+
+    /** Each pane's own connection. Both start on the tab's host. */
+    const paneApis: Record<PanelSide, TargetApi> = { left: targetApi, right: targetApi }
+    /** A pane's own scope, so re-pointing it retires everything it registered. */
+    const paneScopes: Partial<Record<PanelSide, ReturnType<typeof effectScope>>> = {}
+
+    function createPane(side: PanelSide): PaneController {
+      const paneScope = effectScope()
+      const pane = paneScope.run(() => {
+        const controller = useDirectory(side, {
+          run: (entry) => runInShell(side, entry),
+          api: paneApis[side],
+          noteConnectStep: (phase) => noteConnectStep(side, phase)
+        })
+        watchPaneConnection(controller)
+        return controller
+      })
+      paneScopes[side] = paneScope
+      return pane as PaneController
+    }
+
+    /**
+     * The connection's own state, per pane: a drop on one host must not repaint
+     * the other's title, and the two panes may not even be on the same host. A
+     * drop is not an error — the relay behind the target keeps the shells and
+     * main re-dials and replays them — so on the way down the pane says so in its
+     * title, and on the way back it re-lists, its watcher having been the
+     * dropped connection's.
+     *
+     * `relistOnConnect` covers both kinds of gap: a drop, which is re-established
+     * with the bar up, and a failure that waited on the user, which puts its
+     * reason in the pane's notice instead of a bar. Either way the listing, the
+     * watches and the shell's state belonged to the connection that was lost.
+     */
+    function watchPaneConnection(pane: PaneController): void {
+      let relistOnConnect = false
+      const stop = pane.api.onStatus((status) => {
+        if (status.state === 'failed') {
+          // The connection stopped for an answer only the user can give — the
+          // privileged relay's authorisation was dismissed. Nothing is retried, so
+          // the bar must not go on saying "Reconnecting…": the reason is the pane's
+          // notice, with `Try again` beside it and Ctrl+R as the key's door to the
+          // same gesture.
+          relistOnConnect = true
+          pane.state.connectPhase = null
+          pane.state.connectValue = null
+          pane.state.connectError = status.message ?? 'The connection could not be established'
+          return
+        }
+        if (status.state === 'reconnecting') {
+          relistOnConnect = true
+          pane.state.connectPhase = 'Reconnecting…'
+          pane.state.connectValue = 0.6
+          return
+        }
+        if (status.state !== 'connected' || !relistOnConnect) return
+        relistOnConnect = false
+        pane.state.connectPhase = null
+        pane.state.connectValue = null
+        pane.state.connectError = null
+        void pane.reconnect()
+        if (paneSharesShell(pane)) void shell.refreshState()
+      })
+      onScopeDispose(stop)
+    }
+
+    left.value = createPane('left')
+    right.value = createPane('right')
+
     // Only an ssh shell lives on the host: one per ssh target, detached when its
     // tab closes and attached again when the host is reopened, as `tmux new -A`
     // is. root@localhost is a relay target too, but its relay is the app's own
@@ -194,6 +284,22 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       return inside ? parentDir(inside.archive) : location
     }
 
+    /** Whether a pane is on the tab's host — the one whose shell this is. */
+    function paneSharesShell(pane: PaneController): boolean {
+      return pane.api.target.id === target.id
+    }
+
+    /**
+     * The pane the shell's directory belongs to: the active one when it is on the
+     * tab's host, otherwise the other one if it is. Null when neither pane is on
+     * the shell's host, in which case a `cd` at the prompt moves no pane.
+     */
+    function paneOnShellHost(): PaneController | null {
+      if (paneSharesShell(activePane.value)) return activePane.value
+      const other = activeSide.value === 'left' ? right.value : left.value
+      return paneSharesShell(other) ? other : null
+    }
+
     function clearPendingPush(): void {
       pendingPush = null
       if (pendingTimer === null) return
@@ -207,8 +313,12 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       // command.
       if (!shell.started.value || !shell.idle.value) return
       if (shell.inputLine.value.length > 0) return
+      // A pane pointed at another host is not this shell's directory: typing its
+      // path into this prompt would `cd` somewhere that does not exist here.
+      const pane = activePane.value
+      if (!paneSharesShell(pane)) return
 
-      const target = shellTargetFor(activePanePath.value)
+      const target = shellTargetFor(pane.state.path)
       if (!target || target === shell.cwd.value || target === pendingPush) return
 
       pendingPush = target
@@ -228,13 +338,16 @@ export function createWorkspace(id: string, label: string, target: Target): Work
         return
       }
 
+      const pane = paneOnShellHost()
+      if (pane === null) return
+
       // While the pane is inside an archive the shell is anchored to the archive's
       // folder and must not drive the panel: a `cd` at the prompt would otherwise
       // pull the pane back out of the archive, undoing the gesture it was left for.
-      if (isArchivePath(activePanePath.value)) return
+      if (isArchivePath(pane.state.path)) return
 
-      if (next === activePanePath.value) return
-      void activePane.value.navigateTo(next)
+      if (next === pane.state.path) return
+      void pane.navigateTo(next)
     })
 
     /**
@@ -271,6 +384,7 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       if (!target) return []
       const running: Promise<void>[] = []
       for (const pane of [left.value, right.value]) {
+        if (!paneSharesShell(pane)) continue
         if (pane.state.path === target) running.push(pane.refresh())
       }
       return running
@@ -316,6 +430,7 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       const dir = shell.cwd.value
       if (!dir) return
       for (const pane of [left.value, right.value]) {
+        if (!paneSharesShell(pane)) continue
         if (pane.state.path !== dir || shellPanes.has(pane)) continue
         shellPanes.add(pane)
         pane.beginSelfChange()
@@ -429,7 +544,14 @@ export function createWorkspace(id: string, label: string, target: Target): Work
      * re-list and to stay quiet, is what says when it finished. `false` means
      * the shell was busy, and nothing was run.
      */
-    async function runInShell(entry: PaneEntry): Promise<boolean> {
+    async function runInShell(side: PanelSide, entry: PaneEntry): Promise<boolean | string> {
+      const pane = panes[side].value
+      if (!paneSharesShell(pane)) {
+        // A file on another host is not runnable from this tab's shell: the path
+        // means nothing on this host, and a command typed for it would run the
+        // wrong thing (or nothing) on the wrong machine.
+        return `This pane is on ${targetHostLabel(pane.api.target)} — the tab's shell is on ${targetHostLabel(target)}`
+      }
       if (!shell.started.value || !shell.idle.value) return false
 
       const restore = !terminalExpanded.value
@@ -455,62 +577,61 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     }
 
     /**
-     * The connection's own state. A drop is not an error: the relay behind the
-     * target keeps the shells, and main re-dials and replays them. On the way
-     * down the workspace says so in the panes' titles — the same bar a first
-     * connect uses — and on the way back re-lists each pane, whose watcher was
-     * the dropped connection's and so has to be re-established.
+     * Point a pane at another host. The pane is retired whole — its watchers,
+     * its size walks, its find and the connection they belonged to — and a fresh
+     * one is built on the new target, starting at that host's home. Marks, the
+     * filter and the cursor are the old pane's, so they go with it; the tab's
+     * shell and the other pane are untouched.
      *
-     * `relistOnConnect` is that "on the way back" for both kinds of gap: a drop,
-     * which is re-established with the bar up, and a failure that waited on the
-     * user, which puts its reason in the panes' notices instead of a bar. Either
-     * way the listing, the watches and the shell's state belonged to the
-     * connection that was lost.
+     * A target the tab is already on reuses the tab's API rather than building a
+     * second one for the same connection.
      */
-    let relistOnConnect = false
-    const stopStatus = targetApi.onStatus((status) => {
-      if (status.state === 'failed') {
-        // The connection stopped for an answer only the user can give — the
-        // privileged relay's authorisation was dismissed. Nothing is retried, so
-        // the bar must not go on saying "Reconnecting…": the reason is the pane's
-        // notice, with `Try again` beside it and Ctrl+R as the key's door to the
-        // same gesture.
-        relistOnConnect = true
-        for (const pane of [left.value, right.value]) {
-          pane.state.connectPhase = null
-          pane.state.connectValue = null
-          pane.state.connectError =
-            status.message ?? 'The connection could not be established'
+    async function setPaneTarget(side: PanelSide, next: Target): Promise<void> {
+      if (next.id === paneApis[side].target.id) return
+      paneScopes[side]?.stop()
+      paneApis[side] = next.id === target.id ? targetApi : createTargetApi(next)
+      panes[side].value = createPane(side)
+      // The pane is coming up on a host of its own, so its connect's steps are
+      // its own: they are drawn in this pane, which is where the gesture was
+      // made, rather than across the row.
+      const tracks = next.kind === 'ssh'
+      if (tracks) {
+        trackingPanes.add(side)
+        connectLogs[side].value = []
+      }
+      try {
+        await panes[side].value.init()
+      } finally {
+        if (tracks) {
+          trackingPanes.delete(side)
+          connectLogs[side].value = []
         }
-        return
       }
-      if (status.state === 'reconnecting') {
-        relistOnConnect = true
-        for (const pane of [left.value, right.value]) {
-          pane.state.connectPhase = 'Reconnecting…'
-          pane.state.connectValue = 0.6
-        }
-        return
-      }
-      if (status.state !== 'connected' || !relistOnConnect) return
-      relistOnConnect = false
-      for (const pane of [left.value, right.value]) {
-        pane.state.connectPhase = null
-        pane.state.connectValue = null
-        pane.state.connectError = null
-      }
-      void Promise.all([left.value.reconnect(), right.value.reconnect()])
-      void shell.refreshState()
-    })
+    }
 
     async function init(): Promise<void> {
-      trackingConnect = target.kind === 'ssh'
-      if (trackingConnect) connectLog.value = []
+      // A tab opened on a host brings both panes up on that one connection; their
+      // two logs hold the same steps and the app draws one of them across the
+      // row. A later re-launch after a drop reports its own progress, which
+      // belongs to the title bar's `Reconnecting…`, not to a log of a connect the
+      // user has already been through.
+      const sides: PanelSide[] = ['left', 'right']
+      if (target.kind === 'ssh') {
+        for (const side of sides) {
+          trackingPanes.add(side)
+          connectLogs[side].value = []
+        }
+      }
       try {
         await Promise.all([left.value.init(), right.value.init()])
       } finally {
-        trackingConnect = false
-        connectLog.value = []
+        // A pane that is still connecting — one re-pointed while the tab was
+        // coming up — keeps its own tracking and its own log.
+        for (const side of sides) {
+          if (panes[side].value.state.connectPhase !== null) continue
+          trackingPanes.delete(side)
+          connectLogs[side].value = []
+        }
       }
     }
 
@@ -529,7 +650,10 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       activePane,
       inactivePane,
       activePanePath,
-      connectLog,
+      connectLog: (side) => connectLogs[side],
+      paneTarget: (side) => paneApis[side].target,
+      paneApi: (side) => paneApis[side],
+      setPaneTarget,
       swapPanels,
       init,
       dispose: () => scope.stop()
@@ -538,7 +662,9 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     onScopeDispose(() => {
       if (pendingTimer !== null) window.clearTimeout(pendingTimer)
       if (commandSettleTimer !== null) window.clearTimeout(commandSettleTimer)
-      stopStatus()
+      // Each pane's own registrations — its watchers, its status subscription,
+      // its size walks — belong to its own scope, not to this one.
+      for (const paneScope of Object.values(paneScopes)) paneScope?.stop()
       shell.dispose()
     })
   })

@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
-import { formatSize } from '@renderer/lib/format'
+import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { formatDuration, formatSize } from '@renderer/lib/format'
 import { transferPhrase, type TransferTask } from '@renderer/composables/useTransfers'
 import { TRANSFER_BACKGROUND_LABEL, TRANSFER_CANCEL_LABEL } from '@shared/transfer'
 
@@ -88,17 +88,145 @@ const fileIndeterminate = computed(() => props.task.status === 'running' && prop
 const filePercent = computed(() => Math.floor(fileFraction.value * 100))
 
 /**
- * The whole job in one line, under the bars: how many of the files are done and
- * how many bytes of the whole — so a transfer of many small files reads as
- * progress rather than as whatever single file happens to be in flight.
+ * The whole job's two readings — how many of the files are done, and how many
+ * bytes of the whole — kept apart so the Total bar can put them at its two ends:
+ * a run of small files reads as progress on the left, the weight of the job on
+ * the right, and neither runs into the other in one long line.
  */
-const summary = computed(() => {
+const fileCountText = computed(() => {
   const task = props.task
-  const parts: string[] = []
-  if (task.totalFiles > 1) parts.push(`${task.files} of ${task.totalFiles} files`)
-  if (task.total > 0) parts.push(`${formatSize(task.copied)} of ${formatSize(task.total)}`)
-  else if (task.copied > 0) parts.push(formatSize(task.copied))
+  return task.totalFiles > 1 ? `${task.files} of ${task.totalFiles} files` : ''
+})
+
+const byteText = computed(() => {
+  const task = props.task
+  if (task.total > 0) return `${formatSize(task.copied)} of ${formatSize(task.total)}`
+  return task.copied > 0 ? formatSize(task.copied) : ''
+})
+
+/** The same two in one line, for the bar's hover text. */
+const summary = computed(() => [fileCountText.value, byteText.value].filter(Boolean).join(' · '))
+
+/**
+ * The dialog's own clock. Progress only arrives when main has something to say,
+ * so the elapsed time would stand still between reports; a half-second tick keeps
+ * it and the estimate honest while the transfer is quiet.
+ */
+const now = ref(Date.now())
+let ticker: number | null = null
+
+/**
+ * The pace over the last few seconds, and the samples it is read from. A lifetime
+ * average is steady but stale: after a slow folder and a fast file it still
+ * describes the start, and a time bar drawn from it would just trace the byte
+ * bar. A short window answers "at the speed it is going now", which is what a
+ * remaining time is about; the average is the fallback for the first moments,
+ * when the window is not yet wide enough to mean anything.
+ */
+const RATE_WINDOW_MS = 8000
+const RATE_MIN_SPAN_MS = 1500
+const recentRate = ref<number | null>(null)
+let samples: { at: number; copied: number }[] = []
+
+function sampleRate(): void {
+  const at = Date.now()
+  const copied = props.task.copied
+  const last = samples[samples.length - 1]
+  if (!last || last.copied !== copied || at - last.at >= 1000) {
+    samples.push({ at, copied })
+  }
+  const cutoff = at - RATE_WINDOW_MS
+  while (samples.length > 2 && (samples[0]?.at ?? at) < cutoff) samples.shift()
+
+  const first = samples[0]
+  const newest = samples[samples.length - 1]
+  if (!first || !newest || newest.at - first.at < RATE_MIN_SPAN_MS) {
+    recentRate.value = null
+    return
+  }
+  const seconds = (newest.at - first.at) / 1000
+  const bytes = newest.copied - first.copied
+  // A window with no bytes in it is a pause (a collision being answered, a slow
+  // file), not a pace of zero: keep the last pace rather than divide by it.
+  if (seconds > 0 && bytes > 0) recentRate.value = bytes / seconds
+}
+
+onMounted(() => {
+  now.value = Date.now()
+  sampleRate()
+  ticker = window.setInterval(() => {
+    now.value = Date.now()
+    sampleRate()
+  }, 500)
+})
+onBeforeUnmount(() => {
+  if (ticker !== null) window.clearInterval(ticker)
+})
+
+// A report can land between two ticks; sampling it keeps the window honest even
+// if the transfer is over before the next tick.
+watch(
+  () => props.task.copied,
+  () => sampleRate()
+)
+
+const elapsedSeconds = computed(() => {
+  const end = props.task.finishedAt ?? now.value
+  return Math.max(0, (end - props.task.startedAt) / 1000)
+})
+
+/** The pace over the whole job, and the fallback while the window fills. */
+const averageRate = computed(() => {
+  const seconds = elapsedSeconds.value
+  if (seconds < 0.5 || props.task.copied <= 0) return null
+  return props.task.copied / seconds
+})
+
+/** The pace the estimate is drawn from: now, or the lifetime average at first. */
+const bytesPerSecond = computed(() => recentRate.value ?? averageRate.value)
+
+/** What is left at the pace so far; null while there is nothing to divide by. */
+const etaSeconds = computed(() => {
+  const task = props.task
+  if (task.status !== 'running' || task.total <= 0 || bytesPerSecond.value === null) return null
+  return Math.max(0, (task.total - task.copied) / bytesPerSecond.value)
+})
+
+/**
+ * The time so far against the time the estimate says is left, as the fraction a
+ * bar is filled by: `elapsed / (elapsed + eta)`. Null while there is no estimate,
+ * which is the measuring moment and the end of the job.
+ */
+const timeFraction = computed(() => {
+  const eta = etaSeconds.value
+  const elapsed = elapsedSeconds.value
+  if (eta === null) return null
+  const whole = elapsed + eta
+  return whole > 0 ? Math.min(1, elapsed / whole) : 0
+})
+
+/** How long is left, as the bar's own reading. */
+const timeRemaining = computed(() =>
+  etaSeconds.value === null ? '' : formatDuration(etaSeconds.value)
+)
+
+/**
+ * The elapsed time and the speed, one line under the bars: `Elapsed 0:12 · 4.2
+ * MB/s`. The estimate has a bar of its own above (its right-hand reading is the
+ * time left), so it is not repeated here; while the transfer is still being
+ * weighed there is no speed to give either.
+ */
+const timing = computed(() => {
+  const parts = [`Elapsed ${formatDuration(elapsedSeconds.value)}`]
+  if (bytesPerSecond.value !== null) parts.push(`${formatSize(bytesPerSecond.value)}/s`)
   return parts.join(' · ')
+})
+
+/** The file in flight, and its own bytes — the reading inside its bar. */
+const fileSummary = computed(() => {
+  const task = props.task
+  if (task.fileTotal <= 0) return ''
+  return `${formatSize(task.fileCopied)} of ${formatSize(task.fileTotal)}`
 })
 
 /** What was left alone or failed, so neither hides behind the backdrop. */
@@ -176,48 +304,112 @@ const notes = computed(() => {
           {{ detail }}
         </div>
 
-        <!-- The two bars an orthodox copy dialog draws: the file in flight and
-             the whole job. The `File` row is left out when there is only one
-             file, where it would be the `Total` bar twice. -->
-        <div class="grid grid-cols-[2.75rem_1fr_2.5rem] items-center gap-x-3 gap-y-2">
+        <!-- The bars an orthodox copy dialog draws: the file in flight, the whole
+             job, and — the job's own clock — how much of the estimated time has
+             gone against what is left. The `Total` bar carries the job's own
+             summary and the `Time` bar its readings, so each is a little taller
+             than a plain strip; the `File` row is left out when there is only one
+             file, where it would be the `Total` bar twice, and the `Time` row
+             when there is no estimate yet. -->
+        <div class="grid grid-cols-[2.75rem_1fr_5rem] items-center gap-x-3 gap-y-2">
           <template v-if="showFileBar">
             <span class="text-ui-sm text-fg-dim">File</span>
-            <div class="h-1.5 overflow-hidden rounded-full bg-bg-alt">
+            <div class="relative h-5 overflow-hidden rounded-xs bg-bg-alt" :title="fileSummary">
               <div
                 v-if="fileIndeterminate"
-                class="transfer-bar-running h-full w-1/3 rounded-full bg-accent-strong"
+                class="transfer-bar-running absolute inset-y-0 left-0 w-1/3 rounded-xs bg-accent-strong"
               ></div>
               <div
                 v-else
-                class="h-full rounded-full transition-[width] duration-150 ease-out"
+                class="absolute inset-y-0 left-0 rounded-xs transition-[width] duration-150 ease-out"
                 :class="task.status === 'error' ? 'bg-danger' : 'bg-accent-strong'"
                 :style="{ width: `${fileFraction * 100}%` }"
               ></div>
+              <span
+                v-if="fileSummary"
+                class="pointer-events-none absolute inset-y-0 left-2 right-2 flex items-center"
+              >
+                <span class="w-full truncate tabular-nums text-ui-sm text-fg-bright">
+                  {{ fileSummary }}
+                </span>
+              </span>
             </div>
             <span class="text-right tabular-nums text-ui-sm text-fg-dim">
               {{ fileIndeterminate ? '' : `${filePercent}%` }}
             </span>
           </template>
 
+          <!-- The whole job, and its own readings inside it: how many files of
+               how many at one end, how many bytes of the whole at the other, so
+               the two never run together in one long line. The line is the bar. -->
           <span class="text-ui-sm text-fg-dim">Total</span>
-          <div class="h-1.5 overflow-hidden rounded-full bg-bg-alt">
+          <div class="relative h-5 overflow-hidden rounded-xs bg-bg-alt" :title="summary">
             <div
               v-if="indeterminate"
-              class="transfer-bar-running h-full w-1/3 rounded-full bg-accent-strong"
+              class="transfer-bar-running absolute inset-y-0 left-0 w-1/3 rounded-xs bg-accent-strong"
             ></div>
             <div
               v-else
-              class="h-full rounded-full transition-[width] duration-150 ease-out"
+              class="absolute inset-y-0 left-0 rounded-xs transition-[width] duration-150 ease-out"
               :class="task.status === 'error' ? 'bg-danger' : 'bg-accent-strong'"
               :style="{ width: `${fraction * 100}%` }"
             ></div>
+            <span
+              v-if="fileCountText || byteText"
+              class="pointer-events-none absolute inset-y-0 left-2 right-2 flex items-center justify-between gap-3"
+            >
+              <span class="min-w-0 truncate tabular-nums text-ui-sm text-fg-bright">
+                {{ fileCountText }}
+              </span>
+              <span class="shrink-0 tabular-nums text-ui-sm text-fg-bright">{{ byteText }}</span>
+            </span>
           </div>
           <span class="text-right tabular-nums text-ui-sm text-fg-bright">
             {{ indeterminate ? '' : `${percent}%` }}
           </span>
+
+          <!-- The time bar is the job's clock, so its readings live on it: the
+               elapsed time at its head, the pace at its tail, and the time left
+               labelled in the row's own reading. A share of an estimate says
+               little, so that reading is a duration; the fill is how much of the
+               estimate has gone, in the same accent the other bars use — the
+               readings ride over it in the bright text the accent is paired
+               with. -->
+          <template v-if="timeFraction !== null">
+            <span class="text-ui-sm text-fg-dim">Time</span>
+            <div
+              class="relative h-5 overflow-hidden rounded-xs bg-bg-alt"
+              :title="`Elapsed ${formatDuration(elapsedSeconds)} · ${formatSize(bytesPerSecond ?? 0)}/s · ETA ${timeRemaining}`"
+            >
+              <div
+                class="absolute inset-y-0 left-0 rounded-xs bg-accent-strong transition-[width] duration-500 ease-linear"
+                :style="{ width: `${timeFraction * 100}%` }"
+              ></div>
+              <span
+                class="absolute inset-y-0 left-2 flex items-center tabular-nums text-ui-sm text-fg-bright"
+              >
+                {{ formatDuration(elapsedSeconds) }}
+              </span>
+              <span
+                class="absolute inset-y-0 right-2 flex items-center tabular-nums text-ui-sm text-fg-bright"
+              >
+                {{ formatSize(bytesPerSecond ?? 0) }}/s
+              </span>
+            </div>
+            <span
+              class="truncate text-right tabular-nums text-ui-sm text-fg-bright"
+              :title="`${timeRemaining} left`"
+            >
+              ETA {{ timeRemaining }}
+            </span>
+          </template>
         </div>
 
-        <div v-if="summary" class="tabular-nums text-ui-sm text-fg-dim">{{ summary }}</div>
+        <!-- While the job is being weighed there is no estimate to draw a bar
+             from, and once it is over only the time it took is left to say. -->
+        <div v-if="timeFraction === null" class="tabular-nums text-ui-sm text-fg-dim">
+          {{ timing }}
+        </div>
         <div v-if="notes" class="tabular-nums text-ui-sm text-fg-dim">{{ notes }}</div>
         <div
           v-if="task.error && task.status !== 'error'"

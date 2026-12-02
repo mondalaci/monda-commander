@@ -169,6 +169,20 @@ export class TargetConnection {
     return response
   }
 
+  /**
+   * Ask for a stream — a packed tree — and hand each chunk over as it lands. A
+   * drop mid-stream fails it rather than replaying it: the caller has already
+   * written part of it, and a second copy would duplicate it.
+   */
+  async requestStream(
+    op: string,
+    args: Record<string, unknown>,
+    onChunk: (chunk: Buffer) => void
+  ): Promise<RelayAnswer> {
+    const client = await this.ensureClient()
+    return client.requestStream(op, args, onChunk)
+  }
+
   /** Forward a create's or an attach's replayed bytes as ordinary pty output. */
   private replayPty(id: string, response: RelayAnswer, view?: string): void {
     if (response.blob && response.blob.length > 0) {

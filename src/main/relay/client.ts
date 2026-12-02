@@ -20,9 +20,9 @@ const FRAME_EVENT = 3
 const MAX_FRAME = 64 * 1024 * 1024
 
 /** Operations whose answer carries a BLOB after its JSON response. */
-const BLOB_RESPONSE_OPS = new Set(['fs:read', 'fs:readImage', 'pty:create', 'pty:attach'])
+const BLOB_RESPONSE_OPS = new Set(['fs:read', 'fs:readImage', 'fs:readChunk', 'pty:create', 'pty:attach'])
 /** Operations whose request carries a BLOB after its JSON frame. */
-const BLOB_REQUEST_OPS = new Set(['fs:write'])
+const BLOB_REQUEST_OPS = new Set(['fs:write', 'fs:writeChunk', 'fs:unpackChunk'])
 
 export interface RelayResponse {
   ok: boolean
@@ -33,6 +33,8 @@ export interface RelayResponse {
 
 interface Pending {
   expectBlob: boolean
+  /** A stream's consumer: each BLOB frame belongs to it and the request stays open. */
+  onBlob?: (chunk: Buffer) => void
   meta?: unknown
   resolve: (response: RelayResponse) => void
 }
@@ -134,6 +136,27 @@ export class RelayClient {
     return promise
   }
 
+  /**
+   * Ask for a stream. The BLOB frames that follow belong to `onBlob` and the
+   * request stays open until the response that ends them arrives — a packed tree
+   * is one request and many chunks, not one request per file.
+   */
+  requestStream(op: string, args: Record<string, unknown>, onBlob: (chunk: Buffer) => void): Promise<RelayResponse> {
+    if (this.closed) {
+      return Promise.resolve({ ok: false, error: { code: 'ECLOSED', message: 'relay is closed' } })
+    }
+    const id = this.nextId++
+    const promise = new Promise<RelayResponse>((resolve) => {
+      this.pending.set(id, { expectBlob: true, onBlob, resolve })
+    })
+
+    const send = async (): Promise<void> => {
+      await this.writeFrame(FRAME_REQUEST, id, Buffer.from(JSON.stringify({ op, ...args })))
+    }
+    this.writeQueue = this.writeQueue.then(send, send)
+    return promise
+  }
+
   close(): void {
     this.process.kill()
     this.die('relay closed')
@@ -208,6 +231,11 @@ export class RelayClient {
     if (!pending) return
 
     if (type === FRAME_BLOB) {
+      if (pending.onBlob) {
+        // A stream: the request stays open for the chunks still to come.
+        pending.onBlob(Buffer.from(payload))
+        return
+      }
       this.pending.delete(id)
       pending.resolve({ ok: true, data: pending.meta, blob: Buffer.from(payload) })
       return
@@ -224,7 +252,7 @@ export class RelayClient {
       return
     }
 
-    if (response.ok && pending.expectBlob) {
+    if (response.ok && pending.expectBlob && !pending.onBlob) {
       // The BLOB for this id follows; keep the request open until it arrives.
       pending.meta = response.data
       return

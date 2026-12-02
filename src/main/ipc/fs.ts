@@ -1,6 +1,8 @@
 import { constants as fsConstants, createReadStream, createWriteStream, promises as fs, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
+import { PassThrough } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
+import { createGunzip } from 'node:zlib'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { ipcMain, nativeImage, shell, type WebContents } from 'electron'
@@ -8,6 +10,21 @@ import { isArchivePath, splitArchivePath } from '@shared/archive'
 import { HIDE_MARKER } from '@shared/hide'
 import { imageMimeFor } from '@shared/image'
 import { readEntry } from '../entry'
+import {
+  copyCrossTree,
+  createLimiter,
+  CROSS_CONCURRENCY,
+  crossError,
+  endpointFor,
+  extractTarStream,
+  targetIsRelay,
+  type AskCrossConflict,
+  type CrossHooks,
+  type TransferEndpoint
+} from '../crossTransfer'
+import { planLocalCopy, streamLocalTree } from '../localPack'
+import { targetRegistry } from '../relay/registry'
+import { TarReader } from '../tar'
 import { startFind, type FindRun } from '../find'
 import { readImageSize } from '../imageSize'
 import { statusFor as gitStatusFor } from './git'
@@ -30,6 +47,7 @@ import type {
   DirSize,
   DiskUsage,
   FileContent,
+  FsError,
   FindOptions,
   FindOutcome,
   HideOutcome,
@@ -238,12 +256,32 @@ async function askConflict(
   from: string,
   to: string
 ): Promise<ConflictChoice> {
+  return askConflictWith(sender, transferId, control, kind, await conflictDetails(kind, from, to))
+}
+
+/**
+ * The same question with the two sides already read — a cross-target transfer
+ * asks its endpoints for the sizes and times rather than this machine's `fs`.
+ */
+async function askConflictWith(
+  sender: WebContents,
+  transferId: string,
+  control: TransferControl,
+  kind: ConflictKind,
+  details: {
+    source: string
+    target: string
+    sourceSize: number | null
+    sourceMtime: number | null
+    targetSize: number | null
+    targetMtime: number | null
+  }
+): Promise<ConflictChoice> {
   if (control.cancelled) return 'cancel'
   const decided = control.decisions[kind]
   if (decided) return decided
 
   const requestId = `c${++conflictSeq}`
-  const details = await conflictDetails(kind, from, to)
   return new Promise<ConflictChoice>((resolve) => {
     control.conflicts.set(requestId, { kind, resolve })
     if (!transferId || sender.isDestroyed()) {
@@ -452,6 +490,440 @@ async function deleteTree(
   if (stats.isFile()) {
     hooks.bytes(stats.size)
     hooks.fileDone()
+  }
+}
+
+/**
+ * Copy one source through the pack stream.
+/**
+ * Copy one source through the pack stream. The source's host tars and gzips the
+ * tree and streams it as one answer; the entries meet the destination here,
+ * which is where a taken name is still a question. Only used when the source is
+ * reached through a relay and the destination is this machine (`runCrossTransfer`
+ * decides): a local destination writes the stream straight down, so no file is
+ * a round trip.
+ */
+async function packInto(
+  transferId: string,
+  sourceTargetId: string,
+  sourcePath: string,
+  root: string,
+  base: string,
+  toEp: TransferEndpoint,
+  hooks: CrossHooks,
+  control: TransferControl,
+  ask: AskCrossConflict
+): Promise<CopyFailure[]> {
+  const packId = transferId || `pack-${Date.now()}`
+  const pass = new PassThrough()
+  const gunzip = createGunzip()
+  pass.pipe(gunzip)
+
+  const answering = targetRegistry
+    .requestStream(sourceTargetId, 'fs:pack', { path: sourcePath, root, id: packId }, (chunk) => {
+      pass.write(chunk)
+    })
+    .then((answer) => {
+      pass.end()
+      if (!answer.ok) {
+        const error = answer.error ?? { code: 'EUNKNOWN', message: 'The pack failed' }
+        throw Object.assign(new Error(error.message), { code: error.code })
+      }
+      return answer
+    })
+    .catch((error: unknown) => {
+      pass.destroy(error instanceof Error ? error : new Error(String(error)))
+      throw error
+    })
+  void answering.catch(() => undefined)
+
+  try {
+    await extractTarStream(
+      new TarReader(gunzip),
+      base,
+      toEp,
+      hooks,
+      control,
+      ask,
+      // The dialog names the file as it is on the source: the archive is rooted
+      // at the name the tree takes at the destination, and the rest of the name
+      // is the same path under the source.
+      (archiveName) => {
+        if (archiveName === root) return sourcePath
+        const inner = archiveName.startsWith(`${root}/`)
+          ? archiveName.slice(root.length + 1)
+          : archiveName
+        return path.posix.join(sourcePath, inner)
+      }
+    )
+
+    // The response that closes the stream names the entries the host could not
+    // read; they are this transfer's failures, reported like any other.
+    const answer = await answering
+    const data = (answer.data ?? {}) as { failed?: { path?: unknown; error?: unknown }[] }
+    const failures: CopyFailure[] = []
+    for (const entry of data.failed ?? []) {
+      if (typeof entry.path !== 'string' || entry.path === '') continue
+      const detail = (entry.error ?? {}) as { code?: unknown; message?: unknown }
+      failures.push({
+        path: entry.path,
+        error: {
+          code: typeof detail.code === 'string' ? detail.code : 'EUNKNOWN',
+          message: typeof detail.message === 'string' ? detail.message : 'Could not be read'
+        }
+      })
+    }
+    return failures
+  } finally {
+    // A stopped copy must not leave the host reading a stream nobody wants: the
+    // pipe is destroyed here and the pack is told to stop where it is.
+    if (control.cancelled) {
+      void targetRegistry
+        .request(sourceTargetId, 'fs:packCancel', { id: packId })
+        .catch(() => undefined)
+    }
+    pass.destroy()
+  }
+}
+
+/**
+ * A copy or move between two targets: a local pane and one on a host, or two
+ * hosts. Neither end sees the other's filesystem, so the app is the bridge — it
+ * reads the source in chunks through its own endpoint and writes them to the
+ * destination's, and the transfer's progress, collisions and take-backs are the
+ * same the same-host copy reports (`fs:transfer-progress`,
+ * `fs:transfer-conflict`, `fs:transfer-cancel`).
+ *
+ * A move here is a copy that then removes what it copied. It is the only
+ * meaning a move can have across two filesystems that have no rename between
+ * them, and the source is left alone for any entry that was skipped at a
+ * collision or failed — so nothing is lost to a question that was answered
+ * "skip" or to a link that broke.
+ */
+async function runCrossTransfer(
+  sender: WebContents,
+  transferId: string,
+  sourceTargetId: string,
+  sources: string[],
+  destTargetId: string,
+  destination: string,
+  baseDir: string,
+  move: boolean
+): Promise<Result<CopyOutcome | MoveOutcome>> {
+  if (typeof destination !== 'string' || destination.length === 0) {
+    return { ok: false, error: { code: 'EINVAL', message: 'No destination directory' } }
+  }
+  if (!Array.isArray(sources)) {
+    return { ok: false, error: { code: 'EINVAL', message: 'Invalid transfer arguments' } }
+  }
+  if (sources.some((source) => isArchivePath(source)) || isArchivePath(destination)) {
+    return {
+      ok: false,
+      error: {
+        code: 'ENOTSUP',
+        message: `${move ? 'Moving' : 'Copying'} into or out of an archive is not supported yet`
+      }
+    }
+  }
+
+  const valid = sources.filter(
+    (source): source is string => typeof source === 'string' && source.length > 0
+  )
+  if (valid.length === 0) {
+    return { ok: false, error: { code: 'EINVAL', message: 'Nothing to transfer' } }
+  }
+
+  const fromEp = endpointFor(sourceTargetId)
+  const toEp = endpointFor(destTargetId)
+
+  // The destination belongs to the destination pane, so a relative name is
+  // resolved there — the box is prefilled with that pane's path, and a typed
+  // `sub` means `<that pane>/sub`, not a path on the source's machine.
+  const base = typeof baseDir === 'string' && baseDir.length > 0 ? baseDir : '/'
+  const dest = toEp.resolve(base, destination)
+  const forceDirectory = /[/\\]$/.test(destination)
+
+  let destStats
+  try {
+    destStats = await toEp.lstat(dest)
+  } catch (error) {
+    return { ok: false, error: toFsError(error) }
+  }
+
+  const intoDirectory =
+    destStats?.kind === 'directory' || (destStats === null && (forceDirectory || valid.length > 1))
+
+  if (intoDirectory && destStats !== null && destStats.kind !== 'directory') {
+    return {
+      ok: false,
+      error: { code: 'ENOTDIR', message: `"${toEp.basename(dest)}" is not a directory` }
+    }
+  }
+  if (!intoDirectory && valid.length > 1) {
+    return {
+      ok: false,
+      error: {
+        code: 'ENOTDIR',
+        message: `${move ? 'Moving' : 'Copying'} several entries needs an existing destination directory`
+      }
+    }
+  }
+
+  // A folder the dialog named but that does not exist yet is made, so typing a
+  // fresh folder works instead of failing on a missing chain of parents.
+  if (intoDirectory && destStats === null) {
+    try {
+      await toEp.mkdir(dest, true)
+    } catch (error) {
+      return { ok: false, error: toFsError(error) }
+    }
+  }
+
+  const destDir = intoDirectory ? dest : toEp.dirname(dest)
+  const control = newTransferControl()
+  if (transferId) registerTransfer(sender.id, transferId, control)
+
+  let copiedBytes = 0
+  let totalBytes = 0
+  let filesDone = 0
+  let totalFiles = 0
+  let skippedCount = 0
+  let lastReport = 0
+  let sourceRoot = ''
+
+  /**
+   * The files being written now, oldest first. Several are in flight at once, so
+   * the File bar names the one that started first and shows its own bytes; the
+   * Total bar still counts every byte of every one.
+   */
+  const inFlight = new Map<string, { written: number; size: number }>()
+
+  const report = (force: boolean): void => {
+    if (!transferId || sender.isDestroyed()) return
+    const now = Date.now()
+    if (!force && now - lastReport < TRANSFER_REPORT_MS) return
+    lastReport = now
+    const lead = inFlight.entries().next()
+    const head = lead.done ? null : (lead.value as [string, { written: number; size: number }])
+    sender.send('fs:transfer-progress', {
+      id: transferId,
+      copied: copiedBytes,
+      total: totalBytes,
+      current: head ? copyCurrent(sourceRoot, head[0]) : control.current,
+      fileCopied: head ? head[1].written : 0,
+      fileTotal: head ? head[1].size : 0,
+      files: filesDone,
+      totalFiles
+    })
+  }
+
+  const hooks: CrossHooks = {
+    bytes: (target, count) => {
+      copiedBytes += count
+      const entry = inFlight.get(target)
+      if (entry) entry.written += count
+      report(false)
+    },
+    file: (target, size) => {
+      inFlight.set(target, { written: 0, size })
+      report(false)
+    },
+    fileDone: (target, copied) => {
+      inFlight.delete(target)
+      if (copied) filesDone += 1
+    },
+    skipped: () => {
+      skippedCount += 1
+    }
+  }
+
+  // A collision is a question only the dialog can answer, and it holds the one
+  // question slot a transfer has; several files in flight may all hit a taken
+  // name at once, so the asks go one after another rather than racing.
+  //
+  // `askConflictWith` checks the "…All" decisions, but the two `lstat`s below
+  // are the expensive half — one of them is a round trip when that end is a
+  // relay — so a decision already made is taken before any of that.
+  let askQueue: Promise<unknown> = Promise.resolve()
+  const ask: AskCrossConflict = (kind, from, to) => {
+    const decided = control.decisions[kind]
+    if (decided) return Promise.resolve(decided)
+    const question = askQueue.then(async () => {
+      const [source, target] = await Promise.all([
+        fromEp.lstat(from).catch(() => null),
+        toEp.lstat(to).catch(() => null)
+      ])
+      return askConflictWith(sender, transferId, control, kind, {
+        source: from,
+        target: to,
+        sourceSize: kind === 'file' ? (source?.size ?? null) : null,
+        sourceMtime: source?.mtimeMs ?? null,
+        targetSize: kind === 'file' ? (target?.size ?? null) : null,
+        targetMtime: target?.mtimeMs ?? null
+      })
+    })
+    askQueue = question.catch(() => undefined)
+    return question
+  }
+
+  const limiter = createLimiter(CROSS_CONCURRENCY)
+  /**
+   * A relayed source and a local destination is the case the pack stream exists
+   * for: the host can hand the tree over as one gzipped tar, and this machine
+   * writes it straight down, so no file costs a round trip. A remote destination
+   * keeps the walked copy, whose writes are what it pays for either way.
+   */
+  const usePack = targetIsRelay(sourceTargetId) && !targetIsRelay(destTargetId)
+  /**
+   * The mirror, for a tree going *to* a host: the local side is packed here and
+   * the host extracts it. Only a copy into a directory takes it — a single entry
+   * renamed needs an archive rooted at a name the source does not have, and the
+   * walked copy keeps that case. Without a tar on this machine, the walk is the
+   * fallback; nothing is lost but the speed.
+   */
+  const useUnpack =
+    !targetIsRelay(sourceTargetId) && targetIsRelay(destTargetId) && intoDirectory
+
+  try {
+    // The bar is determinate from the first chunk: the source is weighed on its
+    // own side before a byte is written.
+    for (const source of valid) {
+      if (control.cancelled) break
+      // The source's own side weighs the transfer: a local pane walks the tree
+      // here, a host's relay walks it there — one request, because a directory
+      // at a time over the link is a round trip at a time and a folder like
+      // `.vscode-server` holds tens of thousands of them.
+      const measured = await fromEp.measure(source, control)
+      totalBytes += measured.bytes
+      totalFiles += measured.files
+    }
+    report(true)
+
+    const done: string[] = []
+    const failed: CopyFailure[] = []
+    let archiveSeq = 0
+
+    for (const source of valid) {
+      if (control.cancelled) break
+      const to = intoDirectory ? toEp.join(dest, fromEp.basename(source)) : dest
+      control.current = fromEp.basename(source)
+      // The bar's names are relative to the copy's own root, which is the source
+      // for a walk and the destination entry for a packed tree.
+      sourceRoot = usePack || useUnpack ? to : source
+
+      const takenStats = await toEp.lstat(to).catch(() => null)
+      const existed = takenStats !== null
+      const beforeSkips = skippedCount
+      let copied = false
+      try {
+        if (useUnpack) {
+          // The tree is planned here, made as a tar as it is sent, and extracted
+          // there chunk by chunk: one stream, paced end to end. Every collision
+          // was answered before a byte left (`planLocalCopy`), because the
+          // stream cannot stop half way through a file to ask.
+          const root = fromEp.basename(source)
+          const plan = await planLocalCopy(source, root, dest, toEp, ask, control, () => {
+            hooks.skipped()
+          })
+          let unpacked: FsError[] = []
+          if (plan.include.length > 0) {
+            const sessionId = `${transferId || 'transfer'}:${archiveSeq++}`
+            await toEp.unpackBegin(sessionId, dest)
+            let ended = false
+            try {
+              await streamLocalTree(source, plan.include, toEp, dest, sessionId, control, hooks)
+              if (control.cancelled) throw abortError()
+              unpacked = await toEp.unpackEnd(sessionId)
+              ended = true
+            } finally {
+              // The host's extractor must not be left holding a pipe, whichever
+              // way this ended.
+              if (!ended) await toEp.unpackCancel(sessionId).catch(() => undefined)
+            }
+          }
+
+          for (const error of unpacked) failed.push({ path: source, error })
+          copied = plan.include.length > 0 && skippedCount === beforeSkips && unpacked.length === 0
+          if (copied) {
+            if (move) await fromEp.remove(source)
+            done.push(to)
+          }
+        } else if (usePack) {
+          // The archive roots the tree at the name it takes at the destination:
+          // its own basename for a copy into a directory, the new name for a
+          // single entry copied to one.
+          const root = intoDirectory ? fromEp.basename(source) : toEp.basename(dest)
+          const base = intoDirectory ? dest : toEp.dirname(dest)
+          const unpacked = await packInto(
+            transferId,
+            sourceTargetId,
+            source,
+            root,
+            base,
+            toEp,
+            hooks,
+            control,
+            ask
+          )
+          copied = skippedCount === beforeSkips && unpacked.length === 0
+          if (copied) {
+            if (move) await fromEp.remove(source)
+            done.push(to)
+          } else {
+            failed.push(...unpacked)
+          }
+        } else {
+          await copyCrossTree(fromEp, source, toEp, to, hooks, control, ask, limiter, undefined, takenStats)
+          // An entry that took part in a collision is not wholly copied — a folder
+          // that merged and skipped a child, say — so a move leaves it where it
+          // is rather than deleting what the other side does not have.
+          copied = skippedCount === beforeSkips
+          if (copied) {
+            // A move's source leaves only once its copy has landed whole; a
+            // failure here reports the entry as failed and leaves the copy in
+            // place, rather than pretending either half did not happen.
+            if (move) await fromEp.remove(source)
+            done.push(to)
+          }
+        }
+      } catch (error) {
+        if (control.cancelled || (error as NodeJS.ErrnoException).code === 'EABORTED') {
+          // A half-written destination is taken back unless it was already
+          // there — a merge is not ours to remove.
+          if (!existed && !copied) await toEp.remove(to).catch(() => {})
+          break
+        }
+        failed.push({ path: source, error: crossError(error) })
+      }
+    }
+
+    if (control.cancelled) {
+      return {
+        ok: false,
+        error: { code: 'EABORTED', message: move ? 'Move cancelled' : 'Copy cancelled' }
+      }
+    }
+    report(true)
+
+    if (move) {
+      return {
+        ok: true,
+        data: {
+          moved: done,
+          failed: failed as MoveFailure[],
+          destination: destDir,
+          skipped: skippedCount
+        }
+      }
+    }
+    return {
+      ok: true,
+      data: { copied: done, failed, destination: destDir, skipped: skippedCount }
+    }
+  } catch (error) {
+    return { ok: false, error: toFsError(error) }
+  } finally {
+    if (transferId) releaseTransfer(sender.id, transferId)
   }
 }
 
@@ -1817,6 +2289,69 @@ export function registerFsHandlers(): void {
         return { ok: false, error: toFsError(error) }
       } finally {
         if (transferId) releaseTransfer(sender.id, transferId)
+      }
+    }
+  )
+
+  /**
+   * A copy or move whose two ends are different targets. The renderer names the
+   * target on each side because a pane's own API is scoped to its host and
+   * cannot answer for the other; the app is the only thing that can see both.
+   */
+  ipcMain.handle(
+    'fs:cross-copy',
+    async (
+      event,
+      id: unknown,
+      sourceTarget: unknown,
+      sources: string[],
+      destTarget: unknown,
+      destination: string,
+      baseDir: string
+    ): Promise<Result<CopyOutcome>> => {
+      try {
+        const answer = await runCrossTransfer(
+          event.sender,
+          typeof id === 'string' ? id : '',
+          String(sourceTarget ?? ''),
+          Array.isArray(sources) ? sources : [],
+          String(destTarget ?? ''),
+          typeof destination === 'string' ? destination : '',
+          typeof baseDir === 'string' ? baseDir : '',
+          false
+        )
+        return answer as Result<CopyOutcome>
+      } catch (error) {
+        return { ok: false, error: toFsError(error) }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'fs:cross-move',
+    async (
+      event,
+      id: unknown,
+      sourceTarget: unknown,
+      sources: string[],
+      destTarget: unknown,
+      destination: string,
+      baseDir: string
+    ): Promise<Result<MoveOutcome>> => {
+      try {
+        const answer = await runCrossTransfer(
+          event.sender,
+          typeof id === 'string' ? id : '',
+          String(sourceTarget ?? ''),
+          Array.isArray(sources) ? sources : [],
+          String(destTarget ?? ''),
+          typeof destination === 'string' ? destination : '',
+          typeof baseDir === 'string' ? baseDir : '',
+          true
+        )
+        return answer as Result<MoveOutcome>
+      } catch (error) {
+        return { ok: false, error: toFsError(error) }
       }
     }
   )

@@ -36,7 +36,16 @@ src/main/windowState.ts  remembered window size/position/maximized flag
 src/main/ipc/fs.ts       IPC: fs:home, fs:list, fs:dir-size, fs:dir-size-cancel,
                          fs:read, fs:write, fs:read-image, fs:image-size, fs:open,
                          fs:open-external, fs:reveal, fs:hide-add, fs:hide-remove,
-                         fs:mkdir
+                         fs:mkdir, fs:cross-copy, fs:cross-move
+src/main/crossTransfer.ts  a copy between two targets, run by the app: each end as
+                         a TransferEndpoint (this machine's fs, or the relay's
+                         chunk ops), measure, tree copy/move, collisions, stop,
+                         and the extraction of a packed tree
+src/main/localPack.ts    the local half of a copy *into* a host: plan the tree
+                         against the destination manifest (asking every collision
+                         up front), then tar it and send it as one stream
+src/main/tar.ts          the tar reader a packed stream is consumed with: GNU
+                         headers, L/K long names, no PAX
 src/main/imageSize.ts    header-only image dimensions (PNG/JPEG+EXIF/GIF/BMP/ICO/WebP/SVG)
 src/main/entry.ts        the one directory-entry reader: lstat, a symlink followed for
                          kind/size/mode, owner/group; used by a listing and by find
@@ -165,8 +174,10 @@ src/renderer/src/components/ColumnDropMarker.vue  the arrow + line insertion poi
 src/renderer/src/components/ConnectLog.vue       a relay connect's operations, one per
                                                  line: finished steps checked, the
                                                  one under way bright
-src/renderer/src/composables/useWorkspace.ts   one tab: its two panes, its shell, cwd sync,
-                                               the first connect's step log
+src/renderer/src/composables/useWorkspace.ts   one tab: its two panes, each on its own
+                                               target (the tab's, or one re-pointed),
+                                               its shell, cwd sync, a connect's
+                                               step log per pane
 src/renderer/src/composables/useShell.ts       createShell(id): one shell session
                                                (own process, buffer, cwd, line model)
 src/renderer/src/composables/useDirectory.ts   per-pane navigation state + actions
@@ -315,14 +326,19 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **A connect says what it is actually doing, line by line.** `RelayProgress`
   reports each real operation — opening the ssh channel, checking the host's
   relay, uploading it (with the binary's size), starting it, checking the version
-  it answers — as a *step* sent when it starts. `useWorkspace.connectLog` collects
-  them (both panes report into one list, a repeat in a row is the same line) and
-  `App.vue` draws them with `ConnectLog.vue` over the pane bodies, under the
-  phase+fill bar, until both panes have their listing; the pane's own final
-  `Loading the home directory…` keeps the last connect step from looking stuck.
-  The target picker draws the same list for an `add`, because that is where a
-  newly added host's wait happens — the workspace then opens already connected.
-  Only ssh: `root@localhost` is up at once, so it stays an ordinary busy listing.
+  it answers — as a *step* sent when it starts. `useWorkspace.connectLog(side)`
+  collects them, one log per pane, a repeat in a row being the same line: a
+  connect is a pane's, since a pane may be re-pointed on its own. A tab opened on
+  a host brings both panes up on that one connection, so their logs hold the same
+  steps and `App.vue` draws one of them (`ConnectLog.vue`) across the whole pane
+  row, under the phase+fill bar, until both panes have their listing; a pane
+  re-pointed by Alt+H is the one pane's wait, and `FilePanel` draws its bar and
+  log **in that pane** — over the title and the empty body, where the gesture was
+  made. The pane's own final `Loading the home directory…` keeps the last connect
+  step from looking stuck. The target picker draws the same list for an `add`,
+  because that is where a newly added host's wait happens — the workspace then
+  opens already connected. Only ssh: `root@localhost` is up at once, so it stays
+  an ordinary busy listing.
 - **A remote relay is a daemon, not the ssh child.** `monda-relay --server` holds
   the ptys on a unix socket under the user's home; ssh launches `--connect`, a thin
   proxy to it, so a dropped channel leaves the shells running. The daemon is
@@ -861,9 +877,13 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   **two bars an orthodox copy dialog draws** (mc, Double Commander): a `File` bar
   for the file now being written (`fileCopied`/`fileTotal`, drawn only when there
   is more than one file and the mode is not a delete) and a `Total` bar for the
-  whole job (`copied`/`total`), each with its own percent, and below them the whole
-  job as `12 of 340 files · 1.2 GB of 4.0 GB`. Either bar slides while its size is
-  still unknown (`0`).
+  whole job (`copied`/`total`), each with its own percent. Each is a *readout*
+  rather than a bare strip, with its numbers inside it — the `File` bar `1.2 MB
+  of 4.0 MB`, the `Total` bar its file count at one end and its bytes at the
+  other (`12 of 340 files` … `1.2 GB of 4.0 GB`, kept apart rather than run into
+  one line) — so the line beneath the bars is not needed; either bar slides while
+  its size is still unknown (`0`). The bars are squared off (`rounded-xs`), not
+  pills.
 - **`fs.cp` cannot report progress, so main walks the tree itself**
   (`copyTree`/`deleteTree`/`measureCopy` in `ipc/fs.ts`): a copy recreates a link,
   streams a file (byte-counted from its `data`), and makes a folder, fills it and
@@ -900,6 +920,22 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   the per-entry failures ride back on `TransferOutcome`, and `TransferDialog`
   prints `N skipped` / `N failed` and the first failure's message beneath the bars,
   so nothing hides behind the dark backdrop the way the old pane notice did.
+- **The dialog is also the job's clock, and its clock is a bar.** A third bar
+  (`Time`) is filled by the share of the estimate that has gone —
+  `elapsed / (elapsed + eta)` — in the same accent the other bars fill with, and
+  carries the readings themselves: the elapsed time at its head, the pace at its
+  tail, both in the bright text that accent is paired with. The time left is the
+  row's own reading, **labelled** (`ETA 0:43`, not a bare number or a percentage:
+  a share of an estimate says little, and an unlabelled duration next to two
+  others is not self-evident). Before there is an estimate — the weighing
+  moment — and after the job is over, the row is absent and a plain `Elapsed
+  0:12 · 4.2 MB/s` line stands in its place. The speed is a short window of the
+  last few seconds (`RATE_WINDOW_MS`, samples on every report and tick), not the
+  lifetime average: that is what "the pace it is going now" means, and it keeps
+  the time bar from tracing the byte bar. The average is the fallback until the
+  window is wide enough (`RATE_MIN_SPAN_MS`) to mean anything. The tick is what
+  keeps the clock moving between progress reports, which arrive only when main
+  has something new to say.
 - **`Background` parks the dialog as a pill beside the window buttons**, and so
   does `Escape` (`TRANSFER_BACKGROUND_KEY`, `shared/transfer.ts` — the keys are
   spelled once and shown as chips on the buttons): `Escape` does *not* cancel, so a
@@ -909,10 +945,13 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   half-written entry. The dialog's card and the pill carry the same
   `view-transition-name`, and the swap runs in `withViewTransition`, so the browser
   flies the one box to the other — the `TitleBar`'s `tasks` slot is where the pill
-  lands. A pill is only an icon and a percent, so its tooltip carries what it
-  really is (`transferTooltip`): the phrase, `From:` the entry's own path for a
-  single one (the pane it was taken from when there are many), and `To:` the
-  resolved destination once main has answered (the named one before that).
+  lands. A pill is an icon, the entry's own name (or `N items` for a set) while
+  the job runs, the percent and a small meter — a percent with nothing to attach
+  it to says only that something is moving. Its tooltip carries the whole story
+  (`transferTooltip`): the phrase, `From:` the entry's own path for a single one
+  (the pane it was taken from when there are many), and `To:` the resolved
+  destination once main has answered (the named one before that) — each side
+  naming its host, since the two panes can be on different machines.
   Clicking a pill restores the dialog the same way — and so does the keyboard:
   `Ctrl+B` (`TRANSFER_PILLS_KEY`) jumps to the pills (the first takes focus), the
   arrows move between them and `Enter` restores the focused one, with `Escape`
@@ -921,6 +960,128 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   it only for as long as it took; a failure is the one thing that waits for Close.
 - **A transfer is the window's, not a pane's.** The task store is app-level, so a
   tab switch or a navigation in either pane does not take the progress with it.
+
+### Two panes, two hosts
+
+- **A pane's target is the pane's, not the tab's.** A workspace's `target`/`api`
+  are the tab's host — the shell's — and nothing may read them and assume they are
+  the pane's. `PaneController.api` is that pane's, and every local-only rule (the
+  media displays, audio, commit, hide) asks it: a local tab can hold a remote
+  pane, and the other way round.
+- **Alt+H (or the title bar's host chip) re-points a pane, and the pane is
+  rebuilt.** `Workspace.setPaneTarget` stops the pane's own `effectScope` — whose
+  `onScopeDispose` unwatches the directory and the work tree, cancels a find and
+  stops the size walks — and builds a fresh pane on the new target's API. Do not
+  "retarget" a live pane instead: its watchers and its git subscription are the
+  old connection's, and `useDirectory` captures its `api` at setup. `FilePanel` is
+  keyed by the pane's target id as well as its side so the old pane's view state
+  does not follow the new listing.
+- **The shell never moves.** `runInShell` is per side and refuses a file on
+  another host in the pane's notice; the panel → shell push only happens from a
+  pane whose target is the tab's, and a `cd` at the prompt moves that pane (the
+  active one when it is on the host, else the other). `Alt+O` across hosts is
+  refused for the same reason: a path only means a place on the host it is on.
+- **Each pane subscribes to its own connection's status.** A drop paints and
+  re-lists that pane only; the old workspace-wide subscription would have painted
+  a local pane's title for a remote pane's outage.
+- **`FilePanel` provides its own pane's `TargetApi`** to its subtree (the wall,
+  the models, the footer), because the app-wide provider is the *active pane's*:
+  the viewer, the find dialog and the status bar act where the keyboard is.
+
+### A copy between two hosts
+
+- **It is the app that walks it** (`runCrossTransfer`, `main/crossTransfer.ts`):
+  neither end sees the other's filesystem, so no host can be handed both paths.
+  The source is read through its own target and the destination written through
+  the other's, 4 MiB at a time. The door is `window.mc.fs.crossCopy`/`crossMove`,
+  never a pane's API: a target-scoped API can only speak for its own host.
+- **The source is weighed on its own side, in one request.** `fs:measure` walks
+  the tree on the host (`filepath.WalkDir`) and answers bytes and file count; the
+  app used to walk it over the link, a directory per round trip, which is a
+  `.vscode-server` measuring for half an hour. A local source measures itself.
+  The walk still counts what the copy writes: a link is a link and weighs
+  nothing, a special file is not copied.
+- **Several entries are in flight at once** (`CROSS_CONCURRENCY`, 8). Every file
+  is a round trip on the source's side, so a tree of small files is the link's
+  latency times the file count; eight at a time divides it by eight. A folder's
+  own work — collision, make, the two directory reads — takes a slot and gives it
+  back before its children run, so a deep tree cannot hold the pool while it
+  waits for itself. A folder waits for *every* child (`allSettled`) before it
+  reports, so a failure is never reported against a tree still being written.
+  The File bar names the oldest file in flight and shows its bytes; the Total bar
+  counts them all.
+- **The relay grew only what the transfers need** (`relay/transfer.go`,
+  `relay/pack.go`, `relay/unpack.go`): `fs:stat`, `fs:readdir` (a folder's
+  children *with* their metadata — one round trip per folder, not per entry),
+  `fs:measure`, `fs:manifest`, `fs:mkdirPath`, `fs:readChunk`, `fs:writeChunk`,
+  `fs:chmod`, `fs:symlink`, `fs:readlink`, `fs:removePath`, `fs:pack`,
+  `fs:packCancel`, `fs:unpackBegin`, `fs:unpackChunk`, `fs:unpackEnd`,
+  `fs:unpackCancel`. `fs:readdir` is not `fs:list`: a
+  listing also reads the work tree's git status and the disk meter, which a tree
+  walk must not pay for once per folder. `fs:readChunk` is a BLOB answer and
+  `fs:writeChunk` a BLOB request — both sets in `main/relay/client.ts` must name
+  them, or the bytes are silently not sent. `RELAY_VERSION` moves with the ops,
+  and `npm run build:relay` rebuilds the bundled binary.
+- **A relayed source and a local destination is one stream.** `fs:pack` has the
+  source's host tar and gzip the tree and answer it as a *stream* — many BLOB
+  frames, then the response that closes them (`RelayClient.requestStream`) — and
+  main writes the entries here (`TarReader`, `extractTarStream`), asking the same
+  per-name collision dialog and feeding the same progress. That is the case the
+  walk cannot win: one round trip per file becomes `compressed bytes / 1 MiB`.
+  - The archive is ours on both ends, so it is fixed: GNU tar (`L`/`K` for long
+    names, no PAX) inside gzip. Symlinks travel as symlinks; special files are
+    not packed. A folder whose merge is declined skips its whole subtree.
+  - `fs:pack` is the one *streaming* answer: the client keeps its pending open
+    across the BLOB frames (`Pending.onBlob`) and resolves on the response. Do
+    not fold it back into the one-blob path, and do not block the frame pump on
+    the consumer — the relay's ptys and watches share that connection.
+  - `fs:packCancel` is how a stopped transfer stops the host reading a stream
+    nobody wants. The chunks are buffered in a `PassThrough`, consumed at disk
+    speed; a flow-controlled window is not implemented (it would need acks), so
+    a very slow destination can hold the compressed stream in memory.
+  - The relay gathers the pipe's small writes into a full frame before sending,
+    so a tree is one frame per megabyte rather than one per gzip write.
+- **A local source and a relayed destination is the mirror.** The app walks the
+  local tree and makes the gzipped tar *as it sends it* (`streamLocalTree`: our
+  own tar writer, `createGzip`, and a sink that awaits each `fs:unpackChunk`),
+  while the host extracts the chunks as they land (`fs:unpackBegin` /
+  `fs:unpackChunk` / `fs:unpackEnd`). No archive is written on either side: the
+  host's extractor pulls a chunk, the sink sends it, and only then does the
+  packer read the next file — so the walk's progress *is* the transfer's, and a
+  slow destination pauses a fast source instead of filling a disk with a tar.
+  - The tar is ours on both ends too: GNU long names (`L`/`K`), modes, mtimes and
+    symlinks, gzip at **level 4** — about twice the speed of the default 6 for a
+    few per cent more bytes, which matters because each direction compresses on a
+    *different* machine (the local pack here, the relay's pack on the host). The
+    relay's extractor and `src/main/tar.ts` read the same format, so there is one,
+    not two.
+  - The session is keyed by the transfer id. `fs:unpackCancel` closes its pipe so
+    a stopped transfer stops extracting, and `stopUnpacksFor` gives up a
+    connection's sessions when the link goes.
+  - **A decided collision costs nothing.** `askConflictWith` checks the "…All"
+    decisions, but the two `lstat`s that feed its dialog are the expensive half —
+    one of them is a round trip when that end is a relay — so the transfer's `ask`
+    takes a decision *before* asking for the stats. Without that, an "Overwrite
+    All" answer still paid a round trip per entry.
+  - **A stream cannot stop to ask**, so every collision is settled first:
+    `fs:manifest` lists what is at `<base>/<name>` (one request) and
+    `planLocalCopy` asks about each name the source will land on, building the
+    include list. The `…All` answers are the same `TransferControl.decisions`, so
+    a merge is one question, not thousands.
+  - The extractor replaces and merges — the user already decided — and
+    `fs:unpackEnd` reports what it could not write. It refuses absolute names and
+    `..`, so a hostile archive cannot leave the folder it is unpacked into.
+  - A single entry copied to a *new name* (the F5/F6 rename case) keeps the
+    walked copy: the archive is rooted at the source's own basename.
+- **The collision, progress and stop machinery is the same one.** A cross
+  transfer registers its `TransferControl` under the task id, so the conflict
+  dialog, the two bars and `Ctrl+X` reach it; it is always cancellable, because
+  the app is in the loop rather than a relay answering in one piece.
+- **A cross-host move is copy-then-remove**, and an entry that hit a collision
+  (its skip count moved) is left on the source: a merge that left a child behind
+  did not put the whole folder on the other side. The destination pane's
+  directory is what a relative destination resolves against, since that is the
+  host the typed name has to mean something on.
 
 ### Archives
 

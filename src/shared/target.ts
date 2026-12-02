@@ -1,9 +1,10 @@
 import type { McGitApi, McFsApi, McPtyApi, RelayProgress, RelayStatus } from './api'
 
 /**
- * Where a workspace's files and shell live. A workspace is one connection: both
- * panes and the shell belong to the same target, so there is one filesystem in
- * play (see docs/design.md, "A workspace is a connection").
+ * Where a pane's files live. The tab is one connection — its shell and, by
+ * default, both panes are on `target` — but a pane can be pointed at another
+ * target, which is how a local folder and a host's are compared side by side
+ * (see docs/design.md, "The foreign pane").
  *
  * `local` runs in main as it always has. `root` and `ssh` run through the relay
  * (see "One protocol, three transports"); the relay is launched differently —
@@ -58,6 +59,15 @@ export interface TargetApi {
 export function targetLabel(target: Target): string {
   const port = target.port && target.port !== 22 ? `:${target.port}` : ''
   return `${target.user}@${target.host}${port}`
+}
+
+/**
+ * The short name a *pane's* host is drawn with, in the pane title. A local target
+ * is `local` rather than `user@localhost`: the machine the app is on is the one
+ * thing that needs no address.
+ */
+export function targetHostLabel(target: Target): string {
+  return target.kind === 'local' ? 'local' : targetLabel(target)
 }
 
 /** The default local target, filled in by main once it knows the user. */

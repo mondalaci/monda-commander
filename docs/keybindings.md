@@ -249,6 +249,18 @@ column of folders can be walked into the other pane one key at a time. The pane
 being browsed is not left; only the other one moves. It is midnight commander's
 PanelOtherCd, and mc running in the expanded terminal keeps its own,
 
+`Alt+H` points *this* pane at another host — the picker a new tab opens with,
+choosing that pane's target instead of the tab's — so a local folder and a host's
+can be compared side by side. The tab keeps its host and its shell. The pane's
+title bar draws its own host in a chip (clicking it is the same gesture), dimmed
+while that is the tab's host and bright when it is not. A pane on another host
+runs no commands: `Enter` on a runnable file there says so rather than typing its
+path into a shell on the wrong machine, `Alt+O` refuses the same way, and the
+panel ↔ shell `cd` sync keeps to the pane that shares the shell. `F5` and `F6`
+between two hosts still copy and move — the app carries the bytes across, with
+the same progress dialog, collision question and `Ctrl+X` stop — but a move there
+is a copy followed by the removal of what was copied,
+
 `Alt+.` switches the hide mode off and on — a `.mchide` file in a folder lists
 entries for it to leave out, and the mode is one remembered state for the whole
 app, so the gesture is the panes' rather than the shell's: in a real terminal

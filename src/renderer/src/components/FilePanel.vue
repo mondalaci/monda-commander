@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import type { PaneController, PaneEntry, ScrollAlign, SortKey } from '@renderer/composables/useDirectory'
 import { COLUMN_TYPES } from '@renderer/composables/useDirectory'
@@ -34,7 +34,7 @@ import {
   setPdfPage,
   stepPdfPage
 } from '@renderer/lib/pdf'
-import { injectTargetApi } from '@renderer/lib/targetContext'
+import { targetApiKey } from '@renderer/lib/targetContext'
 import type { PaneMenuRequest } from '@renderer/lib/paneMenu'
 import {
   dotStyle,
@@ -47,7 +47,9 @@ import {
 import FileIcon from '@renderer/components/FileIcon.vue'
 import FileViewer from '@renderer/components/FileViewer.vue'
 import ThumbnailGrid from '@renderer/components/ThumbnailGrid.vue'
+import ConnectLog from '@renderer/components/ConnectLog.vue'
 import DiskUsage from '@renderer/components/DiskUsage.vue'
+import { useConnectFill } from '@renderer/composables/useConnectFill'
 import ColumnAddButton from '@renderer/components/ColumnAddButton.vue'
 import ColumnDropMarker from '@renderer/components/ColumnDropMarker.vue'
 import HoldRing from '@renderer/components/HoldRing.vue'
@@ -58,6 +60,7 @@ import { archiveDisplay } from '@shared/archive'
 import { readableLocation } from '@shared/find'
 import { docFormatFor, type DocFormat } from '@shared/doc'
 import { HIDE_MODE_OFF_TOOLTIP, HIDE_MODE_TOOLTIP } from '@shared/hide'
+import { targetHostLabel, targetLabel, type Target } from '@shared/target'
 import { COMMIT_TOOLTIP } from '@shared/git'
 import { QUICK_CD_LEAVE_TOOLTIP, QUICK_CD_TOOLTIP } from '@shared/quickCd'
 import {
@@ -121,6 +124,24 @@ type PreviewState = 'idle' | 'probing' | 'loading' | 'ready' | 'failed'
 
 const props = defineProps<{
   controller: PaneController
+  /**
+   * The tab's host — the shell's. A pane is normally on it too; when it is not,
+   * this pane has been pointed elsewhere and its title says so, because the tab's
+   * own label can only speak for the shell.
+   */
+  tabTarget: Target
+  /**
+   * The steps this pane's connect has been through, when it is coming up on its
+   * own — a pane re-pointed at another host. The row-wide bar belongs to a tab
+   * opening, where both panes wait on the one connection.
+   */
+  connectSteps?: string[]
+  /**
+   * Whether both panes are coming up together on one connection, in which case
+   * the app draws a single bar and log across the row and this pane says nothing:
+   * its title would repeat the same step.
+   */
+  sharedConnect?: boolean
   active: boolean
   stage?: StageRequest | null
   /**
@@ -187,12 +208,58 @@ const emit = defineEmits<{
   (event: 'editor-close'): void
   /** The embedded editor's buffer, on its own debounce, for the live preview. */
   (event: 'editor-change', text: string): void
+  /**
+   * The title bar's host chip was clicked: the app asks which host this pane
+   * should show. Alt+H is the same gesture.
+   */
+  (event: 'change-host'): void
 }>()
 
 // The target this pane lives on, so a preview reads the file where it actually
 // is. Listing and operations go through the pane's own controller; these are the
-// few calls the view makes itself (a preview's bytes, a clip's length).
-const api = injectTargetApi()
+// few calls the view makes itself (a preview's bytes, a clip's length). Two panes
+// of one tab can be on different hosts, so this is the *pane's* API and never the
+// workspace's — and the pane provides it to its own subtree (the wall, a model, a
+// footer) for the same reason.
+const api = props.controller.api
+provide(
+  targetApiKey,
+  computed(() => props.controller.api)
+)
+
+/** The host this pane is on, in the title's own words. */
+const paneHost = computed(() => targetHostLabel(props.controller.api.target))
+
+/**
+ * Whether this pane is on another host than the tab's. The chip is drawn either
+ * way — it is the way to change it — but only a foreign pane's is bright: there
+ * the title's path alone no longer says which machine it belongs to.
+ */
+const paneForeign = computed(() => props.controller.api.target.id !== props.tabTarget.id)
+
+const hostTooltip = computed(() =>
+  [
+    `This pane: ${targetLabel(props.controller.api.target)}`,
+    `The tab's shell: ${targetLabel(props.tabTarget)}`,
+    '',
+    "Change this pane's host (Alt+H)"
+  ].join('\n')
+)
+
+/**
+ * Whether this pane draws its own connect. A tab opening brings both panes up on
+ * one connection and the app draws that wait once, across the row; a pane
+ * re-pointed on its own is the one pane's wait, and it is said here — in the
+ * pane the gesture was made in, over the listing that has nothing to show yet.
+ */
+const showsConnect = computed(
+  () => props.sharedConnect !== true && props.controller.state.connectPhase !== null
+)
+const connectBar = ref<HTMLElement | null>(null)
+useConnectFill(
+  () => (showsConnect.value ? props.controller.state.connectValue : null),
+  connectBar
+)
 
 /**
  * How full this pane's filesystem is, drawn in the title bar left of the hide
@@ -5697,6 +5764,35 @@ function onRenameBlur(): void {
         :class="active ? 'bg-accent text-fg-bright' : 'bg-surface text-fg-dim'"
       >
         <span class="flex min-w-0 flex-1 items-center text-ui-sm">
+          <!-- The pane's own host. It is the chip the pane is re-pointed by, and
+               the one mark that says a pane is on another machine than the tab:
+               the tab can only speak for its shell. Hidden in the two modes whose
+               title is a question rather than a place. -->
+          <button
+            v-if="!findMode && !quickCdMode"
+            type="button"
+            class="mr-2 flex h-5 max-w-[45%] shrink-0 items-center gap-1 rounded border px-1.5 transition-colors hover:bg-hover"
+            :class="paneForeign ? 'border-current' : 'border-border-subtle opacity-60 hover:opacity-100'"
+            :title="hostTooltip"
+            aria-label="Change this pane's host"
+            @click.stop="emit('change-host')"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3 w-3 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="1.7"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="12" cy="12" r="9" />
+              <path d="M3 12h18" />
+              <path d="M12 3c2.5 2.6 3.9 5.6 3.9 9s-1.4 6.4-3.9 9c-2.5-2.6-3.9-5.6-3.9-9S9.5 5.6 12 3z" />
+            </svg>
+            <span class="truncate">{{ paneHost }}</span>
+          </button>
           <!-- Find file's results are not a place, so the title names the search
                instead of a path: the mask, and the count or the word for how it
                ended. The chip's tooltip carries the root and the content. -->
@@ -7253,5 +7349,27 @@ function onRenameBlur(): void {
       :y="holdHint.y"
       :duration="HOLD_FILL_MS"
     />
+    <!-- This pane's own connect, when it is the only one coming up — the pane a
+         host change was made in. It covers the pane's title and body, which have
+         nothing to show yet, and leaves the moment the listing is there: the bar
+         says how far the relay has got, and the log says what it is doing. The
+         row-wide bar (in the app) is the tab-opening case, where both panes wait
+         on the one connection; `sharedConnect` is what keeps the step from being
+         drawn twice. `pointer-events-none` because this is a record, not a
+         control. -->
+    <div
+      v-if="showsConnect"
+      class="pointer-events-none absolute inset-0 z-30 flex flex-col overflow-hidden"
+    >
+      <div
+        ref="connectBar"
+        class="connect-title flex h-7 shrink-0 items-center border-b border-border-subtle bg-accent px-3 text-ui-sm text-fg-bright"
+      >
+        <span class="min-w-0 flex-1 truncate">{{ controller.state.connectPhase }}</span>
+      </div>
+      <div v-if="connectSteps && connectSteps.length > 0" class="min-h-0 flex-1 bg-bg px-4 py-3">
+        <ConnectLog :steps="connectSteps" />
+      </div>
+    </div>
   </section>
 </template>

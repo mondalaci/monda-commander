@@ -20,7 +20,7 @@ import (
 // operation to the protocol is what bumps it — and so is a change in what an
 // existing request takes or what its answer means, since a stale daemon answering
 // the old way would be taken as current.
-const relayVersion = 12
+const relayVersion = 19
 
 type HelloInfo struct {
 	Version      int    `json:"version"`
@@ -66,6 +66,7 @@ func main() {
 	serve(conn)
 	detachConn(conn)
 	stopAllWatches()
+	stopUnpacksFor(conn)
 	killAllPtys()
 }
 
@@ -103,7 +104,8 @@ func serve(conn *Conn) {
 
 		// A write carries its bytes as the next frame. Reading it here keeps the
 		// stream in order: the client sends the JSON and the BLOB back to back.
-		if req.Op == "fs:write" {
+		// `fs:writeChunk` is the same shape — one chunk of a cross-target copy.
+		if req.Op == "fs:write" || req.Op == "fs:writeChunk" || req.Op == "fs:unpackChunk" {
 			blobKind, blobID, blob, blobErr := conn.ReadFrame()
 			if blobErr != nil {
 				_ = conn.SendResponse(id, Response{Ok: false, Error: fsError("EINVAL", "missing file content")})
@@ -179,6 +181,92 @@ func handle(conn *Conn, req Request, id uint32) {
 
 	case "fs:write":
 		resolved, err := writeFile(req.Path, req.Blob)
+		respond(resolved, err)
+
+	case "fs:stat":
+		info, err := statPath(req.Path)
+		respond(info, err)
+
+	case "fs:readdir":
+		entries, err := readDirEntries(req.Path)
+		respond(entries, err)
+
+	case "fs:measure":
+		measured, err := measureTree(req.Path)
+		respond(measured, err)
+
+	case "fs:pack":
+		done := startPack(req.ID)
+		packTree(conn, req, id, done)
+		finishPack(req.ID)
+		return
+
+	case "fs:packCancel":
+		stopPack(req.ID)
+		respond(nil, nil)
+
+	case "fs:manifest":
+		entries, err := readManifest(req.Path)
+		respond(entries, err)
+
+	case "fs:unpackBegin":
+		respond(nil, beginUnpack(conn, req.ID, req.Destination))
+
+	case "fs:unpackChunk":
+		respond(nil, unpackChunk(req.ID, req.Blob))
+
+	case "fs:unpackEnd":
+		failures, err := endUnpack(req.ID)
+		if err != nil {
+			respond(nil, err)
+			return
+		}
+		respond(map[string]any{"failed": failures}, nil)
+
+	case "fs:unpackCancel":
+		cancelUnpack(req.ID)
+		respond(nil, nil)
+
+	case "fs:mkdirPath":
+		resolved, err := makeDirPath(req.Path, req.Recursive)
+		respond(resolved, err)
+
+	case "fs:readChunk":
+		data, err := readChunk(req.Path, req.Offset, req.Length)
+		if err != nil {
+			var fsErr *FsError
+			if !asFsError(err, &fsErr) {
+				fsErr = toFsError(err)
+			}
+			_ = conn.SendResponse(id, Response{Ok: false, Error: fsErr})
+			return
+		}
+		// A short answer is the end of the file, so the caller knows to stop
+		// asking without a second request for its size.
+		_ = conn.SendResponseWithBlob(
+			id,
+			Response{Ok: true, Data: map[string]any{"eof": len(data) < req.Length}},
+			data,
+		)
+
+	case "fs:writeChunk":
+		written, err := writeChunk(req.Path, req.Offset, req.Blob, req.Mode, req.Truncate)
+		respond(map[string]int64{"written": written}, err)
+
+	case "fs:chmod":
+		resolved, err := chmodPath(req.Path, req.Mode)
+		respond(resolved, err)
+
+	case "fs:symlink":
+		resolved, err := symlinkPath(req.Link, req.Path)
+		respond(resolved, err)
+
+	case "fs:readlink":
+		link, err := readlinkPath(req.Path)
+		respond(link, err)
+
+	case "fs:removePath":
+		resolved, err := removePath(req.Path)
 		respond(resolved, err)
 
 	case "fs:rename":

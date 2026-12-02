@@ -1104,14 +1104,34 @@ operations dialog "uses up to two progress bars", and Double Commander documents
 "two progress bars (for the currently processed file and the general)" — the
 current file's, which fills while the whole job barely moves, sitting above the
 whole job's. So the dialog carries the same pair: a `File` bar from `fileCopied`/
-`fileTotal` and a `Total` bar from `copied`/`total`, each with its own percentage,
-and beneath them the whole job as `12 of 340 files · 1.2 GB of 4.0 GB` — the count
-being what makes a transfer of many small files read as progress rather than as
-whatever single file is in flight. The `File` row is drawn only when there is more
+`fileTotal` and a `Total` bar from `copied`/`total`, each with its own percentage.
+Each is a *readout*, not a bare strip: its numbers are inside it — the `File` bar
+`1.2 MB of 4.0 MB`, the `Total` bar its count at one end and its bytes at the other
+(`12 of 340 files` … `1.2 GB of 4.0 GB`), kept apart rather than run into one
+line. The count is what makes a transfer of many small files read as progress
+rather than as whatever single file is in flight. The bars are squared off
+(`rounded-xs`) rather than pills, and the readings ride over the fill in the bright
+text its accent is paired with. The `File` row is drawn only when there is more
 than one file to tell apart and the operation is not a delete — a lone file's two
 bars would be the same bar twice, and a delete has no per-file byte progress at
 all (each unlink is one step), so it draws the `Total` bar alone. Either bar slides
 while its own size is still unknown.
+
+**The dialog is the job's clock too, and its clock is a bar.** A third bar
+(`Time`) is filled by the share of the estimate that has gone —
+`elapsed / (elapsed + eta)` — in the same accent the other bars fill with, and
+carries the readings on itself: the elapsed time at its head, the pace at its
+tail, both in the bright text the accent is paired with. The time left is the
+row's own reading, labelled (`ETA 0:43`): a bare duration beside two others is
+not self-evident, and a share of an estimate says little anyway. Before there is
+an estimate — the weighing moment — and after the job is over, the row is absent
+and a plain `Elapsed 0:12 · 4.2 MB/s` line stands in its place. The speed is a
+short window of the last few seconds rather than the lifetime average — that is
+what "the pace it is going now" means, and a lifetime average would make the
+`Time` bar trace the `Total` one exactly. The average is the fallback until the
+window is wide enough to mean anything; the half-second tick in `TransferDialog`
+is what keeps the clock moving between progress reports, and
+`TransferTask.startedAt`/`finishedAt` is the span it reads.
 
 **A name collision is a question, not a failure.** The app never clobbered
 silently, and still does not — but where it once reported `EEXIST` into the pane's
@@ -1164,12 +1184,14 @@ half-written entry back. The dialog's card and the pill carry the same
 `view-transition-name`, and the swap runs inside `withViewTransition`, so the
 browser flies the one box to the other while the rest of the window holds still;
 the pill lands in the `TitleBar`'s `tasks` slot, leftward of the window buttons.
-A pill is only an icon and a percent, so its tooltip is where the transfer's real
-subject is readable (`transferTooltip`): the phrase, then `From:` and `To:` — the
-entry's own path for a single one and the pane it was taken from when there are
-many, and the resolved destination once main has answered (the named one until
-then). Clicking a pill restores the dialog the same way — and so does the
-keyboard, because a pill nobody can reach without a pointer is a pill half the app
+A pill is an icon, the entry's own name (or `N items` for a set) while the job
+runs, the percent and a small meter: a percent with nothing to attach it to says
+only that something is moving. Its tooltip is where the whole subject is readable
+(`transferTooltip`): the phrase, then `From:` and `To:` — the entry's own path for
+a single one and the pane it was taken from when there are many, and the resolved
+destination once main has answered (the named one until then). Clicking a pill
+restores the dialog the same way — and so does the keyboard, because a pill nobody
+can reach without a pointer is a pill half the app
 has lost: `Ctrl+B` (`TRANSFER_PILLS_KEY`) jumps to them (the first takes focus),
 the arrows move between them and `Enter` restores the focused one, exactly as a
 click would, with `Escape` coming back to the panes. It is claimed with the panes'
@@ -3015,11 +3037,14 @@ A workspace is one tab and one `user@host`: its two panes and its shell all belo
 to the same connection, so there is only one filesystem in play. That is what lets
 the panel ↔ shell `cd` sync keep its simple rule — the shell's cwd is the pane's
 cwd because they are the same machine — and it is why the terminal opens on the
-workspace's host rather than being told a host per pane. The tab carries the
+workspace's host rather than being told a host per pane. A pane *may* be pointed
+elsewhere after the tab is open, and the shell never moves with it (see "The
+foreign pane, when the panes diverge"). The tab carries the
 `user@host`, so the panes need not: a pane's title stays a plain host path
 (`/home/laci/x`), the way a real ssh session tells you where you are from the
-prompt and the window, not from prefixing every path. A host is chosen when a
-workspace is opened; a terminal is not a way to change hosts, because a
+prompt and the window, not from prefixing every path — with the pane's own host
+chip beside it, which is dimmed while that host is the tab's. A host is chosen
+when a workspace is opened; a terminal is not a way to change hosts, because a
 workspace's shell is inherently on its workspace's host.
 
 ### One protocol, three transports
@@ -3168,9 +3193,20 @@ apart from a slow handshake. The log's last line is the home directory being rea
 so the step that was under way when the relay came up does not sit there looking
 unfinished, and the whole overlay leaves the moment both panes have their listing.
 
-A workspace is one connection, so its two panes come up together and each would
-report the same connect; `useWorkspace` owns the log, each pane reports its own
-steps into it, and a step repeated in a row is the same line rather than two.
+A tab opened on a host is one connection, so its two panes come up together and
+each would report the same connect. `useWorkspace` keeps a log **per pane**
+(`connectLog(side)`), each pane reporting its own steps into it, a step repeated in
+a row being the same line; while both panes are connecting on the one target,
+`App.vue` draws one of those logs across the whole pane row, because two identical
+lists side by side would say nothing a single one does not.
+
+A pane re-pointed on its own — Alt+H, or the host chip — is not that case: it is
+the one pane's wait, so its bar and log are drawn *in that pane* (`FilePanel`),
+over the title and the empty body, where the gesture was made; the row-wide
+overlay is only for a tab opening (`connectShared`). That is also the pane's own
+first connect, so `setPaneTarget` turns that pane's step tracking on for the
+length of its `init`, while the tab's log stays out of it.
+
 The same log is drawn in the target picker, because a host being *added* is
 connected there before its workspace exists — the picker is where that wait
 happens, and the workspace then opens already connected. (An already-connected
@@ -3384,13 +3420,117 @@ by the target as well as the path. The title still draws the readable path, as
 
 ### The foreign pane, when the panes diverge
 
-The model above keeps both panes on the workspace's host. A later step lets the
-other pane point elsewhere — local or remote — and the rules that keep it honest
-are: the foreign pane runs no commands, because the workspace's shell lives on the
-workspace's host and typing a local path into a remote prompt (or running a file
-from the wrong side) is the failure the shared connection exists to avoid; its
-title draws `user@host` in the path, since the tab can only speak for the
-workspace's host; the panel ↔ shell sync pushes only from the pane whose target
-matches the shell's; and a copy across the two targets proxies the bytes through
-the app rather than pretending the paths meet.
+A pane can be pointed at another target — `Alt+H`, or the host chip in its title
+bar — so a local folder and a host's sit side by side in one tab. The tab stays
+one connection: its shell lives on the tab's host, and the pane that shares that
+host is the one the panel ↔ shell sync speaks for. What keeps the two honest:
+
+- **The pane is rebuilt, not re-bound.** A pane's watchers, size walks, find run
+  and git subscription belong to the connection that answered them, so a
+  re-point retires the pane's whole effect scope — `useDirectory`'s
+  `onScopeDispose` already unwatches, cancels and stops everything — and builds a
+  new one on the new target's API (`Workspace.setPaneTarget`). The listing starts
+  at the new host's home; marks, the filter and the cursor were the old pane's
+  and go with it. `FilePanel` is keyed by the pane's target id as well as its
+  side, so its view state — the scroll, the wall's cells — is not carried onto a
+  listing it never showed.
+- **The foreign pane runs no commands.** `runInShell` is per side: a runnable file
+  on a pane that is not on the tab's host is refused in the pane's notice rather
+  than typed into a shell where the path means something else, or nothing.
+- **The panel → shell sync pushes only from the pane that shares the shell**, and
+  the shell's `cd` moves that pane — the active one when it is on the host,
+  otherwise the other. `Alt+O` is refused across hosts for the same reason: a path
+  is only a place on the host it belongs to.
+- **Everything the view asks for itself follows the pane, not the tab.** The
+  `TargetApi` a `FilePanel` provides to its subtree is the pane's, so its wall,
+  its models and its previews are answered by that pane's host; the app-wide
+  provider — the viewer, the find dialog, the status bar — is the *active pane's*,
+  since that is where the keyboard is.
+- **The two panes' connection states are separate.** Each pane subscribes to its
+  own target's `onStatus`, so a drop on one host paints that pane's bar and
+  re-lists that pane, nowhere else.
+- **A transfer between the two targets proxies its bytes through the app**
+  (below).
+
+The host chip is drawn on every pane — it is the way to change the host — dimmed
+while the pane is on the tab's host and bright when it is not, since then the
+title's path alone no longer says which machine it belongs to.
+
+### A copy between two hosts proxies its bytes
+
+Neither end sees the other's filesystem, so there is nothing to hand a path to.
+`runCrossTransfer` (`main/ipc/fs.ts`) reads the source through its own target and
+writes the destination through the other's, one 4 MiB chunk at a time
+(`main/crossTransfer.ts`). The same `fs:transfer-progress`,
+`fs:transfer-conflict` and `fs:transfer-cancel` carry it, so its dialog, its
+collision question and its stop are the ones a same-host transfer already uses —
+and a cross transfer is always cancellable, since the app is walking it rather
+than a relay answering in one piece.
+
+**Weighing is the source's own job, and one request.** `fs:measure` walks the
+tree on the host that holds it and answers its bytes and file count. Measuring
+across the link — a directory read per round trip — is the "Measuring…" that
+never ends: a `.vscode-server` is tens of thousands of directories. A local
+source measures itself with the same count the copy writes.
+
+**Several entries are in flight at once.** Every file is a round trip on the
+source's side, so a tree of small files costs the link's latency times the file
+count; `CROSS_CONCURRENCY` (8) divides that. A folder's own work — its
+collision, its make, its two directory reads — takes a slot and gives it back
+before its children run, so a deep tree never holds the pool while waiting for
+itself; and a folder waits for every child before it reports, so a failure is
+never announced against a tree that is still being written. The File bar names
+the oldest file in flight and draws its bytes; the Total bar counts every byte.
+
+**A relayed source and a local destination is one stream instead.** `fs:pack`
+has the source's host write the tree as a gzipped tar and answer with a *stream*
+— many BLOB frames, then the response that closes them — and main consumes it
+(`src/main/tar.ts`, `extractTarStream`) straight into the destination, asking the
+same per-name question and counting the same progress. One round trip per file
+becomes `compressed bytes / 1 MiB`, which is the case the walk cannot win. It is
+not used when the destination is remote: the writes are what that copy pays for
+either way, and the walked copy overlaps eight of them. The archive is ours on
+both ends, so it is fixed rather than negotiated — GNU tar inside gzip — and a
+folder whose merge is declined takes its whole subtree with it. A stopped
+transfer sends `fs:packCancel`, so the host does not keep reading a stream nobody
+wants.
+
+The relay gained exactly what such a walk needs (`relay/transfer.go`,
+`relay/pack.go`, `relay/unpack.go`): `fs:stat`, `fs:readdir` (a folder's children
+with their metadata in one answer, so a walk is one round trip per folder rather
+than one per entry), `fs:measure`, `fs:manifest`, `fs:mkdirPath`, `fs:readChunk`,
+`fs:writeChunk`, `fs:chmod`, `fs:symlink`, `fs:readlink`, `fs:removePath`,
+`fs:pack`, `fs:packCancel`, `fs:unpackBegin`, `fs:unpackChunk`, `fs:unpackEnd`
+and `fs:unpackCancel`. `RELAY_VERSION` moved
+with them, so a stale daemon is replaced before it is asked. The walk mirrors
+`copyTree`: a link is recreated as a link, a file is streamed and counted, a
+folder is made, filled and only then given its mode, a taken name is a question,
+and a stopped copy takes back the entry it was half through.
+
+**The other direction is the mirror.** A local tree going to a host is made into
+a gzipped tar *as it is sent* (`streamLocalTree`: a tar writer of our own,
+`createGzip`, and a sink that awaits each chunk) and the host extracts the chunks
+as they land (`fs:unpackBegin` / `fs:unpackChunk` / `fs:unpackEnd`). Neither side
+writes an archive: the extractor pulls a chunk, the sink sends it, and only then
+does the packer read the next file, so a slow destination paces a fast source and
+the walk's progress is the transfer's. A stream cannot stop to ask about a name
+it has already passed, so every collision is settled first: `fs:manifest` says
+what is at the destination root in one request and `planLocalCopy` asks about each
+name that will land on one, dropping the declined entries (and a declined
+folder's subtree) from the archive. The `…All` answers are the same
+`TransferControl.decisions`, so a merge is one question. The extractor replaces
+and merges — the decision was already made — and refuses absolute names and `..`.
+A single entry copied to a new name keeps the walked copy, because the archive is
+rooted at the source's own basename.
+
+A move across two hosts is a copy that then removes what it copied: no filesystem
+has a rename to the other machine. An entry that was skipped at a collision is
+not removed — a merge that left a child alone did not put the whole folder on the
+other side — so nothing is lost to a question answered "skip".
+
+The destination belongs to the destination pane: a relative name typed into the
+dialog resolves there, not on the source's machine. The door is
+`window.mc.fs.crossCopy`/`crossMove` rather than either pane's API, because a
+target-scoped API can only speak for its own host; main reaches both through the
+target registry.
 

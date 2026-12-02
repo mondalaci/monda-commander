@@ -97,6 +97,7 @@ func serveConnection(nc net.Conn) {
 	serve(conn)
 	detachConn(conn)
 	stopWatchesFor(conn)
+	stopUnpacksFor(conn)
 	_ = nc.Close()
 }
 

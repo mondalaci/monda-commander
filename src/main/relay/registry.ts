@@ -149,6 +149,31 @@ export class TargetRegistry {
     return this.connectionFor(target).request(op, args, blob)
   }
 
+  /**
+   * Ask a target's relay for a stream. The chunks are handed to `onChunk` as
+   * they arrive and the promise answers with the response that ends the stream.
+   */
+  async requestStream(
+    id: string,
+    op: string,
+    args: Record<string, unknown>,
+    onChunk: (chunk: Buffer) => void
+  ): Promise<{
+    ok: boolean
+    data?: unknown
+    error?: { code: string; message: string }
+  }> {
+    const target = this.targets.get(id)
+    if (!target) throw new Error(`Unknown target ${id}`)
+    if (target.kind === 'local') {
+      return {
+        ok: false,
+        error: { code: 'ELOCAL', message: 'The local target runs in main and has no relay' }
+      }
+    }
+    return this.connectionFor(target).requestStream(op, args, onChunk)
+  }
+
   closeAll(): void {
     for (const connection of this.connections.values()) connection.close()
     this.connections.clear()

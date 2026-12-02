@@ -106,6 +106,24 @@ const api: McApi = {
       baseDir: string
     ): Promise<Result<MoveOutcome>> =>
       ipcRenderer.invoke('fs:move', id, sources, destination, baseDir),
+    crossCopy: (
+      id: string,
+      sourceTarget: string,
+      sources: string[],
+      destTarget: string,
+      destination: string,
+      baseDir: string
+    ): Promise<Result<CopyOutcome>> =>
+      ipcRenderer.invoke('fs:cross-copy', id, sourceTarget, sources, destTarget, destination, baseDir),
+    crossMove: (
+      id: string,
+      sourceTarget: string,
+      sources: string[],
+      destTarget: string,
+      destination: string,
+      baseDir: string
+    ): Promise<Result<MoveOutcome>> =>
+      ipcRenderer.invoke('fs:cross-move', id, sourceTarget, sources, destTarget, destination, baseDir),
     cancelTransfer: (id: string) => ipcRenderer.send('fs:transfer-cancel', id),
     onTransferProgress: (handler: (event: TransferProgress) => void) => {
       const listener = (_event: IpcRendererEvent, payload: TransferProgress) => handler(payload)

@@ -34,6 +34,9 @@ export interface TransferTask {
    * named (the resolved one below once main has answered). */
   source: string
   destination: string
+  /** The host each end of the transfer lives on, for the tooltip's two paths. */
+  sourceHost: string | null
+  destHost: string | null
   resolvedDestination: string | null
   /** Bytes copied so far, and the total to copy (0 while still unknown). */
   copied: number
@@ -46,6 +49,9 @@ export interface TransferTask {
   totalFiles: number
   /** The entry now being written, or null before the first. */
   current: string | null
+  /** When the task was made and when it ended, for the elapsed time and the ETA. */
+  startedAt: number
+  finishedAt: number | null
   status: TransferStatus
   error: string | null
   /** Entries left alone at a collision, and entries that failed. */
@@ -73,6 +79,9 @@ export interface TransferInput {
   source: string
   destination: string
   cancellable: boolean
+  /** The hosts the two ends are on; only the tooltip reads them. */
+  sourceHost?: string
+  destHost?: string
 }
 
 /** The verb a transfer's state is spelled with, for the dialog and the pill. */
@@ -112,8 +121,11 @@ export function transferTooltip(task: TransferTask): string {
   const [first] = task.entries
   const from = task.entries.length === 1 && first ? first.path : task.source
   const to = task.resolvedDestination ?? task.destination
-  const lines = [transferPhrase(task), `From: ${from}`]
-  if (to) lines.push(`To: ${to}`)
+  const lines = [transferPhrase(task)]
+  // The two panes can be on different machines, where two paths alone would not
+  // say which is which — so each side names its host.
+  lines.push(`From: ${from}${task.sourceHost ? `  (${task.sourceHost})` : ''}`)
+  if (to) lines.push(`To: ${to}${task.destHost ? `  (${task.destHost})` : ''}`)
   lines.push('Click to show')
   return lines.join('\n')
 }
@@ -160,6 +172,8 @@ export function useTransfers(): Transfers {
       entries: input.entries,
       source: input.source,
       destination: input.destination,
+      sourceHost: input.sourceHost ?? null,
+      destHost: input.destHost ?? null,
       resolvedDestination: null,
       copied: 0,
       total: 0,
@@ -168,6 +182,8 @@ export function useTransfers(): Transfers {
       files: 0,
       totalFiles: 0,
       current: null,
+      startedAt: Date.now(),
+      finishedAt: null,
       status: 'running',
       error: null,
       skipped: 0,
@@ -215,6 +231,7 @@ export function useTransfers(): Transfers {
   ): void {
     if (task.status !== 'running') return
     task.status = status
+    task.finishedAt = Date.now()
     task.error = error
     task.failed = failed
     task.skipped = skipped

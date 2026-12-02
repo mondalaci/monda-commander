@@ -16,6 +16,17 @@ const percent = computed(() => {
 
 const indeterminate = computed(() => props.task.status === 'running' && props.task.total === 0)
 
+/**
+ * What the pill is about, in a word: the entry's own name for a single one, and
+ * how many there are for a set. The pill is a percent and a meter, and a percent
+ * with nothing to attach it to says only that something is moving.
+ */
+const identifier = computed(() => {
+  const entries = props.task.entries
+  const first = entries[0]
+  return entries.length === 1 && first ? first.name : `${entries.length} items`
+})
+
 /** The hover text, with the keyboard door named so a pill is reachable without a pointer. */
 const title = computed(
   () => `${transferTooltip(props.task)}\n${TRANSFER_PILLS_LABEL} — move between tasks`
@@ -55,14 +66,12 @@ const title = computed(
       </template>
     </svg>
 
-    <span class="max-w-24 truncate">
-      {{
-        task.status === 'running' && !task.stopRequested
-          ? task.total > 0
-            ? `${percent}%`
-            : '…'
-          : transferPhrase(task)
-      }}
+    <template v-if="task.status === 'running' && !task.stopRequested">
+      <span class="max-w-24 min-w-0 truncate">{{ identifier }}</span>
+      <span class="shrink-0 tabular-nums">{{ task.total > 0 ? `${percent}%` : '…' }}</span>
+    </template>
+    <span v-else class="max-w-24 truncate">
+      {{ transferPhrase(task) }}
     </span>
 
     <span class="relative h-1 w-10 shrink-0 overflow-hidden rounded-full bg-bg">

@@ -2,9 +2,10 @@
 /**
  * The operations a relay's connect has gone through, one per line: the finished
  * steps checked in green and the one under way marked in the accent and bright.
- * The log itself belongs to whoever is waiting — `useWorkspace` while a pane row
- * comes up, the target picker while a new host is added — and both draw it the
- * same way, so a step reads the same wherever the wait is happening.
+ * The log itself belongs to whoever is waiting — `useWorkspace`'s per-pane log
+ * while a pane comes up (drawn across the row for a tab opening, in the pane for
+ * a host change), the target picker while a new host is added — and all draw it
+ * the same way, so a step reads the same wherever the wait is happening.
  */
 defineProps<{
   /** The operations, in the order they started; the last is the one under way. */

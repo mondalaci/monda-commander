@@ -36,7 +36,7 @@ import type { PaneMenuChoice, PaneMenuItem, PaneMenuRequest } from '@renderer/li
 import { commitBranchLabel, commitEntries, defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
 import { archiveDisplay, isArchivePath, splitArchivePath } from '@shared/archive'
 import { docFormatFor, docParentDir } from '@shared/doc'
-import { targetLabel, type Target } from '@shared/target'
+import { targetHostLabel, targetLabel, type Target } from '@shared/target'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import type { McGitApi } from '@shared/api'
 import { HIDE_MARKER } from '@shared/hide'
@@ -122,11 +122,14 @@ function releaseWorkspace(workspace: Workspace): void {
 const activeWorkspace = computed(() => workspaces.value[activeIndex.value] ?? workspaces.value[0]!)
 
 // The components that call the bridge themselves — the viewer, a preview, the
-// hide gesture — take the active workspace's target from here rather than from
-// the pane, so a remote tab does not read a remote path on the local disk.
+// hide gesture — take the *active pane's* target from here rather than the
+// workspace's: the two panes can be on different hosts, and a file read for the
+// pane under the keyboard has to be read from that pane's machine. A FilePanel
+// provides its own pane's API over this for its subtree, so anything drawn
+// inside a pane — its wall, a model, a footer — is answered by that pane's host.
 provide(
   targetApiKey,
-  computed(() => activeWorkspace.value.api)
+  computed(() => activePane.value.api)
 )
 
 /**
@@ -143,31 +146,56 @@ const activeSide = computed(() => activeWorkspace.value.activeSide.value)
 const columnsSwapped = computed(() => activeWorkspace.value.columnsSwapped.value)
 const activePane = computed(() => activeWorkspace.value.activePane.value)
 const inactivePane = computed(() => activeWorkspace.value.inactivePane.value)
+/**
+ * Each pane's host, as the pane's own — the tab's label speaks for the shell, so
+ * a pane that has been pointed elsewhere has to name its own. These are what the
+ * FilePanel keys carry: a re-pointed pane is a new pane, and its view state (its
+ * scroll, its wall's cells) belongs to the listing it was showing.
+ */
+const leftPaneTarget = computed(() => activeWorkspace.value.paneTarget('left'))
+const rightPaneTarget = computed(() => activeWorkspace.value.paneTarget('right'))
 const activePanePath = computed(() => activeWorkspace.value.activePanePath.value)
 const terminalExpanded = computed(() => activeWorkspace.value.terminalExpanded.value)
 const terminalFocused = computed(() => activeWorkspace.value.terminalFocused.value)
 
 /**
- * The active workspace's relay connect, read from its panes. A workspace is one
- * connection, so its two panes come up together and each would otherwise title
- * itself with the same stage; while they do, the two titles are drawn as one bar
- * across the whole pane row instead (the overlay in the template). `null` once the
- * relay is up, when the panes' titles are worth reading again.
+ * The active workspace's relay connect, read from its panes. A tab opened on a
+ * host brings both panes up on that one connection, so their two titles would
+ * repeat the same stage; while they do, the two titles are drawn as one bar
+ * across the whole pane row instead (the overlay in the template). `null` once
+ * the relay is up, and null too when only one pane is connecting — a pane
+ * re-pointed on its own waits in its own box, where the gesture was made.
  */
-const connectPhase = computed(
-  () => left.value.state.connectPhase ?? right.value.state.connectPhase
+const connectShared = computed(
+  () =>
+    left.value.state.connectPhase !== null &&
+    right.value.state.connectPhase !== null &&
+    leftPaneTarget.value.id === rightPaneTarget.value.id
 )
-const connectStage = computed(
-  () => left.value.state.connectValue ?? right.value.state.connectValue
+const connectPhase = computed(() =>
+  connectShared.value ? (left.value.state.connectPhase ?? right.value.state.connectPhase) : null
+)
+const connectStage = computed(() =>
+  connectShared.value ? (left.value.state.connectValue ?? right.value.state.connectValue) : null
 )
 
 /**
- * The operations the connect has gone through so far, in order, from the
- * workspace — the same sequence the bar's label names, kept as a log so the
- * pane row can show what was done and what is being done rather than only the
- * latest step. Empty once both panes have their listing.
+ * The operations a *shared* connect has gone through so far, in order — the one
+ * overlay that covers both panes, and only while both of them are coming up on
+ * the tab's one connection. A pane connecting on its own has its log drawn in
+ * itself (`FilePanel`), so nothing here may show it: an unaffected pane must not
+ * be covered by the other's wait.
  */
-const connectSteps = computed(() => activeWorkspace.value.connectLog.value)
+const connectSteps = computed(() => {
+  if (!connectShared.value) return []
+  const leftSteps = activeWorkspace.value.connectLog('left').value
+  const rightSteps = activeWorkspace.value.connectLog('right').value
+  return leftSteps.length >= rightSteps.length ? leftSteps : rightSteps
+})
+
+/** Each pane's own connect log, for the pane that is connecting on its own. */
+const leftConnectSteps = computed(() => activeWorkspace.value.connectLog('left').value)
+const rightConnectSteps = computed(() => activeWorkspace.value.connectLog('right').value)
 
 /**
  * The single bar is painted straight onto its element by `useConnectFill`, so a
@@ -302,11 +330,16 @@ const {
 
 /**
  * Whether a transfer's stop is offered. Only a local copy can be interrupted
- * mid-chunk; a relay answers its copy in one piece, so the option is left off
- * there rather than shown doing nothing.
+ * mid-chunk, because a relay answers its own copy in one piece — but a transfer
+ * between two targets is walked by the app itself, so it can always be stopped.
  */
-function transferCancellable(): boolean {
-  return activeWorkspace.value.target.kind === 'local'
+function transferCancellable(pane: PaneController = activePane.value): boolean {
+  return pane.api.target.kind === 'local'
+}
+
+/** Whether a transfer's two ends are different hosts, and so needs the bridge. */
+function crossHost(source: PaneController, target: PaneController): boolean {
+  return source.api.target.id !== target.api.target.id
 }
 
 /**
@@ -478,7 +511,7 @@ const stageTarget = computed(() => {
     target &&
     target.kind !== 'image' &&
     target.kind !== 'doc' &&
-    activeWorkspace.value.target.kind !== 'local'
+    (side === 'left' ? left.value : right.value).api.target.kind !== 'local'
   ) {
     return null
   }
@@ -621,7 +654,7 @@ function activateRow(side: PanelSide, again: boolean, force = false): void {
   // status bar. A remote target has no stream to play, so there the row opens
   // the way an ordinary file always did.
   if (target.kind === 'audio') {
-    if (activeWorkspace.value.target.kind !== 'local') {
+    if (pane.api.target.kind !== 'local') {
       void pane.activate()
       return
     }
@@ -1040,6 +1073,18 @@ function closeDirectory(dir: string): string {
 }
 
 /**
+ * The command line is the tab's shell, on the tab's host. A path — or a name —
+ * from a pane pointed elsewhere would be typed into a shell where it means
+ * another file or nothing, so the paste is refused in that pane's notice instead.
+ */
+function foreignPaneRefusesPaste(): boolean {
+  const pane = activePane.value
+  if (pane.api.target.id === activeWorkspace.value.target.id) return false
+  pane.state.error = `The command line is on ${targetHostLabel(activeWorkspace.value.target)} — this pane is on ${targetHostLabel(pane.api.target)}`
+  return true
+}
+
+/**
  * Alt+Enter puts the entry under the cursor on the command line, followed by a
  * space, and Alt+A the directory holding it, closed with a separator. Both are
  * typed into the shell's own line (the collapsed strip), exactly as if the user
@@ -1061,6 +1106,7 @@ function pasteEntryName(): void {
   // The terminal is disabled inside an archive, so there is no command line to
   // paste onto.
   if (archiveMode.value) return
+  if (foreignPaneRefusesPaste()) return
   // The quick cd rows are bookmarks, not the listing's entries; pasting one would
   // put a directory's path where a name is meant.
   if (activePane.value.state.quickCd) return
@@ -1071,6 +1117,7 @@ function pasteEntryName(): void {
 
 function pasteEntryPath(): void {
   if (archiveMode.value) return
+  if (foreignPaneRefusesPaste()) return
   if (activePane.value.state.quickCd) return
   const entry = activePane.value.current()
   if (!entry || entry.isParent) return
@@ -1136,6 +1183,14 @@ function revealInOtherPane(): void {
   const pane = activePane.value
   const entry = pane.current()
   if (!entry) return
+  // A path is only a place on the host it belongs to. With the other pane on a
+  // different machine, `cd`ing it to this path would land it in whatever happens
+  // to sit at that address there — or nowhere — so the gesture says why it
+  // cannot, and the cursor does not step on.
+  if (pane.api.target.id !== inactivePane.value.api.target.id) {
+    pane.state.error = `The other pane is on ${targetHostLabel(inactivePane.value.api.target)} — this path is ${targetHostLabel(pane.api.target)}'s`
+    return
+  }
   // A find result's folder is the listing it came from, not the search's root.
   const target =
     entry.kind === 'directory'
@@ -1275,7 +1330,7 @@ function onPickerKey(event: KeyboardEvent): void {
     if (pickerConnecting.value) return
     const choice = pickerFiltered.value[pickerIndex.value]
     if (choice) {
-      void createWorkspaceFor(choice)
+      void chooseTarget(choice)
     } else if (pickerParsed.value) {
       // Nothing in the list matches what was typed, so the field is the way to a
       // host that is not saved yet: connect, and add it only if it answers.
@@ -1284,7 +1339,16 @@ function onPickerKey(event: KeyboardEvent): void {
   }
 }
 
-async function openTargetPicker(): Promise<void> {
+/** The picker is choosing a new tab's host, or re-pointing one of this tab's. */
+const pickerScope = ref<'workspace' | 'pane'>('workspace')
+const pickerSide = ref<PanelSide>('right')
+
+async function openTargetPicker(
+  scope: 'workspace' | 'pane' = 'workspace',
+  side: PanelSide = 'right'
+): Promise<void> {
+  pickerScope.value = scope
+  pickerSide.value = side
   targetError.value = ''
   pickerQuery.value = ''
   pickerIndex.value = 0
@@ -1297,6 +1361,37 @@ async function openTargetPicker(): Promise<void> {
   await nextTick()
   pickerInput.value?.focus()
 }
+
+/**
+ * The picker's choice. A workspace's is a new tab on that host; a pane's is the
+ * same pane re-pointed, so the two can be compared side by side — a local folder
+ * on one side and a host's on the other.
+ */
+async function chooseTarget(target: Target): Promise<void> {
+  if (pickerScope.value === 'pane') {
+    const side = pickerSide.value
+    // A re-pointed pane is a new pane: its listing, its cursor and whatever the
+    // old one was showing go with it. An in-pane editor on that side would go
+    // too, so a dirty buffer keeps the host until it is saved or discarded.
+    if (docEdit.value !== null && docEdit.value.side === side) {
+      if (docEditPanel()?.editorIsDirty()) return
+      dismissDocEdit()
+    }
+    targetPickerOpen.value = false
+    exitStage()
+    await activeWorkspace.value.setPaneTarget(side, target)
+    await nextTick(() => focusPanes())
+    return
+  }
+  await createWorkspaceFor(target)
+}
+
+/** What the picker is for, said in its own heading. */
+const pickerTitle = computed(() =>
+  pickerScope.value === 'pane'
+    ? `Host for the ${pickerSide.value} pane`
+    : 'New workspace'
+)
 
 /**
  * Connect to the target the search field spells and, only if the relay answers,
@@ -1319,7 +1414,7 @@ async function submitTypedTarget(): Promise<void> {
   })
   try {
     const target = await window.mc.targets.add(parsed)
-    await createWorkspaceFor(target)
+    await chooseTarget(target)
   } catch (error) {
     targetError.value = errorText(error)
   } finally {
@@ -1487,10 +1582,10 @@ async function openViewer(
   // while this one is in flight. The token keeps a stale read from opening the
   // viewer over a newer request.
   const request = (viewerRequest += 1)
-  // The workspace's target is taken once, so the file and the baseline it is
-  // diffed against are read from the same host even if the active tab changes
+  // The pane's own target is taken once, so the file and the baseline it is
+  // diffed against are read from the same host even if the pane is re-pointed
   // while the reads are in flight.
-  const api = activeWorkspace.value.api
+  const api = pane.api
 
   const result = await api.fs.read(target)
   if (request !== viewerRequest) return
@@ -1704,7 +1799,8 @@ async function confirmDelete(): Promise<void> {
     entries: targets,
     source: pane.state.path,
     destination: '',
-    cancellable: transferCancellable()
+    cancellable: transferCancellable(),
+    sourceHost: targetHostLabel(pane.api.target)
   })
 
   try {
@@ -1746,6 +1842,9 @@ function transferPanes(
   target: PaneController,
   destination: string
 ): PaneController[] {
+  // Another host's directory can never be inside this pane's, so a cross-target
+  // copy adds its entries only where it wrote them.
+  if (crossHost(source, target)) return [target]
   return destination.startsWith('/') ? [target] : [source, target]
 }
 
@@ -1756,6 +1855,8 @@ async function confirmCopy(destination: string): Promise<void> {
   copyJob.value = null
   if (job === null) return
 
+  const cross = crossHost(source, target)
+
   // The dialog is replaced by the transfer's own progress dialog, which is the
   // same job continued rather than a new one: a large copy has to be watchable,
   // and one that should not block the window is parked in the title bar rather
@@ -1765,15 +1866,19 @@ async function confirmCopy(destination: string): Promise<void> {
     entries: job.entries,
     source: job.source,
     destination,
-    cancellable: transferCancellable()
+    cancellable: cross || transferCancellable(source),
+    sourceHost: targetHostLabel(source.api.target),
+    destHost: targetHostLabel(target.api.target)
   })
 
   const panes = transferPanes(source, target, destination)
   for (const pane of panes) pane.beginSelfChange()
   try {
-    // The handler resolves a relative destination against the source pane, so
-    // the resolved directory is what a pane showing it must be compared against.
-    const outcome = await source.copyEntries(destination, task.id)
+    // The handler resolves a relative destination against the destination pane
+    // when the two are on different hosts (the path must mean something there),
+    // and against the source pane otherwise; either way the resolved directory is
+    // what a pane showing it must be compared against.
+    const outcome = await source.copyEntries(destination, task.id, target)
     if (outcome.destination) task.resolvedDestination = outcome.destination
     if (outcome.destination && target.state.path === outcome.destination) await target.refresh()
     // A finished copy is `done` even if a stop was asked for a moment too late;
@@ -1812,18 +1917,22 @@ async function confirmMove(destination: string): Promise<void> {
   moveJob.value = null
   if (job === null) return
 
+  const cross = crossHost(source, target)
+
   const task = createTransfer({
     mode: 'move',
     entries: job.entries,
     source: job.source,
     destination,
-    cancellable: transferCancellable()
+    cancellable: cross || transferCancellable(source),
+    sourceHost: targetHostLabel(source.api.target),
+    destHost: targetHostLabel(target.api.target)
   })
 
   const panes = transferPanes(source, target, destination)
   for (const pane of panes) pane.beginSelfChange()
   try {
-    const outcome = await source.moveEntries(destination, task.id)
+    const outcome = await source.moveEntries(destination, task.id, target)
     if (outcome.destination) task.resolvedDestination = outcome.destination
     if (outcome.destination && target.state.path === outcome.destination) await target.refresh()
     // A finished move is `done` even if a stop was asked for a moment too late.
@@ -1958,12 +2067,12 @@ function requestCommit(): void {
     pane.state.error = 'Not a git repository'
     return
   }
-  if (activeWorkspace.value.target.kind !== 'local') {
+  if (pane.api.target.kind !== 'local') {
     pane.state.error = 'Committing is done on the local machine only'
     return
   }
 
-  const git = activeWorkspace.value.api.git
+  const git = pane.api.git
   commitError.value = null
   commitJob.value = {
     pane,
@@ -2140,7 +2249,7 @@ async function relistForHideChange(pane: PaneController): Promise<void> {
  */
 async function hideEntries(pane: PaneController, entries: PaneEntry[]): Promise<void> {
   if (entries.length === 0) return
-  const result = await activeWorkspace.value.api.fs.hideAdd(
+  const result = await pane.api.fs.hideAdd(
     pane.state.path,
     entries.map((entry) => entry.name)
   )
@@ -2177,7 +2286,7 @@ async function hideEntries(pane: PaneController, entries: PaneEntry[]): Promise<
  */
 async function unhideEntries(pane: PaneController, entries: PaneEntry[]): Promise<void> {
   if (entries.length === 0) return
-  const result = await activeWorkspace.value.api.fs.hideRemove(
+  const result = await pane.api.fs.hideRemove(
     pane.state.path,
     entries.map((entry) => entry.name)
   )
@@ -3354,6 +3463,24 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
+  // Alt+H points *this* pane at another host, which is what makes two hosts
+  // comparable side by side: the pane is re-pointed and everything about it —
+  // its listing, its git, its previews — starts coming from there. The tab and
+  // its shell stay where they were. It is the panes' own gesture, claimed here
+  // below the expanded terminal, so a real terminal keeps its Alt+H.
+  const isHostPicker =
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.code === 'KeyH'
+
+  if (isHostPicker) {
+    consume(event)
+    void openTargetPicker('pane', activeSide.value)
+    return
+  }
+
   // Ctrl+G commits the work tree the pane is in — stage everything, commit it,
   // and push if the dialog is told to. It is the panes' own gesture (the work
   // tree is the pane's own location) and is claimed here, below the expanded
@@ -3703,7 +3830,7 @@ onBeforeUnmount(() => {
         class="w-96 rounded-lg border border-border bg-surface p-3 text-ui-sm shadow-xl"
         @keydown="onPickerKey"
       >
-        <div class="mb-2 text-fg-bright">New workspace</div>
+        <div class="mb-2 text-fg-bright">{{ pickerTitle }}</div>
         <input
           ref="pickerInput"
           v-model="pickerQuery"
@@ -3721,7 +3848,7 @@ onBeforeUnmount(() => {
             class="flex items-center justify-between rounded px-2 py-1 text-left outline-none"
             :class="index === pickerIndex ? 'bg-accent text-fg-bright' : 'text-fg hover:bg-hover'"
             @mouseenter="pickerIndex = index"
-            @click="createWorkspaceFor(choice)"
+            @click="chooseTarget(choice)"
           >
             <span class="truncate">{{ targetLabel(choice) }}</span>
             <span
@@ -3770,9 +3897,12 @@ onBeforeUnmount(() => {
         :class="terminalExpanded ? 'grow-0' : 'grow'"
       >
         <FilePanel
-          :key="`${activeWorkspace.id}:left`"
+          :key="`${activeWorkspace.id}:left:${leftPaneTarget.id}`"
           ref="leftPanel"
           :controller="left"
+          :tab-target="activeWorkspace.target"
+          :connect-steps="leftConnectSteps"
+          :shared-connect="connectShared"
           :active="activeSide === 'left'"
           :stage="stageSide === 'left' ? stageRequest : null"
           :displaying="stageSide === 'left'"
@@ -3792,6 +3922,7 @@ onBeforeUnmount(() => {
           @stage-off="leaveDisplay()"
           @context-menu="openPaneMenu('left', $event)"
           @commit="requestCommitFrom('left')"
+          @change-host="openTargetPicker('pane', 'left')"
           @doc-link="followDocLink"
           @editor-close="closeDocEdit"
           @editor-change="onDocEditChange('left', $event)"
@@ -3840,9 +3971,12 @@ onBeforeUnmount(() => {
           </button>
         </div>
         <FilePanel
-          :key="`${activeWorkspace.id}:right`"
+          :key="`${activeWorkspace.id}:right:${rightPaneTarget.id}`"
           ref="rightPanel"
           :controller="right"
+          :tab-target="activeWorkspace.target"
+          :connect-steps="rightConnectSteps"
+          :shared-connect="connectShared"
           :active="activeSide === 'right'"
           :stage="stageSide === 'right' ? stageRequest : null"
           :displaying="stageSide === 'right'"
@@ -3862,21 +3996,25 @@ onBeforeUnmount(() => {
           @stage-off="leaveDisplay()"
           @context-menu="openPaneMenu('right', $event)"
           @commit="requestCommitFrom('right')"
+          @change-host="openTargetPicker('pane', 'right')"
           @doc-link="followDocLink"
           @editor-close="closeDocEdit"
           @editor-change="onDocEditChange('right', $event)"
         />
-        <!-- The workspace is one connection, so both panes come up together and
-             their two titles would repeat the same step. While they do, this bar
-             spans the whole pane row instead: one step label and one fill across
-             both titles, drawn over them (the panes' own titles are underneath and
-             covered). It is `pointer-events-none` because the strip is not a
-             control, and it leaves when the relay is up. `top-0 h-[29px]` covers
-             the panes' 1px top border and the full 28px title, so nothing of the
-             per-pane title peeks out at the seam. The divider between the panes is
-             a flex item with `order: 1`, so the bar takes `order-last` and a rank
-             above the divider's `z-30`; with an equal rank the divider painted
-             over the bar and scratched a seam down its middle. -->
+        <!-- The tab was opened on a host, so both panes are coming up on the one
+             connection and their two titles would repeat the same step. While
+             they do, this bar spans the whole pane row instead: one step label
+             and one fill across both titles, drawn over them (the panes' own
+             titles are underneath and covered). A pane re-pointed on its own is
+             not this — that wait is drawn in that pane (`FilePanel`), which is
+             where the gesture was made. It is `pointer-events-none` because the
+             strip is not a control, and it leaves when the relay is up.
+             `top-0 h-[29px]` covers the panes' 1px top border and the full 28px
+             title, so nothing of the per-pane title peeks out at the seam. The
+             divider between the panes is a flex item with `order: 1`, so the bar
+             takes `order-last` and a rank above the divider's `z-30`; with an
+             equal rank the divider painted over the bar and scratched a seam down
+             its middle. -->
         <div
           v-if="connectPhase !== null"
           ref="connectHost"
@@ -3884,14 +4022,17 @@ onBeforeUnmount(() => {
         >
           <span class="min-w-0 flex-1 truncate">{{ connectPhase }}</span>
         </div>
-        <!-- The connect's operations, one per line, each named when it starts:
-             the ssh channel opening, the host's relay being checked, a stale one
-             uploaded (with its size), it being started, then the home directory
-             read. The bar above says how far; this says what is actually being
-             done, so a slow upload is told apart from a slow handshake. It sits
-             over the pane bodies, which have nothing to show yet, and leaves the
-             moment both panes have their listing — the same time the bar does.
-             `pointer-events-none` because it is a record, not a control. -->
+        <!-- The shared connect's operations, one per line, each named when it
+             starts: the ssh channel opening, the host's relay being checked, a
+             stale one uploaded (with its size), it being started, then the home
+             directory read. The bar above says how far; this says what is
+             actually being done, so a slow upload is told apart from a slow
+             handshake. It sits over the pane bodies, which have nothing to show
+             yet, and leaves the moment both panes have their listing — the same
+             time the bar does. `connectSteps` is empty unless both panes are
+             coming up on the one connection, so a single pane's wait can never
+             cover the pane that is not waiting: that log is drawn in its own
+             pane. `pointer-events-none` because it is a record, not a control. -->
         <div
           v-if="connectSteps.length > 0"
           class="pointer-events-none absolute inset-x-0 bottom-0 top-[29px] z-40 order-last overflow-hidden bg-bg px-4 py-3"

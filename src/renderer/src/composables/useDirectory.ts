@@ -302,6 +302,13 @@ export interface TransferOutcome {
 }
 
 export interface PaneController {
+  /**
+   * The connection this pane lives on. Two panes of one workspace can be on
+   * different hosts, so nothing may read the workspace's target and assume it is
+   * the pane's: the filesystem, git, the shell's cwd sync and the media previews
+   * all ask here.
+   */
+  readonly api: TargetApi
   readonly state: PaneState
   init(): Promise<void>
   navigateTo(dir: string, focusPath?: string): Promise<void>
@@ -404,8 +411,8 @@ export interface PaneController {
   clearSelection(): void
   selectionTargets(): PaneEntry[]
   deletionTargets(): PaneEntry[]
-  copyEntries(destination: string, transferId?: string): Promise<TransferOutcome>
-  moveEntries(destination: string, transferId?: string): Promise<TransferOutcome>
+  copyEntries(destination: string, transferId?: string, into?: PaneController): Promise<TransferOutcome>
+  moveEntries(destination: string, transferId?: string, into?: PaneController): Promise<TransferOutcome>
   createDirectory(name: string): Promise<string | null>
   deleteEntries(transferId?: string): Promise<TransferOutcome>
   openSearch(): void
@@ -740,10 +747,11 @@ export interface PaneOptions {
   /**
    * Run a file the user asked to run. The pane decides *when* — Enter on a file
    * it can run (`lib/executable.ts`) — and hands the entry to whoever owns the
-   * shell; `false` means the shell was in no state to take it, which the pane
-   * reports as its notice.
+   * shell. `true` means it ran; a string is the reason it did not, in the pane's
+   * own words (a target the shell is not on, or a shell that was busy), which the
+   * pane shows as its notice.
    */
-  run(entry: PaneEntry): Promise<boolean>
+  run(entry: PaneEntry): Promise<boolean | string>
   /**
    * One operation of an ssh target's first connect, as the pane goes through it
    * — opening the channel, the relay's own steps, and the home directory read
@@ -2360,19 +2368,34 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * place. Marks for entries that copied are dropped, as a move's are when it
    * takes them away. Returns the resolved destination directory so the caller
    * can refresh a pane showing it, or null on failure.
+   *
+   * `into` is the pane whose directory is the destination. When it is on another
+   * target the copy cannot be asked of either host — neither sees both — so it
+   * goes to main's own bridge, which reads one end and writes the other; the
+   * relative destination then belongs to that pane rather than this one.
    */
-  async function copyEntries(destination: string, transferId = ''): Promise<TransferOutcome> {
+  async function copyEntries(
+    destination: string,
+    transferId = '',
+    into?: PaneController
+  ): Promise<TransferOutcome> {
     const nothing: TransferOutcome = { ok: false, destination: null, failed: 0, skipped: 0 }
     if (refuseInArchive()) return nothing
     const targets = selectionTargets()
     if (targets.length === 0 || !destination) return nothing
 
-    const result = await api.fs.copy(
-      transferId,
-      targets.map((target) => target.path),
-      destination,
-      state.path
-    )
+    const paths = targets.map((target) => target.path)
+    const cross = into !== undefined && into.api.target.id !== api.target.id
+    const result = cross
+      ? await window.mc.fs.crossCopy(
+          transferId,
+          api.target.id,
+          paths,
+          into.api.target.id,
+          destination,
+          into.state.path
+        )
+      : await api.fs.copy(transferId, paths, destination, state.path)
     if (!result.ok) {
       // A transfer the user stopped is not an error to announce: the dialog that
       // asked for the stop says so itself. The pane still re-lists, since a
@@ -2417,19 +2440,33 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * for entries that actually left are dropped, then the listing is re-read in
    * place. Returns the resolved destination so the caller can refresh a pane
    * showing it, or null on failure.
+   *
+   * `into` is the destination pane, as `copyEntries` reads it: on another target
+   * the move is a copy that then removes what it copied, since no filesystem
+   * here has a rename to the other host's.
    */
-  async function moveEntries(destination: string, transferId = ''): Promise<TransferOutcome> {
+  async function moveEntries(
+    destination: string,
+    transferId = '',
+    into?: PaneController
+  ): Promise<TransferOutcome> {
     const nothing: TransferOutcome = { ok: false, destination: null, failed: 0, skipped: 0 }
     if (refuseInArchive()) return nothing
     const targets = selectionTargets()
     if (targets.length === 0 || !destination) return nothing
 
-    const result = await api.fs.move(
-      transferId,
-      targets.map((target) => target.path),
-      destination,
-      state.path
-    )
+    const paths = targets.map((target) => target.path)
+    const cross = into !== undefined && into.api.target.id !== api.target.id
+    const result = cross
+      ? await window.mc.fs.crossMove(
+          transferId,
+          api.target.id,
+          paths,
+          into.api.target.id,
+          destination,
+          into.state.path
+        )
+      : await api.fs.move(transferId, paths, destination, state.path)
     if (!result.ok) {
       if (result.error.code === 'EABORTED') {
         await refresh()
@@ -2634,7 +2671,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // the system is the thing that launches those.
     if (shouldExecute(entry)) {
       const started = await options.run(entry)
-      if (!started) state.error = 'The shell is busy'
+      if (started !== true) {
+        state.error = typeof started === 'string' ? started : 'The shell is busy'
+      }
       return
     }
 
@@ -2681,6 +2720,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   return {
+    api,
     state,
     init,
     navigateTo,

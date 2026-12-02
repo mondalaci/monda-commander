@@ -220,6 +220,36 @@ export interface McFsApi {
   /** Move `sources` into `destination`, mirroring `copy` and sharing its `id`. */
   move(id: string, sources: string[], destination: string, baseDir: string): Promise<Result<MoveOutcome>>
   /**
+   * Copy `sources` from one target to another — a local pane and a host's, or
+   * two hosts'. Neither end sees the other's filesystem, so the app proxies the
+   * bytes itself: the source is read through its own target and written through
+   * the destination's, one chunk at a time. `sourceTarget`/`destTarget` name the
+   * connections, `baseDir` is the destination pane's directory (a relative
+   * destination resolves there), and `id` names the transfer exactly as `copy`'s
+   * does — progress, collisions and a stop reach it the same way.
+   */
+  crossCopy(
+    id: string,
+    sourceTarget: string,
+    sources: string[],
+    destTarget: string,
+    destination: string,
+    baseDir: string
+  ): Promise<Result<CopyOutcome>>
+  /**
+   * Move across two targets, which can only mean copy-then-remove: the source
+   * entry is taken away once the copy of it has landed whole, and left alone
+   * when it was skipped or failed.
+   */
+  crossMove(
+    id: string,
+    sourceTarget: string,
+    sources: string[],
+    destTarget: string,
+    destination: string,
+    baseDir: string
+  ): Promise<Result<MoveOutcome>>
+  /**
    * Ask the transfer named `id` to stop. A copy gives up at its next chunk and
    * takes back the entry it was half through; already-copied entries stay. A
    * no-op for an id that is not running, or on a remote target, whose relay
