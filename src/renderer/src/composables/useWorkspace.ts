@@ -3,6 +3,7 @@ import {
   effectScope,
   onScopeDispose,
   ref,
+  shallowReactive,
   shallowRef,
   watch,
   type ComputedRef,
@@ -147,8 +148,20 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     const right = shallowRef<PaneController>(undefined as unknown as PaneController)
     const panes: Record<PanelSide, Ref<PaneController>> = { left, right }
 
-    /** Each pane's own connection. Both start on the tab's host. */
-    const paneApis: Record<PanelSide, TargetApi> = { left: targetApi, right: targetApi }
+    /**
+     * Each pane's own connection. Both start on the tab's host.
+     *
+     * Reactive, because a pane's host is read by the app's own computeds — the
+     * `FilePanel` keys above all. A re-pointed pane is a *new* pane (see
+     * `setPaneTarget`), and the key is what makes the view start again on the new
+     * host rather than follow the listing with the API it was built with: a stale
+     * one reads a preview from the machine the pane just left. The APIs themselves
+     * are shallow — they are tools, not state to proxy.
+     */
+    const paneApis = shallowReactive<Record<PanelSide, TargetApi>>({
+      left: targetApi,
+      right: targetApi
+    })
     /** A pane's own scope, so re-pointing it retires everything it registered. */
     const paneScopes: Partial<Record<PanelSide, ReturnType<typeof effectScope>>> = {}
 
