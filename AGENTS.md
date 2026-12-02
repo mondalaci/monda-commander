@@ -1034,7 +1034,8 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **It is the app that walks it** (`runCrossTransfer`, `main/crossTransfer.ts`):
   neither end sees the other's filesystem, so no host can be handed both paths.
   The source is read through its own target and the destination written through
-  the other's, 4 MiB at a time. The door is `window.mc.fs.crossCopy`/`crossMove`,
+  the other's, 8 MiB at a time — the relay's `maxChunkBytes`, the largest one
+  request can carry. The door is `window.mc.fs.crossCopy`/`crossMove`,
   never a pane's API: a target-scoped API can only speak for its own host.
 - **The source is weighed on its own side, in one request.** `fs:measure` walks
   the tree on the host (`filepath.WalkDir`) and answers bytes and file count; the

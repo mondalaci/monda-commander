@@ -3534,7 +3534,8 @@ title's path alone no longer says which machine it belongs to.
 
 Neither end sees the other's filesystem, so there is nothing to hand a path to.
 `runCrossTransfer` (`main/ipc/fs.ts`) reads the source through its own target and
-writes the destination through the other's, one 4 MiB chunk at a time
+writes the destination through the other's, one 8 MiB chunk at a time — the
+relay's own `maxChunkBytes`, so each request is as large as the protocol allows
 (`main/crossTransfer.ts`). The same `fs:transfer-progress`,
 `fs:transfer-conflict` and `fs:transfer-cancel` carry it, so its dialog, its
 collision question and its stop are the ones a same-host transfer already uses —

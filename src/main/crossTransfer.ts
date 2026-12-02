@@ -20,8 +20,13 @@ import type { ConflictChoice, ConflictKind, FsError } from '@shared/types'
  * See docs/design.md, "A copy between two hosts proxies its bytes".
  */
 
-/** One chunk's most bytes. Big enough to keep a link busy, small enough to draw. */
-const CHUNK_BYTES = 4 * 1024 * 1024
+/**
+ * One chunk's most bytes. This is the relay's own `maxChunkBytes` — the ceiling
+ * one `fs:readChunk` or `fs:writeChunk` can carry — so a cross transfer uses the
+ * largest request the protocol allows. Big enough to keep a link busy; the walk
+ * draws its progress between these with `useProgressFill`.
+ */
+const CHUNK_BYTES = 8 * 1024 * 1024
 
 /** What a path says about itself, as a transfer needs to hear it. */
 export interface EndpointStats {
