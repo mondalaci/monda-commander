@@ -249,6 +249,25 @@ const hostTooltip = computed(() =>
 )
 
 /**
+ * The host chip's resting frame. The pane on the tab's host is the lesser state,
+ * and on an *inactive* title its dimming must not fade the outline with it: the
+ * title is already `text-fg-dim`, and the chip's own opacity on top of that left
+ * nothing of the border. So there the chip keeps a translucent `fg-dim` frame
+ * and dims only its contents. The active title has the accent behind it, where
+ * the old dark hairline reads perfectly well, so it keeps exactly that.
+ */
+const hostChipClass = computed(() => {
+  if (paneForeign.value) return 'border-current'
+  if (props.active) return 'border-border-subtle opacity-60 hover:opacity-100'
+  return 'border-fg-dim/25 hover:border-fg-dim/60'
+})
+
+/** Which state fades the chip's globe and label rather than its whole box. */
+const hostChipContentClass = computed(() =>
+  !paneForeign.value && !props.active ? 'opacity-70 group-hover:opacity-100' : ''
+)
+
+/**
  * Whether this pane draws its own connect. A tab opening brings both panes up on
  * one connection and the app draws that wait once, across the row; a pane
  * re-pointed on its own is the one pane's wait, and it is said here — in the
@@ -5804,24 +5823,21 @@ function onRenameBlur(): void {
                the one mark that says a pane is on another machine than the tab:
                the tab can only speak for its shell. Hidden in the two modes whose
                title is a question rather than a place. -->
-          <!-- The frame is never faded with the label: on the inactive pane the
+          <!-- The frame is never faded with the label on an inactive title: the
                title is already `text-fg-dim`, and the chip's own opacity on top
-               of that left nothing of its outline. So the lesser state dims the
-               contents and keeps a translucent frame that still reads on the
-               plain and the accent title alike. -->
+               of that left nothing of its outline. So that state dims the
+               contents and keeps a translucent frame; the active title, whose
+               background is the accent, keeps the dark hairline it always had. -->
           <button
             v-if="!findMode && !quickCdMode"
             type="button"
-            class="group mr-2 flex h-5 max-w-[45%] shrink-0 items-center rounded border px-1.5 transition-colors hover:bg-hover"
-            :class="paneForeign ? 'border-current' : 'border-fg-dim/25 hover:border-fg-dim/60'"
+            class="group mr-2 flex h-5 max-w-[45%] shrink-0 items-center rounded border px-1.5 hover:bg-hover"
+            :class="hostChipClass"
             :title="hostTooltip"
             aria-label="Change this pane's host"
             @click.stop="emit('change-host')"
           >
-            <span
-              class="flex min-w-0 items-center gap-1 transition-opacity"
-              :class="paneForeign ? '' : 'opacity-70 group-hover:opacity-100'"
-            >
+            <span class="flex min-w-0 items-center gap-1" :class="hostChipContentClass">
               <svg
                 viewBox="0 0 24 24"
                 class="h-3 w-3 shrink-0"

@@ -3528,11 +3528,11 @@ host is the one the panel ↔ shell sync speaks for. What keeps the two honest:
 
 The host chip is drawn on every pane — it is the way to change the host — dimmed
 while the pane is on the tab's host and bright when it is not, since then the
-title's path alone no longer says which machine it belongs to. What is dimmed is
-the chip's *contents*, not its frame: an inactive pane's title is already
-`text-fg-dim`, so fading the whole chip left nothing of its outline, while a
-frame mixed from `fg-dim` at low alpha reads on the plain and the accent title
-alike.
+title's path alone no longer says which machine it belongs to. On an *inactive*
+title that dimming is the chip's contents, not its frame: the title is already
+`text-fg-dim`, and the chip's own opacity on top of that left nothing of its
+outline, so there the frame is mixed from `fg-dim` at low alpha. The active
+title has the accent behind it, where the dark hairline reads, and keeps it.
 
 ### A copy between two hosts proxies its bytes
 
