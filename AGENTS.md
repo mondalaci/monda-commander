@@ -193,7 +193,9 @@ src/renderer/src/components/ConnectLog.vue       a relay connect's operations, o
 src/renderer/src/components/HelpOverlay.vue      F1's live interface help: one veil over
                                                  the window, and measured, collision-aware
                                                  callout cards whose pointers aim at the
-                                                 element each one is about
+                                                 element each one is about; a card about
+                                                 the surface as a whole floats free, in
+                                                 the quietest space, with no pointer
 src/renderer/src/lib/help.ts         what F1 says: the callouts as a function of the
                                       pane's mode, the terminal, the cursor's media
                                       and whatever is displayed, each naming a

@@ -42,6 +42,8 @@ interface Placement {
   side: ArrowSide
   /** Where along that side the pointer sits, from the card's own corner. */
   offset: number
+  /** A card with no element to point at, placed in the quietest space instead. */
+  free: boolean
 }
 
 interface Tip {
@@ -80,6 +82,16 @@ function setCard(id: string, el: unknown): void {
 function readSpots(): Spot[] {
   const next: Spot[] = []
   for (const entry of props.entries) {
+    if (entry.free) {
+      // A free card has no element of its own; its box is the whole surface it
+      // floats over, and the placement pass finds its quiet corner.
+      next.push({
+        entry,
+        rect: { left: 0, top: 0, width: window.innerWidth, height: window.innerHeight }
+      })
+      continue
+    }
+    if (entry.selector === undefined) continue
     const el = document.querySelector(entry.selector)
     if (!(el instanceof HTMLElement)) continue
     const rect = el.getBoundingClientRect()
@@ -160,6 +172,70 @@ function freeSlot(
 }
 
 /**
+ * The quietest place for a card that points at no element: the point of the
+ * screen farthest from the bubbles already placed, nudged only a little toward
+ * the middle so a big empty corner does not make it cling to the edge. This is
+ * what lets a global card like file operations sit in the space between the
+ * annotated controls rather than crowd the status bar.
+ */
+function freeSpot(
+  w: number,
+  h: number,
+  placed: Box[],
+  vw: number,
+  vh: number,
+  margin: number
+): { x: number; y: number } | null {
+  const maxX = vw - w - margin
+  const maxY = vh - h - margin
+  if (maxX < margin || maxY < margin) return null
+  if (placed.length === 0) {
+    return {
+      x: clamp((vw - w) / 2, margin, maxX),
+      y: clamp((vh - h) / 2, margin, maxY)
+    }
+  }
+
+  let best: { x: number; y: number } | null = null
+  let bestScore = -Infinity
+  const step = 16
+  for (let y = margin; y <= maxY; y += step) {
+    for (let x = margin; x <= maxX; x += step) {
+      const box: Box = { x, y, w, h }
+      let blocked = false
+      for (const other of placed) {
+        if (
+          intersection(box, {
+            x: other.x - 12,
+            y: other.y - 12,
+            w: other.w + 24,
+            h: other.h + 24
+          }) > 0
+        ) {
+          blocked = true
+          break
+        }
+      }
+      if (blocked) continue
+
+      let nearest = Infinity
+      for (const other of placed) {
+        const dx = x + w / 2 - (other.x + other.w / 2)
+        const dy = y + h / 2 - (other.y + other.h / 2)
+        nearest = Math.min(nearest, Math.hypot(dx, dy))
+      }
+      const centreDistance = Math.hypot(x + w / 2 - vw / 2, y + h / 2 - vh / 2)
+      const score = nearest - centreDistance * 0.12
+      if (score > bestScore) {
+        bestScore = score
+        best = { x, y }
+      }
+    }
+  }
+  return best
+}
+
+/**
  * Every position a card may take around its box, the wanted side first. Each
  * side offers several alignments — left/centre/right along a horizontal side,
  * top/centre/bottom along a vertical one — so a crowded corner can give way to a
@@ -183,20 +259,19 @@ function candidates(
   const aboveY = rect.top - h - gap
   const rightSideX = rect.left + rect.width + gap
   const leftSideX = rect.left - w - gap
+  const insideX = [rect.left + 12, centreX, rect.left + rect.width - w - 12]
+  const insideY = [rect.top + 12, centreY, rect.top + rect.height - h - 12]
 
   const sides: Record<HelpPlacement, Array<{ x: number; y: number }>> = {
     below: [leftX, centreX, rightX].map((x) => ({ x, y: belowY })),
     above: [leftX, centreX, rightX].map((x) => ({ x, y: aboveY })),
     right: [topY, centreY, bottomY].map((y) => ({ x: rightSideX, y })),
     left: [topY, centreY, bottomY].map((y) => ({ x: leftSideX, y })),
-    // A big region has no outside room to spare, so it offers four corners
-    // inside itself; a small element still tries its outside sides first.
-    inside: [
-      { x: rect.left + 12, y: rect.top + 12 },
-      { x: rect.left + rect.width - w - 12, y: rect.top + 12 },
-      { x: rect.left + 12, y: rect.top + rect.height - h - 12 },
-      { x: rect.left + rect.width - w - 12, y: rect.top + rect.height - h - 12 }
-    ]
+    // A big region has no outside room to spare, so it offers a grid inside
+    // itself rather than only its four corners: when the top of a listing is
+    // taken by the pane title, its card can still land in the middle of the
+    // listing instead of being pushed below the footer's own callouts.
+    inside: insideY.flatMap((y) => insideX.map((x) => ({ x, y })))
   }
 
   const order: HelpPlacement[] = [preferred, 'below', 'above', 'right', 'left', 'inside']
@@ -223,6 +298,13 @@ const CHROME_TOPICS = new Set(['tabs', 'transfer-pill', 'terminal', 'divider'])
  * callouts out of the way.
  */
 function layoutRank(entry: HelpEntry): number {
+  // The tab strip sits at the very top and has only that one natural row; let
+  // its card claim the row before the pane title, which has the whole title bar
+  // across both panes to find another home in.
+  if (entry.id === 'tabs') return -1
+  // Free cards go last: they need the other bubbles' final boxes to find the
+  // space between them.
+  if (entry.free) return 3
   if (CHROME_TOPICS.has(entry.id)) return 2
   return entry.id === 'inactive-pane' ? 1 : 0
 }
@@ -268,6 +350,16 @@ async function layout(): Promise<void> {
 
     const w = card.offsetWidth
     const h = card.offsetHeight
+
+    if (spot.entry.free) {
+      const cozy = freeSpot(w, h, placed, vw, vh, margin)
+      const x = cozy?.x ?? margin
+      const y = cozy?.y ?? margin
+      next[spot.entry.id] = { x, y, w, h, side: 'top', offset: 0, free: true }
+      placed.push({ x, y, w, h })
+      continue
+    }
+
     const options = candidates(spot.rect, w, h, gap, spot.entry.placement ?? 'below')
 
     let best: { x: number; y: number; score: number } | null = null
@@ -345,7 +437,7 @@ async function layout(): Promise<void> {
       offset = horizontal ? clamp(centreY - y, 14, h - 14) : clamp(centreX - x, 14, w - 14)
     }
 
-    next[spot.entry.id] = { x, y, w, h, side, offset }
+    next[spot.entry.id] = { x, y, w, h, side, offset, free: false }
     placed.push({ x, y, w, h })
   }
 
@@ -398,7 +490,7 @@ const tips = computed<Record<string, Tip>>(() => {
   const out: Record<string, Tip> = {}
   for (const spot of spots.value) {
     const placement = positions.value[spot.entry.id]
-    if (placement) out[spot.entry.id] = tipFor(placement)
+    if (placement && !placement.free) out[spot.entry.id] = tipFor(placement)
   }
   return out
 })
@@ -435,7 +527,7 @@ function scheduleLayout(): void {
 
 function cardStyle(id: string): Record<string, string | number> {
   const position = positions.value[id]
-  const shift = position ? shiftFor(position.side) : { x: 0, y: 0 }
+  const shift = position && !position.free ? shiftFor(position.side) : { x: 0, y: 0 }
   return {
     left: `${position?.x ?? 0}px`,
     top: `${position?.y ?? 0}px`,

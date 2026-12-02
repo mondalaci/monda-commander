@@ -31,12 +31,18 @@ export interface HelpHint {
 export interface HelpEntry {
   id: string
   /** A `data-help` topic selector, scoped to the active pane where there is one. */
-  selector: string
+  selector?: string
   title: string
   hints: HelpHint[]
   placement?: HelpPlacement
   /** A card wide enough for several key groups on one line. */
   wide?: boolean
+  /**
+   * A card about the surface as a whole rather than one element: it has no
+   * pointer and is placed in the emptiest part of the screen, away from the
+   * bubbles that do point at something.
+   */
+  free?: boolean
 }
 
 export interface HelpContext {
@@ -518,10 +524,12 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
             hints: [key([], 'Read-only: copies in or out are not supported.')]
           }
         : {
-            id: 'pane-footer',
-            selector: at('pane-footer'),
+            // These are the pane's operations as a whole, not a control in one
+            // spot, so the card belongs in the quiet space between the bubbles
+            // rather than pinned to the status bar.
+            id: 'file-operations',
+            free: true,
             title: 'File operations',
-            placement: 'above',
             wide: true,
             hints: [
               key(['F5'], 'copy'),

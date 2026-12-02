@@ -13,13 +13,15 @@ screen. The window dims, and every region a gesture belongs to gets a tooltip
 whose pointer aims at it and whose keys and words say what the keyboard and the
 pointer do there — the tab strip, the command line or the expanded terminal, the
 divider, the pane title's controls, the column headers, the listing under the
-cursor, the footer's preview and file operations, and whatever mode the pane is
-in (quick cd, find results, the thumbnail wall, the column editor, a display). The active pane gets the full
-set; the other one says how to make it active. The cards are read from the live
-state, so a key that cannot do anything where the pane is now is not offered: an
-archive is read-only, quick cd has no file operations, and a document's display
-offers selection rather than a playhead. `F1` again, `Escape`, or a click
-outside the cards puts it away.
+cursor, the footer's preview, and whatever mode the pane is in (quick cd, find
+results, the thumbnail wall, the column editor, a display). The active pane gets
+the full set; the other one says how to make it active. The file-operations card
+is the exception: it describes the pane as a whole rather than one control, so
+it has no pointer and floats in the quietest free space instead. The cards are
+read from the live state, so a key that cannot do anything where the pane is now
+is not offered: an archive is read-only, quick cd has no file operations, and a
+document's display offers selection rather than a playhead. `F1` again,
+`Escape`, or a click outside the cards puts it away.
 
 ## Panes
 
