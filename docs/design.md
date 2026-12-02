@@ -869,7 +869,7 @@ would act on, or the menu is a trap rather than a shortcut. And it is the menu t
 has to do it, since the right press that asks for it moves the cursor nowhere (see
 the right button above): this is the one thing that brings both routes to the same
 place — the pointer's, which marks rather than moves, and the keyboard's
-`Shift+F10`, which has no press behind it at all. The row is captured as the menu
+`F2`, which has no press behind it at all. The row is captured as the menu
 opens, exactly as the delete and copy dialogs capture their targets, so a refresh
 under it cannot change which row the items are about; the set-taking items ask the
 pane for its marks, so what they say and do is the marks they will really act on.
@@ -896,13 +896,14 @@ full-screen mode, Rename, the mark) keep acting on that row, because there is no
 set for them to mean: rename is one name, and the viewer shows one file. The header
 still names the row the menu was opened on; the counts are what tell the two apart.
 
-`Shift+F10` and the keyboard's own `Menu` key ask for it on the cursor row, anchored
+`F2` and the keyboard's own `Menu` key ask for it on the cursor row, anchored
 from the same index-against-`ROW_HEIGHT` arithmetic the windowed listing is built
 on (`cursorMenuAnchor`), because a scrolled-out row has no element to measure.
-`Shift+F10` is claimed after the expanded-terminal check, with the panes' own keys,
+`F2` is claimed after the expanded-terminal check, with the panes' own keys,
 since what it is about is a row of a listing an expanded terminal has left no room
-for, and it is `Shift+F10` rather than `F10` because `F10` alone is what the
-programs running in the terminal use (`mc`'s quit, `vim`'s menu). The full-screen
+for. It is `F2` rather than the orthodox `Shift+F10` because `F10` alone is what
+the programs running in the terminal use (`mc`'s quit, `vim`'s menu), and `F2` is
+free of the terminal programs' own keys. The full-screen
 presentation is the one it leaves alone: the panes are covered by the display, so a
 menu about a cursor nobody can see is not a thing to offer — while a display *in a
 pane* leaves the asking pane's own listing where it was, and its menu is that

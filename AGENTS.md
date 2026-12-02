@@ -778,8 +778,8 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **The menu is the app's; the pane only asks for it.** `FilePanel` emits
   `context-menu` with the row's *path*; the app owns `PaneContextMenu.vue` /
   `lib/paneMenu.ts`. Opening it puts the cursor on the row; entries are captured at
-  open; **opening the row is deliberately not an item**. `Shift+F10` (not `F10` —
-  that is the terminal programs' key) and the `Menu` key anchor from
+  open; **opening the row is deliberately not an item**. `F2` (free of the
+  terminal programs' keys, where `F10` is not) and the `Menu` key anchor from
   `cursorMenuAnchor`. The menu holds the keyboard by holding *focus*, so focus must
   wait until placement is in the DOM (a hidden element cannot be focused), and
   `ownsKey` drops any foreign key. The window-sized backdrop is the dismissal and

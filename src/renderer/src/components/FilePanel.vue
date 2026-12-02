@@ -191,7 +191,7 @@ const emit = defineEmits<{
   (event: 'stage-off'): void
   /**
    * A row has asked for its menu — a long right-press, Ctrl+right-click, or the
-   * keyboard's Shift+F10 by way of `cursorMenuAnchor`. The menu itself is the
+   * keyboard's F2 by way of `cursorMenuAnchor`. The menu itself is the
    * app's: it holds the operations the pane has no business owning.
    */
   (event: 'context-menu', request: PaneMenuRequest): void
@@ -4647,7 +4647,7 @@ function onStagePointerUp(event: MouseEvent): void {
 
 /**
  * Where this pane's cursor row is, for a menu asked for from the keyboard rather
- * than from a press — Shift+F10 has nothing to be pointed at, so the row itself is
+ * than from a press — F2 has nothing to be pointed at, so the row itself is
  * the anchor. It is the same index-against-`ROW_HEIGHT` arithmetic the windowed
  * listing is built on, deliberately: the row's element may not be in the document
  * at all (scrolled out, or under the spacers), and the row's place is still known
@@ -4725,7 +4725,7 @@ const notice = computed(() => {
   // makes visible.
   if (state.quickCd && state.itemCount === 0) {
     return {
-      text: 'No quick cd directories yet. Shift+F10 or a long right-click on a folder adds one.',
+      text: 'No quick cd directories yet. F2 or a long right-click on a folder adds one.',
       error: false
     }
   }

@@ -2215,7 +2215,7 @@ function choosePaneMenuItem(choice: PaneMenuChoice): void {
 }
 
 /**
- * Ask for the menu on the active pane's cursor row — Shift+F10, or the keyboard's
+ * Ask for the menu on the active pane's cursor row — F2, or the keyboard's
  * own menu key. Nothing is pointed at, so the pane works the anchor out from the
  * row's place in the listing (see `cursorMenuAnchor`).
  */
@@ -3537,16 +3537,16 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
-  // Shift+F10 — and the keyboard's own menu key — ask for the pane menu: the
-  // keyboard's half of the long right-press, on the cursor row. It is Shift+F10
-  // rather than F10 because F10 alone is what the programs running in the
-  // terminal use (mc's quit, vim's menu), and the menu key carries no modifier
-  // because it *is* the gesture: nothing else means it. Both act on a row of the
-  // pane's listing, so they are claimed here with the rest of the panes' keys.
+  // F2 — and the keyboard's own menu key — ask for the pane menu: the
+  // keyboard's half of the long right-press, on the cursor row. F2 is free of
+  // the terminal programs' own keys (F10 would not be: it is mc's quit and vim's
+  // menu), and the menu key carries no modifier because it *is* the gesture:
+  // nothing else means it. Both act on a row of the pane's listing, so they are
+  // claimed here with the rest of the panes' keys.
   const isPaneMenu =
     event.key === 'ContextMenu' ||
-    (event.key === 'F10' &&
-      event.shiftKey &&
+    (event.key === 'F2' &&
+      !event.shiftKey &&
       !event.ctrlKey &&
       !event.altKey &&
       !event.metaKey)

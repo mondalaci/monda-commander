@@ -103,7 +103,7 @@ is where the cursor goes — while dragging the held right button paints that sa
 mark across every row it sweeps over, the rows between its own reports filled in
 as it goes (holding the left button and dragging instead moves the cursor from
 row to row), and that same press *held* still on a row — or `Ctrl+right-click`,
-or `Shift+F10`, or the keyboard's own menu key — opens the row's menu at the
+or `F2`, or the keyboard's own menu key — opens the row's menu at the
 pointer, the click, the sweep and the hold being told apart by time and by what
 the pointer does rather than by a modifier,
 
@@ -270,7 +270,7 @@ is a copy followed by the removal of what was copied,
 entries for it to leave out, and the mode is one remembered state for the whole
 app, so the gesture is the panes' rather than the shell's: in a real terminal
 `Alt+.` stays readline's yank-last-arg, as `Alt+S`, `Alt+A`, `Alt+Enter`,
-`Ctrl+R` and `Shift+F10` stay the program's there too —
+`Ctrl+R` and `F2` stay the program's there too —
 
 `F5` copies the marked entries (or the cursor row) into the other pane, `F6`
 moves them there (both take a destination field naming a directory to act into,

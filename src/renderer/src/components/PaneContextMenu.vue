@@ -4,7 +4,7 @@ import type { PaneMenuChoice, PaneMenuItem } from '@renderer/lib/paneMenu'
 
 /**
  * The menu a pane's row opens — the long right-press, Ctrl+right-click, or
- * Shift+F10. The app builds what is in it (the operations are the app's), so this
+ * F2. The app builds what is in it (the operations are the app's), so this
  * is only the drawing and the keyboard: the items come in already worded, already
  * carrying their action and the key that does the same thing without a menu.
  */
