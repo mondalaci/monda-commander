@@ -540,9 +540,15 @@ function closeHelp(): void {
   helpOpen.value = false
 }
 
+/**
+ * Help is one mode with two doors — `F1` and the title bar's help button — so
+ * both ask this one question: close where it is up, open only where the surface
+ * affords the callouts. A press that lands on the veil is the overlay's own
+ * dismissal.
+ */
 function toggleHelp(): void {
   if (helpOpen.value) closeHelp()
-  else helpOpen.value = true
+  else if (canOpenHelp()) helpOpen.value = true
 }
 
 /**
@@ -3300,8 +3306,7 @@ function onKeydown(event: KeyboardEvent): void {
     consume(event)
     // Holding F1 must not flip the mode open and shut once per repeat.
     if (event.repeat) return
-    if (helpOpen.value) closeHelp()
-    else if (canOpenHelp()) toggleHelp()
+    toggleHelp()
     return
   }
   if (helpOpen.value) {
@@ -4028,7 +4033,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex h-full flex-col overflow-hidden bg-bg text-fg select-none">
-    <TitleBar>
+    <TitleBar @help="toggleHelp">
       <WorkspaceTabs
         ref="workspaceTabs"
         data-help="tabs"

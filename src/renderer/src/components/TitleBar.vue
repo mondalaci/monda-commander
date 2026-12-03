@@ -3,6 +3,11 @@ import { onBeforeUnmount, onMounted, ref } from 'vue'
 // The app mark, inlined so it stays a data: URL the renderer's CSP allows.
 import logo from '@renderer/assets/monda-commander.png?inline'
 
+// The help button is F1's pointer door: the title bar owns the button, the app
+// owns the mode (its content is a function of the whole surface), so the click is
+// only announced.
+const emit = defineEmits<{ help: [] }>()
+
 const maximized = ref(false)
 let unsubscribe: (() => void) | null = null
 
@@ -60,6 +65,28 @@ function onDoubleClick(event: MouseEvent): void {
     </div>
 
     <div class="no-drag flex h-full shrink-0 items-stretch gap-1">
+      <button
+        type="button"
+        class="flex w-7 items-center justify-center text-fg-dim transition-colors hover:bg-hover hover:text-fg"
+        title="Help (F1)"
+        @click="emit('help')"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          class="h-3.5 w-3.5"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="1.6"
+          stroke-linecap="round"
+          stroke-linejoin="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="9" />
+          <path d="M9.5 9.3a2.5 2.5 0 1 1 3.5 2.4c-.6.3-1 .9-1 1.6v.3" />
+          <path d="M12 16.7h.01" />
+        </svg>
+      </button>
+
       <button
         type="button"
         class="flex w-7 items-center justify-center text-fg-dim transition-colors hover:bg-hover hover:text-fg"

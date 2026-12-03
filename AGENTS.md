@@ -152,7 +152,8 @@ src/main/archive.ts      the 7z-backed archive reader (pure: no Electron):
                          listing with synthesized dirs, entry reads, folder sums,
                          and the tar-inside-a-wrapper chain
 src/renderer/src/App.vue global keyboard model, workspace stack, layout, focus
-src/renderer/src/components/TitleBar.vue       frameless title bar + window controls;
+src/renderer/src/components/TitleBar.vue       frameless title bar, window controls and
+                                               the help button (F1's pointer door);
                                                hosts the workspace tab strip
 src/renderer/src/components/WorkspaceTabs.vue  the tab strip
 src/renderer/src/components/FilePanel.vue      one pane: path bar, list, footer, display

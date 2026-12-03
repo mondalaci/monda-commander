@@ -21,7 +21,8 @@ it has no pointer and floats in the quietest free space instead. The cards are
 read from the live state, so a key that cannot do anything where the pane is now
 is not offered: an archive is read-only, quick cd has no file operations, and a
 document's display offers selection rather than a playhead. `F1` again,
-`Escape`, or a click outside the cards puts it away.
+`Escape`, or a click outside the cards puts it away. The title bar's `?` button,
+left of the window controls, is the same gesture by pointer.
 
 ## Panes
 
