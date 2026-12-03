@@ -72,6 +72,21 @@ let promptColumn = 0
 let promptRow = -1
 let promptKnown = false
 
+/**
+ * Whether the command line belongs to something other than the shell: a child
+ * command, a full-screen program on the alternate screen, or a multiplexer
+ * client. That is the whole signal the strip shows — busy or not — so the pty's
+ * foreground group and xterm's screen buffer are enough; no state vocabulary is
+ * needed. `altScreen` is re-read after every parse, since that is when a program
+ * switches buffers.
+ */
+let altScreen = false
+const busy = ref(false)
+
+function reportBusy(): void {
+  busy.value = props.shell.started.value && (altScreen || !props.shell.idle.value)
+}
+
 // Readline draws the line itself only in response to keys, and those keys are
 // the ones that put text on the line the model cannot see: history recall (Up,
 // Ctrl+P/Ctrl+N), reverse search (Ctrl+R) and yank (Ctrl+Y). While one is in
@@ -337,7 +352,11 @@ function startTerminal(): void {
   // possibly a new row) has moved the spot the arrows compare against. Reading
   // after each parse lets the last one — the prompt — win, while a key-driven
   // readline redraw is held off by `lineEditPending` above.
-  term.onWriteParsed(() => capturePrompt())
+  term.onWriteParsed(() => {
+    altScreen = term?.buffer.active.type === 'alternate'
+    capturePrompt()
+    reportBusy()
+  })
 
   term.attachCustomKeyEventHandler((event) => {
     const isTerminalToggle =
@@ -372,6 +391,11 @@ function startTerminal(): void {
 watch(() => props.shell.idle.value, (idle) => {
   if (idle) capturePrompt()
 })
+
+// The pty's own half of "busy": a command starting or ending. The alternate
+// screen half is reported from the parse above, which is the only place it
+// becomes known.
+watch([() => props.shell.started.value, () => props.shell.idle.value], reportBusy)
 
 // A line the app clears behind readline's back — `Escape` sends a kill-line
 // itself rather than going through `onData` — still ends the edit guard.
@@ -456,6 +480,21 @@ defineExpose({ focusTerminal, lineHasContent, forwardKey })
       class="min-h-0 overflow-hidden px-3 my-1"
       :class="expanded ? 'flex-1' : 'flex-none'"
     ></div>
+
+    <!-- The command line belongs to a child program: an orange rule one pixel
+         below the panes' outline, sitting just above the command line. It fades
+         in as the program takes the terminal and out when the prompt comes back.
+         Shown only while the panes are visible — expanding the terminal hides
+         them, and then there is nothing left outside it for the bar to point
+         at. -->
+    <Transition name="terminal-bar">
+      <span
+        v-if="busy && !expanded"
+        class="pointer-events-none absolute inset-x-0 top-px h-[2px] bg-warning"
+        role="img"
+        aria-label="The terminal is busy"
+      ></span>
+    </Transition>
 
     <!-- The pane is inside an archive and a shell cannot follow it there. The
          strip keeps showing the shell's own prompt — its cwd path — under a light

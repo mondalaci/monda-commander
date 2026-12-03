@@ -1,0 +1,21 @@
+/*
+ * The busy bar's one animation: it fades in when a child program takes the
+ * command line and fades out when the prompt comes back. Opacity only, so the
+ * 2px rule never re-lays out the strip or moves the pty's geometry.
+ *
+ * Quick on purpose: the bar answers "is something running?" as the command
+ * starts and ends, and a slow fade would read as a transition rather than a
+ * state.
+ */
+.terminal-bar-enter-active {
+  transition: opacity 120ms ease-out;
+}
+
+.terminal-bar-leave-active {
+  transition: opacity 110ms ease-in;
+}
+
+.terminal-bar-enter-from,
+.terminal-bar-leave-to {
+  opacity: 0;
+}

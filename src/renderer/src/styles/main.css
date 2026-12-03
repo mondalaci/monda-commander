@@ -15,6 +15,7 @@
 @import './search.css';
 @import './size.css';
 @import './swap.css';
+@import './terminal-busy.css';
 @import './tooltip.css';
 @import './transfer.css';
 @import './view.css';
@@ -79,6 +80,9 @@
   --color-archive: #e2b93d;
   --color-runnable: #98c379;
   --color-danger: #f14c4c;
+  /* The command line's busy bar: a warm "something owns the terminal" that is
+     louder than the archive gold without reading as an error. */
+  --color-warning: #f0883e;
 
   --font-sans: 'Inter', 'Segoe UI', system-ui, -apple-system, sans-serif;
   --font-mono: 'JetBrainsMono Nerd Font Mono', 'JetBrains Mono', 'Fira Code', 'SF Mono', Menlo, Consolas, monospace;

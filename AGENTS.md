@@ -164,7 +164,8 @@ src/renderer/src/components/ThumbnailGrid.vue  a pane's rows as a windowed wall 
 src/renderer/src/components/DiskUsage.vue      the pane title's disk-occupancy widget:
                                                `used / total` inside a progress bar,
                                                with the mount point in its tooltip
-src/renderer/src/components/TerminalPane.vue   xterm: collapsed strip / full terminal
+src/renderer/src/components/TerminalPane.vue   xterm: collapsed strip / full terminal;
+                                               the busy bar above the command line
 src/renderer/src/components/ModelViewer.vue    three.js canvas for a 3D model: the
                                                footer thumbnail (auto-turning) and
                                                the display (orbit + wheel zoom)
@@ -1630,6 +1631,16 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **The terminal is a surface of its own**: xterm `background`/`cursorAccent` are
   `--color-surface-2`, and the sixteen ANSI slots are **xterm's defaults**, not VS
   Code's.
+- **The strip says only whether the command line is busy.** Busy is
+  `!shell.idle` (a child owns the foreground process group) or xterm's active
+  buffer being the alternate one (a full-screen program, which also covers a
+  multiplexer client). `TerminalPane` derives it itself and draws an orange rule
+  (`--color-warning`) one pixel below the panes' outline, just above the command
+  line. The rule is 2px and absolutely positioned, so it never takes a row or
+  changes the pty's geometry; it fades in and out with the state
+  (`styles/terminal-busy.css`). It is hidden when the terminal is expanded,
+  because the panes are then hidden too and the bar exists to warn from outside
+  the terminal.
 
 ### Keyboard and focus
 

@@ -169,6 +169,26 @@ as the rest: tmux is found by the sockets in the user's socket directory and the
 client by the tty in `/proc`. Elsewhere it reports `idle: false`, which disables
 injection rather than guessing.
 
+### The strip shows one thing: whether the command line is busy
+
+The app does not try to name what is running. Busy is the reading that both
+sources can give honestly: `!shell.idle` (a child owns the terminal's foreground
+process group) **or** xterm's active buffer being the alternate one (a
+full-screen program). The second also covers a multiplexer client, which keeps
+the alternate screen up for its whole life; no separate multiplexer flag is
+needed for the strip.
+
+`TerminalPane` derives that boolean itself — only the renderer knows the
+alternate screen, and only main's `/proc` read knows the foreground group — and
+draws it as an orange rule (`--color-warning`) one pixel below the panes' outline,
+just above the command line. The rule is 2px and absolutely positioned, so it
+never takes a row, never covers the command line, and never changes the pty's
+geometry. It fades in as the program takes the terminal and out when the prompt
+comes back (`styles/terminal-busy.css`): a quick opacity rather than a width or a
+movement, so nothing re-lays out and nothing sweeps across the window. It is
+hidden when the terminal is expanded, because the panes are hidden then too and
+the bar exists to warn from outside the terminal.
+
 ## Directory listing
 
 ### A pane's directory is watched, not polled
