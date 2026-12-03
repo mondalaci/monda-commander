@@ -6,7 +6,8 @@ import type { PaneMenuChoice, PaneMenuItem } from '@renderer/lib/paneMenu'
  * The menu a pane's row opens — the long right-press, Ctrl+right-click, or
  * F2. The app builds what is in it (the operations are the app's), so this
  * is only the drawing and the keyboard: the items come in already worded, already
- * carrying their action and the key that does the same thing without a menu.
+ * carrying their action and the key that runs them — every one, so the right-hand
+ * column is a shortcut for each item and not a caption on some of them.
  */
 const props = defineProps<{
   /** What the menu is about, named in its header — the row's own name. */
@@ -173,11 +174,10 @@ defineExpose({ ownsKey })
         >
           <span class="truncate">{{ item.label }}</span>
           <span
-            v-if="item.hint"
             class="shrink-0 text-ui-sm"
             :class="index === active ? 'text-white/80' : 'text-fg-dim'"
           >
-            {{ item.hint }}
+            {{ item.key }}
           </span>
         </button>
       </template>

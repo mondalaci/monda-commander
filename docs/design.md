@@ -880,12 +880,17 @@ longer way to the same place — so what the menu carries is what the listing ca
 say with one click, which is View/Edit for a file, the full-screen mode for media,
 the transfers, Rename, Delete, the mark, and the two hide-list items (`Hide (add to
 .mchide)` and `Remove from .mchide`, written up with the file they write — see the
-hide mode above). Each item carries the key that does the same thing without a menu,
-since being where those are found is half of what the menu is for, and the
-separators are put *between* the groups that came out with something in them rather
-than written into the list: what a row can offer depends on what it is — a folder
-has no view, edit or full-screen — and a divider with nothing on one side of it is
-a line the menu has nothing to say.
+hide mode above). **Each item carries the key that runs it**, and the menu shows it
+in its right-hand column, since being where those are found is half of what the menu
+is for: the gesture's own key where it has one (`F5`, `Shift+F6`, `Alt+Up`), and a
+letter the menu assigns where the keyboard has no other door at all (the hide list's
+`H` and `U`, the quick cd bookmarks' `A` and `R`). Those keys are live while the
+menu is up — pressing one picks its item, exactly as clicking it would, on the row
+the menu was opened on — so the column is a shortcut list rather than a caption to
+read and then hunt for behind the menu. The separators are put *between* the groups
+that came out with something in them rather than written into the list: what a row
+can offer depends on what it is — a folder has no view, edit or full-screen — and a
+divider with nothing on one side of it is a line the menu has nothing to say.
 
 **An item that takes a set takes the marks.** Copy, Move, Delete and the hide-list
 items are the pane's `selectionTargets` — the marked rows when any are set, the row
@@ -911,24 +916,33 @@ pane's business like any other.
 
 While it is up the menu holds the keyboard by holding the *focus*: its own handler
 moves the highlight with the arrows and picks with Enter, Escape (claimed by the
-app, which closes it) is the way out, and `restoreFocus` leaves it alone. **A hidden
-element cannot be focused**, which is the one thing that has to be got right about
-that: the menu is drawn `invisible` for the single frame its own size is being
-measured in, and `focus()` on it while it is still hidden is silently ignored — the
-arrows then drive the shell's line editor behind the menu, which reads as the menu
-ignoring the keyboard entirely. So the focus waits for the placement to reach the
-DOM. As a second line of defence the app also *drops* any key that is not the
-menu's own (`ownsKey(event.target)`), so a key that arrives while the focus is
-somewhere else cannot reach the panes or the shell behind a menu that is meant to
-be the only thing listening. Its backdrop is the whole window, which is what makes
-a click anywhere else, or a wheel, a dismissal. The backdrop carries
-`@contextmenu.prevent` for the release that ends a hold: the button is still down
-when the menu appears, so that release lands on the backdrop, and a platform that
-fires `contextmenu` on the way *up* would otherwise find an element with no handler
-for it. That release is deliberately not a click on anything — a menu opened under
-a held button must not pick the item under the pointer when the button comes up.
-Two places have no menu on purpose: the `..` row, and the empty space below the
-listing.
+app, which closes it) is the way out, and `restoreFocus` leaves it alone. The keys
+it writes beside its items are its own keys as well, and the app reads them before
+it decides to drop anything (`shortcutMatches` over `paneMenuItems`): a key that
+names an item picks that item and closes the menu, which is the whole point of the
+column — `F5` behind a menu is the same copy the listing's `F5` is, on the row the
+menu was opened on, and the hide list's `H` is the only way it has from the
+keyboard. A key that names nothing is dropped, since the row the menu is about is
+still that row.
+
+**A hidden element cannot be focused**, which is the one thing that has to be got
+right about the focus: the menu is drawn `invisible` for the single frame its own
+size is being measured in, and `focus()` on it while it is still hidden is silently
+ignored — the arrows then drive the shell's line editor behind the menu, which
+reads as the menu ignoring the keyboard entirely. So the focus waits for the
+placement to reach the DOM. As a second line of defence the app also *drops* any
+key that is neither the menu's own nor one of its items' (`ownsKey(event.target)`),
+so a key that arrives while the focus is somewhere else cannot reach the panes or
+the shell behind a menu that is meant to be the only thing listening.
+
+Its backdrop is the whole window, which is what makes a click anywhere else, or a
+wheel, a dismissal. The backdrop carries `@contextmenu.prevent` for the release that
+ends a hold: the button is still down when the menu appears, so that release lands
+on the backdrop, and a platform that fires `contextmenu` on the way *up* would
+otherwise find an element with no handler for it. That release is deliberately not
+a click on anything — a menu opened under a held button must not pick the item under
+the pointer when the button comes up. Two places have no menu on purpose: the `..`
+row, and the empty space below the listing.
 
 ## Files
 

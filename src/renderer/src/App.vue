@@ -34,7 +34,12 @@ import {
   type PlaybackClock,
   type StageRequest
 } from '@renderer/lib/preview'
-import type { PaneMenuChoice, PaneMenuItem, PaneMenuRequest } from '@renderer/lib/paneMenu'
+import {
+  shortcutMatches,
+  type PaneMenuChoice,
+  type PaneMenuItem,
+  type PaneMenuRequest
+} from '@renderer/lib/paneMenu'
 import { commitBranchLabel, commitEntries, defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
 import { archiveDisplay, isArchivePath, splitArchivePath } from '@shared/archive'
 import { docFormatFor, docParentDir } from '@shared/doc'
@@ -2487,9 +2492,12 @@ async function changeQuickCd(
  * that repeats what the pointer has just done is a longer way to the same place —
  * so what is left is what the listing cannot say with one click: the viewer, the
  * editor, the full-screen mode, the transfers, rename, delete, the mark, and the
- * folder's own hide list. Each item still carries the key that does the same thing
- * without a menu, since being where those are found is half of what the menu is
- * for.
+ * folder's own hide list. Each item carries the key that runs it, since being where
+ * those are found is half of what the menu is for — the gesture's own key where it
+ * has one, and a letter the menu gives it where it does not (the hide list and the
+ * quick cd bookmarks are written no other way). Those keys are live while the menu
+ * is up, which is what makes the right-hand column a shortcut list rather than a
+ * caption.
  *
  * The items that take a *set* — the transfers, delete and the hide list — take the
  * pane's marks when there are any and the row the menu was opened on otherwise,
@@ -2520,7 +2528,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
       items.push({
         kind: 'action',
         label: 'Move up',
-        hint: 'Alt+Up',
+        key: 'Alt+Up',
         run: () => void changeQuickCd(pane, () => reorderQuickCd(entry.path, -1))
       })
     }
@@ -2528,7 +2536,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
       items.push({
         kind: 'action',
         label: 'Move down',
-        hint: 'Alt+Down',
+        key: 'Alt+Down',
         run: () => void changeQuickCd(pane, () => reorderQuickCd(entry.path, 1))
       })
     }
@@ -2536,6 +2544,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     items.push({
       kind: 'action',
       label: 'Remove from quick cd',
+      key: 'R',
       run: () => void changeQuickCd(pane, () => removeQuickCd(entry.path))
     })
     return items
@@ -2549,13 +2558,13 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     reading.push({
       kind: 'action',
       label: 'View',
-      hint: 'F3',
+      key: 'F3',
       run: () => void openViewer(pane, entry.path, 'view')
     })
     reading.push({
       kind: 'action',
       label: 'Edit',
-      hint: 'F4',
+      key: 'F4',
       run: () => void openViewer(pane, entry.path, 'edit')
     })
   }
@@ -2563,7 +2572,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     reading.push({
       kind: 'action',
       label: 'Full screen',
-      hint: 'Ctrl+Enter',
+      key: 'Ctrl+Enter',
       run: () => openFullscreen(menu.side)
     })
   }
@@ -2582,7 +2591,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
       label: several
         ? `Copy ${targets.length} items to the other pane…`
         : 'Copy to the other pane…',
-      hint: 'F5',
+      key: 'F5',
       run: requestCopy
     },
     {
@@ -2590,18 +2599,25 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
       label: several
         ? `Move ${targets.length} items to the other pane…`
         : 'Move to the other pane…',
-      hint: 'F6',
+      key: 'F6',
       run: requestMove
     },
     // A find result is not a row of the pane's folder, so an in-place rename has
     // no listing to land in; F6's dialog still renames by moving.
     ...(pane.state.find === null
-      ? [{ kind: 'action' as const, label: 'Rename', hint: 'Shift+F6', run: () => pane.beginRename() }]
+      ? [
+          {
+            kind: 'action' as const,
+            label: 'Rename',
+            key: 'Shift+F6',
+            run: () => pane.beginRename()
+          }
+        ]
       : []),
     {
       kind: 'action',
       label: several ? `Delete ${targets.length} items…` : 'Delete…',
-      hint: 'F8',
+      key: 'F8',
       run: requestDelete
     }
   ]
@@ -2611,7 +2627,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     {
       kind: 'action',
       label: marked ? 'Unmark' : 'Mark',
-      hint: 'Insert',
+      key: 'Insert',
       run: () => pane.setSelected(entry.path, !marked)
     },
     // The group keys are pane-wide rather than about this row, but they are
@@ -2621,13 +2637,13 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     {
       kind: 'action',
       label: 'Select group…',
-      hint: '+',
+      key: '+',
       run: () => requestSelectGroup('select', pane)
     },
     {
       kind: 'action',
       label: 'Unselect group…',
-      hint: '-',
+      key: '-',
       run: () => requestSelectGroup('unselect', pane)
     }
   ]
@@ -2660,6 +2676,8 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
           unlisted.length > 1
             ? `Hide ${unlisted.length} items (add to ${HIDE_MARKER})`
             : `Hide (add to ${HIDE_MARKER})`,
+        // Nothing outside the menu writes this list, so the key is the menu's own.
+        key: 'H',
         run: () => void hideEntries(pane, unlisted)
       })
     }
@@ -2670,6 +2688,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
           listed.length > 1
             ? `Remove ${listed.length} from ${HIDE_MARKER}`
             : `Remove from ${HIDE_MARKER}`,
+        key: 'U',
         run: () => void unhideEntries(pane, listed)
       })
     }
@@ -2690,12 +2709,14 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
       belonging.push({
         kind: 'action',
         label: 'Remove from quick cd',
+        key: 'R',
         run: () => void changeQuickCd(pane, () => removeQuickCd(quickCdTarget))
       })
     } else {
       belonging.push({
         kind: 'action',
         label: folder ? 'Add to quick cd' : 'Add this folder to quick cd',
+        key: 'A',
         run: () => void changeQuickCd(pane, () => addQuickCd(quickCdTarget))
       })
     }
@@ -3313,14 +3334,26 @@ function onKeydown(event: KeyboardEvent): void {
 
   // The pane menu holds the keyboard while it is up: Escape closes it, and its own
   // keys — the arrows, Home/End, Enter — are the menu's, which drives itself from
-  // them because it is what is focused. A key that is *not* the menu's is dropped
-  // here rather than left to drive whatever else happens to hold the focus: the
-  // shell's line editor would take the arrows as history, and the panes as cursor
-  // moves, behind a menu that is supposed to be the only thing listening.
+  // them because it is what is focused. The keys it writes beside its items are the
+  // menu's too: `F5` there is the copy, `H` the hide-list write, and every one of
+  // them picks the item it is spelled on rather than being dropped, which is what
+  // makes the right-hand column a shortcut instead of a caption to read and then
+  // hunt for behind the menu. A key that is none of those is dropped here rather
+  // than left to drive whatever else happens to hold the focus: the shell's line
+  // editor would take the arrows as history, and the panes as cursor moves, behind
+  // a menu that is supposed to be the only thing listening.
   if (paneMenu.value !== null) {
     if (event.key === 'Escape') {
       consume(event)
       closePaneMenu()
+      return
+    }
+    const shortcut = paneMenuItems.value.find(
+      (item): item is PaneMenuChoice => item.kind === 'action' && shortcutMatches(event, item.key)
+    )
+    if (shortcut) {
+      consume(event)
+      choosePaneMenuItem(shortcut)
       return
     }
     if (!paneMenuRef.value?.ownsKey(event.target)) consume(event)

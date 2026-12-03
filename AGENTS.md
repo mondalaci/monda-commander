@@ -796,8 +796,14 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   terminal programs' keys, where `F10` is not) and the `Menu` key anchor from
   `cursorMenuAnchor`. The menu holds the keyboard by holding *focus*, so focus must
   wait until placement is in the DOM (a hidden element cannot be focused), and
-  `ownsKey` drops any foreign key. The window-sized backdrop is the dismissal and
-  carries `@contextmenu.prevent`. No menu on the `..` row or the empty space below.
+  `ownsKey` drops any foreign key. **Every item writes the key that runs it**, in
+  that same right-hand column, and those keys stay live while the menu is up
+  (`shortcutMatches` in `lib/paneMenu.ts`, read off `paneMenuItems` before anything
+  is dropped): `F5` there is the copy on the menu's row, and the items no gesture of
+  its own reaches — the `.mchide` writes and the quick cd bookmarks — carry a
+  letter the menu assigns (`H`/`U` and `A`/`R`). The window-sized backdrop is the
+  dismissal and carries `@contextmenu.prevent`. No menu on the `..` row or the empty
+  space below.
 - **An item that takes a set takes the marks.** Copy, Move, Delete and the two
   `.mchide` items read the pane's `selectionTargets` — the marked rows, or the row
   the menu was opened on when none are marked — and their labels carry the count

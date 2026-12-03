@@ -122,7 +122,14 @@ as it goes (holding the left button and dragging instead moves the cursor from
 row to row), and that same press *held* still on a row — or `Ctrl+right-click`,
 or `F2`, or the keyboard's own menu key — opens the row's menu at the
 pointer, the click, the sweep and the hold being told apart by time and by what
-the pointer does rather than by a modifier,
+the pointer does rather than by a modifier. **Every item in that menu writes the key
+that runs it**, and those keys work while the menu is up: `F5` there is the copy,
+`Shift+F6` the rename, `Insert` the mark, on the row the menu was opened on, so the
+right-hand column is a shortcut list rather than a caption. Where a gesture has no
+key of its own — the folder's `.mchide` list and the quick cd bookmarks are written
+no other way — the menu gives it a letter to press there: `H` hides the rows (adds
+them to `.mchide`), `U` takes them back out, `A` adds the folder to quick cd and `R`
+removes it (the same key a quick cd row's own menu writes for the removal),
 
 `Ctrl+O` toggles the terminal, `Ctrl+R` re-lists the active pane,
 
