@@ -1288,9 +1288,30 @@ function addWorkspace(): void {
 const targetPickerOpen = ref(false)
 const targetChoices = ref<Target[]>([])
 const targetError = ref('')
+/** The list's own width (`w-96`) and the margin it keeps from the window's edge. */
+const PICKER_WIDTH = 384
+const PICKER_EDGE = 8
+/**
+ * Where the list opens, in client coordinates. It hangs under the widget the
+ * gesture came from — the pane's own host chip, or the tab strip's "+" — the way
+ * a select opens over the control it belongs to, instead of as a dialog in the
+ * middle of the window. Both of those live in the title area, so the list always
+ * drops downward and only its left edge has to be pulled inside the window.
+ * `caret` is the pointer's centre across the list, so it stays aimed at the
+ * widget even when the list is pulled in from the window's edge.
+ */
+const pickerAnchor = ref<{ left: number; top: number; caret: number }>({
+  left: 0,
+  top: 0,
+  caret: PICKER_WIDTH / 2
+})
+/** The tab strip, so a new tab's picker is anchored under its "+". */
+const workspaceTabs = ref<InstanceType<typeof WorkspaceTabs> | null>(null)
+/** The list itself, for telling a press inside it from one that dismisses it. */
+const pickerCard = ref<HTMLElement | null>(null)
 /**
  * The picker's incremental search. It holds the keyboard from the moment the
- * dialog opens — the field is focused, so a printable key narrows the targets and
+ * list opens — the field is focused, so a printable key narrows the targets and
  * the arrows move the cursor over what is left — exactly as the panes' own search
  * does. Focus never leaves the field, so the arrows are the cursor's alone.
  */
@@ -1411,15 +1432,79 @@ function onPickerKey(event: KeyboardEvent): void {
 const pickerScope = ref<'workspace' | 'pane'>('workspace')
 const pickerSide = ref<PanelSide>('right')
 
+/**
+ * The box the gesture came from. A pane's chip is the control itself; when it is
+ * not drawn (find mode, quick cd) the pane's title bar stands in, so Alt+H still
+ * opens the list where the pane is rather than in the middle of the window.
+ */
+function pickerRectFor(scope: 'workspace' | 'pane', side: PanelSide): DOMRect | null {
+  if (scope === 'pane') {
+    const panel = side === 'left' ? leftPanel.value : rightPanel.value
+    const chip = panel?.hostAnchor()
+    if (chip) return chip
+    const root = panel?.$el as HTMLElement | undefined
+    if (!root) return null
+    const box = root.getBoundingClientRect()
+    return new DOMRect(box.left + 12, box.top + 8, 0, 0)
+  }
+  return workspaceTabs.value?.createAnchor() ?? null
+}
+
+/**
+ * Under the anchor and inside the window: the left edge follows the widget but
+ * never past it, and the list always opens downward, both anchors being in the
+ * title area. The caret is aimed at the widget's centre, clamped inside the
+ * list's rounded corners when the widget sits at the window's edge. With no
+ * anchor at all it falls back to the middle of the top edge, which is the title
+ * bar's own place rather than a dialog's centre.
+ */
+function pickerPlacement(anchor: DOMRect | null): {
+  left: number
+  top: number
+  caret: number
+} {
+  const width = PICKER_WIDTH
+  const wanted = anchor ? anchor.left : window.innerWidth / 2 - width / 2
+  const left = Math.max(PICKER_EDGE, Math.min(wanted, window.innerWidth - width - PICKER_EDGE))
+  const top = anchor ? anchor.bottom + 8 : 48
+  const centre = anchor ? anchor.left + anchor.width / 2 - left : width / 2
+  return { left, top, caret: Math.max(16, Math.min(centre, width - 16)) }
+}
+
+/**
+ * A press outside the list puts it away, and is otherwise left to do what it
+ * would have done — the list is a select rather than a modal layer, so clicking
+ * a pane row dismisses it *and* acts on the row. A press on the widget the list
+ * came from is left alone: that widget's own handler is what toggles it shut.
+ */
+function onPointerDownOutsidePicker(event: PointerEvent): void {
+  if (!targetPickerOpen.value) return
+  const target = event.target
+  if (!(target instanceof Node)) return
+  if (pickerCard.value?.contains(target)) return
+  if (target instanceof Element && target.closest('[data-host-anchor]')) return
+  targetPickerOpen.value = false
+}
+
 async function openTargetPicker(
   scope: 'workspace' | 'pane' = 'workspace',
   side: PanelSide = 'right'
 ): Promise<void> {
+  // A connect is in flight and owns the list's progress; asking for another host
+  // would reset the steps and the bar under it.
+  if (pickerConnecting.value) return
+  // The same widget clicked again is the list's own toggle — a select closes
+  // when its control is pressed a second time, and so does this one.
+  if (targetPickerOpen.value && pickerScope.value === scope && pickerSide.value === side) {
+    targetPickerOpen.value = false
+    return
+  }
   pickerScope.value = scope
   pickerSide.value = side
   targetError.value = ''
   pickerQuery.value = ''
   pickerIndex.value = 0
+  pickerAnchor.value = pickerPlacement(pickerRectFor(scope, side))
   try {
     targetChoices.value = await window.mc.targets.list()
   } catch {
@@ -3158,10 +3243,10 @@ function handlePaneKey(event: KeyboardEvent): void {
 }
 
 /**
- * Whether F1 may open the help. A modal dialog is a surface the help does not
- * annotate — its cards would point at panes the dialog is covering — so the key
- * is not taken as a request to open it there. The viewer is not on this list: it
- * is annotated as itself (`buildHelpEntries` returns its one card).
+ * Whether F1 may open the help. A menu or a picker is a surface the help does
+ * not annotate — its cards would point at panes the list is covering — so the
+ * key is not taken as a request to open it there. The viewer is not on this list:
+ * it is annotated as itself (`buildHelpEntries` returns its one card).
  */
 function canOpenHelp(): boolean {
   return !(
@@ -3204,9 +3289,9 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
-  // The target picker is modal and owns its keys while it is up: Escape closes
-  // it, and the arrows and Enter are handled on the dialog itself. Nothing below
-  // — a tab shortcut, a pane's cursor — should run behind it.
+  // The target picker holds the keyboard while it is up: Escape closes it, and
+  // the arrows and Enter are handled on the list itself. Nothing below — a tab
+  // shortcut, a pane's cursor — should run behind it.
   if (targetPickerOpen.value) {
     if (event.key === 'Escape') {
       consume(event)
@@ -3845,6 +3930,9 @@ window.addEventListener('keydown', onKeydown, { capture: true })
 window.addEventListener('pointerdown', onPointerDownSelect, { capture: true })
 window.addEventListener('pointerup', onPointerUpSelect, { capture: true })
 window.addEventListener('pointercancel', onPointerUpSelect, { capture: true })
+// The host list is not modal, so it is put away by a press anywhere else — and
+// that press goes on to do what it would have done.
+window.addEventListener('pointerdown', onPointerDownOutsidePicker)
 // The selection itself is watched too, so its text is in hand before any focus
 // change can fold it away.
 document.addEventListener('selectionchange', onSelectionChange)
@@ -3895,6 +3983,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerdown', onPointerDownSelect, { capture: true })
   window.removeEventListener('pointerup', onPointerUpSelect, { capture: true })
   window.removeEventListener('pointercancel', onPointerUpSelect, { capture: true })
+  window.removeEventListener('pointerdown', onPointerDownOutsidePicker)
   document.removeEventListener('selectionchange', onSelectionChange)
   window.removeEventListener('focus', restoreFocus)
   document.removeEventListener('focusout', onFocusDrop)
@@ -3908,6 +3997,7 @@ onBeforeUnmount(() => {
   <div class="flex h-full flex-col overflow-hidden bg-bg text-fg select-none">
     <TitleBar>
       <WorkspaceTabs
+        ref="workspaceTabs"
         data-help="tabs"
         :tabs="workspaces"
         :active-index="activeIndex"
@@ -3929,65 +4019,72 @@ onBeforeUnmount(() => {
       </template>
     </TitleBar>
 
-    <!-- A new workspace is a new connection, so the target is chosen first:
-         local and root are always offered, the saved remotes follow, and a
-         remote can be added here. -->
+    <!-- A host is chosen in place. The list is anchored under the widget the
+         gesture came from — the pane's title-bar chip, or the tab strip's "+" —
+         so it reads as a select opening over its own control rather than a
+         dialog in the middle of the window. It is not modal either: a press
+         anywhere else puts it away and still lands where it was aimed. -->
     <div
       v-if="targetPickerOpen"
-      class="fixed inset-0 z-50 flex items-center justify-center bg-black/40"
-      @click.self="targetPickerOpen = false"
+      ref="pickerCard"
+      class="fixed z-50 flex max-h-[70vh] w-96 flex-col rounded-md border border-border bg-surface p-2 text-ui-sm shadow-xl"
+      :style="{ left: `${pickerAnchor.left}px`, top: `${pickerAnchor.top}px` }"
+      @keydown="onPickerKey"
     >
-      <div
-        class="w-96 rounded-lg border border-border bg-surface p-3 text-ui-sm shadow-xl"
-        @keydown="onPickerKey"
-      >
-        <div class="mb-2 text-fg-bright">{{ pickerTitle }}</div>
-        <input
-          ref="pickerInput"
-          v-model="pickerQuery"
-          class="mb-2 w-full rounded border border-border bg-bg px-2 py-1 text-fg outline-none"
-          placeholder="Search targets"
-          spellcheck="false"
-          autocomplete="off"
-        />
-        <div class="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
-          <button
-            v-for="(choice, index) in pickerFiltered"
-            :key="choice.id"
-            type="button"
-            tabindex="-1"
-            class="flex items-center justify-between rounded px-2 py-1 text-left outline-none"
-            :class="index === pickerIndex ? 'bg-accent text-fg-bright' : 'text-fg hover:bg-hover'"
-            @mouseenter="pickerIndex = index"
-            @click="chooseTarget(choice)"
+      <!-- The select's pointer: a diamond straddling the top edge, aimed at the
+           widget's centre so the list visibly belongs to that control rather
+           than floating near it. -->
+      <span
+        class="absolute -top-[5px] h-2.5 w-2.5 rotate-45 rounded-[2px] border-l border-t border-border bg-surface"
+        :style="{ left: `${pickerAnchor.caret - 5}px` }"
+        aria-hidden="true"
+      ></span>
+      <div class="mb-1.5 text-fg-bright">{{ pickerTitle }}</div>
+      <input
+        ref="pickerInput"
+        v-model="pickerQuery"
+        class="mb-1.5 w-full rounded border border-border bg-bg px-2 py-1 text-fg outline-none"
+        placeholder="Search targets"
+        spellcheck="false"
+        autocomplete="off"
+      />
+      <div class="flex max-h-56 flex-col gap-0.5 overflow-y-auto">
+        <button
+          v-for="(choice, index) in pickerFiltered"
+          :key="choice.id"
+          type="button"
+          tabindex="-1"
+          class="flex items-center justify-between rounded px-2 py-1 text-left outline-none"
+          :class="index === pickerIndex ? 'bg-accent text-fg-bright' : 'text-fg hover:bg-hover'"
+          @mouseenter="pickerIndex = index"
+          @click="chooseTarget(choice)"
+        >
+          <span class="truncate">{{ targetLabel(choice) }}</span>
+          <span
+            class="ml-2 shrink-0"
+            :class="index === pickerIndex ? 'text-fg-bright/70' : 'text-fg-dim'"
           >
-            <span class="truncate">{{ targetLabel(choice) }}</span>
-            <span
-              class="ml-2 shrink-0"
-              :class="index === pickerIndex ? 'text-fg-bright/70' : 'text-fg-dim'"
-            >
-              {{ choice.kind }}
-            </span>
-          </button>
-          <div
-            v-if="pickerConnecting"
-            ref="pickerHost"
-            class="connect-title relative rounded px-2 py-1 text-accent"
-          >
-            <ConnectLog :steps="pickerSteps" />
-          </div>
-          <div
-            v-else-if="pickerFiltered.length === 0 && pickerParsed"
-            class="px-2 py-1 text-fg-dim"
-          >
-            Press Enter to connect to {{ pickerParsed.user }}@{{ pickerParsed.host }}
-          </div>
-          <div v-else-if="pickerFiltered.length === 0" class="px-2 py-1 text-fg-dim">
-            No matching target
-          </div>
+            {{ choice.kind }}
+          </span>
+        </button>
+        <div
+          v-if="pickerConnecting"
+          ref="pickerHost"
+          class="connect-title relative rounded px-2 py-1 text-accent"
+        >
+          <ConnectLog :steps="pickerSteps" />
         </div>
-        <div v-if="targetError" class="mt-2 text-danger">{{ targetError }}</div>
+        <div
+          v-else-if="pickerFiltered.length === 0 && pickerParsed"
+          class="px-2 py-1 text-fg-dim"
+        >
+          Press Enter to connect to {{ pickerParsed.user }}@{{ pickerParsed.host }}
+        </div>
+        <div v-else-if="pickerFiltered.length === 0" class="px-2 py-1 text-fg-dim">
+          No matching target
+        </div>
       </div>
+      <div v-if="targetError" class="mt-2 text-danger">{{ targetError }}</div>
     </div>
 
     <!-- The wrapper is the positioning context for the viewer overlay, which

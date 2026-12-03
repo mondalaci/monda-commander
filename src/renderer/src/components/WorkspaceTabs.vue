@@ -25,6 +25,19 @@ const emit = defineEmits<{
 }>()
 
 /**
+ * The "+" itself. A new tab's host is chosen in a list anchored under this
+ * button, so the app needs its box: Ctrl+T makes the same gesture without a
+ * click, and both open the picker in the one place.
+ */
+const createButton = ref<HTMLButtonElement | null>(null)
+
+function createAnchor(): DOMRect | null {
+  return createButton.value?.getBoundingClientRect() ?? null
+}
+
+defineExpose({ createAnchor })
+
+/**
  * HTML5 drag state. `dragIndex` is the tab being dragged; `dropIndex` is the
  * gap it would land in, in the *original* indexing, so it can be 0..length.
  * A half-tab midpoint decides whether a drop goes before or after the hovered
@@ -159,6 +172,8 @@ function onDrop(event: DragEvent): void {
     ></div>
 
     <button
+      ref="createButton"
+      data-host-anchor="workspace"
       type="button"
       class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-dim transition-colors hover:bg-hover hover:text-fg"
       title="New terminal (Ctrl+T)"

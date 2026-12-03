@@ -3312,11 +3312,13 @@ overlay is only for a tab opening (`connectShared`). That is also the pane's own
 first connect, so `setPaneTarget` turns that pane's step tracking on for the
 length of its `init`, while the tab's log stays out of it.
 
-The same log is drawn in the target picker, because a host being *added* is
-connected there before its workspace exists — the picker is where that wait
-happens, and the workspace then opens already connected. (An already-connected
-host shows only `Connecting…` and the home read, which is all the work there
-is.)
+The same log is drawn in the host list, because a host being *added* is connected
+there before its workspace exists — the picker is where that wait happens, and
+the workspace then opens already connected. That list is a select rather than a
+dialog: it drops from the widget the gesture came from (a pane's host chip, or
+the tab strip's `+`) with a pointer aimed at its centre, its search field holds
+the keyboard, and a click anywhere else puts it away. (An already-connected host
+shows only `Connecting…` and the home read, which is all the work there is.)
 
 The bar is the same `styles/connect.css` treatment as before — a hard-edged fill
 across the element's own background — so the wait is stated by the chrome the

@@ -211,8 +211,8 @@ const emit = defineEmits<{
   /** The embedded editor's buffer, on its own debounce, for the live preview. */
   (event: 'editor-change', text: string): void
   /**
-   * The title bar's host chip was clicked: the app asks which host this pane
-   * should show. Alt+H is the same gesture.
+   * The title bar's host chip was clicked: the app opens the host list under it
+   * for this pane. Alt+H is the same gesture.
    */
   (event: 'change-host'): void
 }>()
@@ -1669,6 +1669,13 @@ const shownStage = ref<StageRequest | null>(null)
 
 /** The pane's own content — bar, listing, footer — which a display blurs. */
 const paneContent = ref<HTMLElement | null>(null)
+
+/**
+ * The host chip in the title bar. The app's host picker is anchored to it, so the
+ * list opens where the gesture was made rather than as a dialog in the middle of
+ * the window — a chip click and Alt+H share it.
+ */
+const hostChip = ref<HTMLButtonElement | null>(null)
 
 /** The in-pane editor, when this pane is a document's edit session. */
 const embeddedEditor = ref<InstanceType<typeof FileViewer> | null>(null)
@@ -3980,6 +3987,15 @@ function contentEl(): HTMLElement | null {
   return paneContent.value
 }
 
+/**
+ * The host chip's box, in client coordinates, which the app's anchored host
+ * picker opens under. Null only when the chip is not drawn (find mode, quick cd,
+ * no listing), where the app falls back to the title bar's own place.
+ */
+function hostAnchor(): DOMRect | null {
+  return hostChip.value?.getBoundingClientRect() ?? null
+}
+
 function previewRect(): DOMRect | null {
   // In the wall a display is revealed out of the cursor's own *tile* — the
   // picture the user is looking at — rather than the footer's little box, which
@@ -4686,6 +4702,7 @@ function editorSave(): void {
 
 defineExpose({
   contentEl,
+  hostAnchor,
   previewRect,
   previewBarRect,
   previewPosition,
@@ -5832,6 +5849,8 @@ function onRenameBlur(): void {
                background is the accent, keeps the dark hairline it always had. -->
           <button
             v-if="!findMode && !quickCdMode"
+            ref="hostChip"
+            data-host-anchor="pane"
             type="button"
             class="group mr-2 flex h-5 max-w-[45%] shrink-0 items-center rounded border px-1.5 hover:bg-hover"
             :class="hostChipClass"
