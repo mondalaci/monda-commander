@@ -569,6 +569,8 @@ export interface McRemoteEvent {
   cwd?: string
   /** For a `pty:state` event: whether the shell owns the terminal's foreground. */
   idle?: boolean
+  /** For a `pty:state` event: whether the pty's child is a multiplexer's client. */
+  mux?: boolean
   /** For an `open:progress` event: the bytes of a remote open copied so far. */
   loaded?: number
   /** For an `open:progress` event: the file's size, as far as it was known. */

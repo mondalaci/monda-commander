@@ -20,7 +20,7 @@ import (
 // operation to the protocol is what bumps it — and so is a change in what an
 // existing request takes or what its answer means, since a stale daemon answering
 // the old way would be taken as current.
-const relayVersion = 25
+const relayVersion = 27
 
 type HelloInfo struct {
 	Version      int    `json:"version"`
@@ -34,6 +34,10 @@ type HelloInfo struct {
 type PtyState struct {
 	Cwd  *string `json:"cwd"`
 	Idle bool    `json:"idle"`
+	// Mux says the pty's child is a multiplexer's client: the command line on
+	// show is the client's pane, so `idle` and the screen are the client's, not a
+	// shell prompt's.
+	Mux bool `json:"mux"`
 }
 
 func main() {
@@ -414,13 +418,13 @@ func handle(conn *Conn, req Request, id uint32) {
 		respond(nil, nil)
 
 	case "pty:state":
-		cwd, idle := ptyState(req.ID)
+		cwd, idle, mux := ptyState(req.ID)
 		var cwdPtr *string
 		if cwd != "" {
 			value := cwd
 			cwdPtr = &value
 		}
-		respond(PtyState{Cwd: cwdPtr, Idle: idle}, nil)
+		respond(PtyState{Cwd: cwdPtr, Idle: idle, Mux: mux}, nil)
 
 	default:
 		respond(nil, fsError("ENOTSUP", fmt.Sprintf("unknown operation %q", req.Op)))

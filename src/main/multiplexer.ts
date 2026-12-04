@@ -4,7 +4,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 
 /**
- * The directory of a shell that a terminal multiplexer owns.
+ * The pane of a shell that a terminal multiplexer owns.
  *
  * `pty:state` reads the pty child's `/proc` cwd, which is the directory the
  * shell was started in. A shell that runs `tmux` hands the pty to the
@@ -12,8 +12,9 @@ import * as path from 'node:path'
  * while the shell in its pane does — so the pane's directory has to be asked of
  * the multiplexer itself. tmux is the one asked: a client is found by the tty it
  * was given (our pty), and the server by the sockets in its socket directory,
- * since more than one may exist. See docs/design.md, "The shell announces its
- * state".
+ * since more than one may exist. The pane's shell comes back with the directory
+ * because the same client's process group cannot answer "is it at a prompt" —
+ * see docs/design.md, "The shell announces its state".
  */
 
 /** A tmux answer that takes longer than this is no answer at all. */
@@ -35,32 +36,46 @@ export function isMultiplexerClient(pid: number): boolean {
   return false
 }
 
+/** A multiplexer's answer about the pane its client is showing. */
+export interface MultiplexerPane {
+  /** The active pane's directory — the shell's own never moves. */
+  path: string
+  /**
+   * The pane's shell. The command line on show belongs to *that* process's pty,
+   * so "is it at a prompt" is its `tpgid`, not the client's — a client's process
+   * group makes it look idle for ever.
+   */
+  shell: number
+}
+
 /**
- * The active pane's directory of the tmux client that holds this pid's pty, or
- * `''` when there is none to ask (no tmux, no client on that tty, a server that
- * did not answer).
+ * The active pane of the tmux client that holds this pid's pty, or null when
+ * there is none to ask (no tmux, no client on that tty, a server that did not
+ * answer).
  */
-export function paneCwdOf(pid: number): Promise<string> {
+export function paneOf(pid: number): Promise<MultiplexerPane | null> {
   return new Promise((resolve) => {
     const tty = readLink(`/proc/${pid}/fd/0`)
-    if (!tty.startsWith('/dev/')) return resolve('')
+    if (!tty.startsWith('/dev/')) return resolve(null)
     const sockets = tmuxSockets(pid)
 
     const ask = (index: number): void => {
-      if (index >= sockets.length) return resolve('')
+      if (index >= sockets.length) return resolve(null)
       const socket = sockets[index]
-      if (socket === undefined) return resolve('')
-      // `client_tty` is what ties a client to our pty; the pane path beside it
-      // is the answer. One call, because a tmux process is not free.
+      if (socket === undefined) return resolve(null)
+      // `client_tty` is what ties a client to our pty; the path and the pane's
+      // shell beside it are the answer, in the one call tmux is worth.
       execFile(
         'tmux',
-        ['-S', socket, 'list-clients', '-F', '#{client_tty}\t#{pane_current_path}'],
+        ['-S', socket, 'list-clients', '-F', '#{client_tty}\t#{pane_current_path}\t#{pane_pid}'],
         { timeout: TMUX_TIMEOUT_MS },
         (error, stdout) => {
           if (error === null) {
             for (const line of stdout.split('\n')) {
-              const [client, dir] = line.split('\t')
-              if (client === tty && dir) return resolve(dir)
+              const [client, dir, shell] = line.split('\t')
+              if (client === tty && dir) {
+                return resolve({ path: dir, shell: Number(shell) || 0 })
+              }
             }
           }
           ask(index + 1)

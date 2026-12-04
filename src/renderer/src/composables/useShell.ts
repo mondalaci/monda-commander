@@ -30,6 +30,14 @@ export interface Shell {
   readonly cwd: Ref<string | null>
   readonly idle: Ref<boolean>
   /**
+   * Whether the pty's child is a multiplexer's client. The command line on show
+   * is then the multiplexer's pane — a shell of its own — so `idle` reports that
+   * pane's shell's foreground group, and the client's own screen says nothing
+   * about a prompt (it holds the alternate screen for ever). The terminal's busy
+   * rule reads both facts.
+   */
+  readonly mux: Ref<boolean>
+  /**
    * The exit code once the shell process has ended, or null while it runs. The
    * app watches this to take the terminal's tab away: `exit` (or Ctrl+D) is the
    * user closing a terminal, and a session with no prompt is of no use to the
@@ -89,6 +97,7 @@ export function createShell(
   const started = ref(false)
   const cwd = ref<string | null>(null)
   const idle = ref(false)
+  const mux = ref(false)
   const inputLine = ref('')
   const commandSeq = ref(0)
   const lastCommand = ref('')
@@ -120,6 +129,7 @@ export function createShell(
    */
   function applyState(snapshot: PtyStateSnapshot): void {
     idle.value = snapshot.idle
+    mux.value = snapshot.mux
     if (snapshot.cwd && snapshot.cwd !== cwd.value) cwd.value = snapshot.cwd
   }
 
@@ -146,6 +156,7 @@ export function createShell(
     startPromise = null
     started.value = false
     idle.value = false
+    mux.value = false
   }
 
   function ensureStarted(spawnCwd: string, cols: number, rows: number): Promise<void> {
@@ -291,6 +302,7 @@ export function createShell(
     startPromise = null
     started.value = false
     idle.value = false
+    mux.value = false
     // A persistent shell — a host's, living in the relay daemon — is only
     // detached by closing its view, never ended: reopening the host reattaches
     // to it. A local shell has no daemon to live in, so closing its tab ends it
@@ -303,6 +315,7 @@ export function createShell(
     started,
     cwd,
     idle,
+    mux,
     inputLine,
     commandSeq,
     lastCommand,

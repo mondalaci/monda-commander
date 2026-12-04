@@ -52,6 +52,25 @@ object (`createWorkspace`) survives tab switches, so its shell's `startPromise`,
 buffer and cwd are preserved and remounting the view re-attaches rather than
 respawns.
 
+#### The replay is parsed with the input side held
+
+A terminal answers what it parses: a device-attribute query, a cursor-position
+question, a colour request are all answered by emitting the answer on the same
+`onData` a keystroke arrives on, which is wired to the pty. Live, that is the
+reply a program is waiting for. Replayed, it is the answer to a question a program
+asked once, long ago, and the shell reads it as typing — so every workspace switch
+replayed its history, re-answered those queries, and typed `1;2c0;276;0c` onto the
+command line (the reply to `CSI c` and `CSI > c`), where it also pushed the line
+the `cd` sync and the prompt capture read out of agreement with the screen.
+
+So `TerminalPane` parses the replay with `replaying` set and releases it on the
+write's own callback: after the history's last byte, and before the next write is
+parsed, because live output is appended behind it. Nothing current is refused, and
+the replay's device answers never reach the pty. A history replay is a *drawing*
+of what happened, not a conversation — a server-side grid model would sidestep the
+whole class (see "A drop is a reconnect, not an error", byte replay's other
+limit), and this is the same replay done honestly within what bytes can promise.
+
 ### The collapsed strip is the shell, so its input line is state we model
 
 `shell.inputLine` (one per workspace) is fed from xterm's `onData`. It decides
@@ -167,16 +186,34 @@ whether the shell is at a prompt. A shell that a multiplexer owns is asked of th
 multiplexer instead (see "The shell announces its state"), which is as Linux-only
 as the rest: tmux is found by the sockets in the user's socket directory and the
 client by the tty in `/proc`. Elsewhere it reports `idle: false`, which disables
-injection rather than guessing.
+injection rather than guessing. That same answer is reported as `mux`, and it
+changes what `idle` means: for a multiplexer's client, `idle` is the *pane's*
+shell's foreground group, which is the command line on show (see below).
 
 ### The strip shows one thing: whether the command line is busy
 
 The app does not try to name what is running. Busy is the reading that both
 sources can give honestly: `!shell.idle` (a child owns the terminal's foreground
 process group) **or** xterm's active buffer being the alternate one (a
-full-screen program). The second also covers a multiplexer client, which keeps
-the alternate screen up for its whole life; no separate multiplexer flag is
-needed for the strip.
+full-screen program).
+
+A multiplexer's client is the exception, and it needs the flag it already has.
+A host's login file commonly runs `tmux attach`, so the pty's child is bash and
+the client is *its* child, sharing bash's process group (job control is off
+before a login file runs) — `idle` says "at a prompt" for ever, and the client
+keeps the alternate screen up for its whole life, so the screen half says busy
+even though the command line on show is the tmux pane's own shell. The strip
+would be orange for ever on such a host. `PtyStateSnapshot.mux` — the same answer
+the panel follows the pane's directory by, asked of the multiplexer itself — says
+the child is a client, and the state is then read from **the pane** instead of
+the client: `pane_current_path` for the directory (as before), and the pane's own
+shell (`pane_pid`) for the prompt question, because the pane's pty is the
+terminal the user is typing into. `tpgid` on that shell is the pane's prompt test
+exactly as it is a plain shell's: at a prompt the pane's shell owns its
+foreground group, and a command in the pane takes it — tmux itself is not in the
+way. So the strip keeps its meaning inside a multiplexer; what `mux` silences is
+only the *client's* alternate screen, which is tmux's UI and not a program
+holding the command line.
 
 `TerminalPane` derives that boolean itself — only the renderer knows the
 alternate screen, and only main's `/proc` read knows the foreground group — and
@@ -3486,12 +3523,21 @@ follows the shell". The client is detected (`tmux` in the process title, or a
 `tmux` child of the shell) and the pane's directory is asked of the multiplexer:
 its clients are listed through every socket in the user's tmux socket directory,
 the one whose `client_tty` is our pty is ours, and its `pane_current_path` is the
-answer. A process is not free, so the question is asked once the output settles
-(120 ms), not per chunk, and the detection is cached for 250 ms because a shell may
-start or leave a multiplexer at any prompt — a poll asks at once, since it is the
-safety net for a push that was missed. `src/main/multiplexer.ts` is the local half
-and `relay/pty.go`'s `paneCwdOf` the remote one; both fall back to the child's
-`/proc` directory when no client answers.
+answer. The same answer carries the pane's shell (`pane_pid`), and the prompt
+question is asked of *that* — the client's own process group is bash's, so it
+would report "at a prompt" for ever. A process is not free, so the question is
+asked once the output settles (120 ms), not per chunk, and the detection is cached
+for 250 ms because a shell may start or leave a multiplexer at any prompt — a
+poll asks at once, since it is the safety net for a push that was missed.
+`src/main/multiplexer.ts` is the local half and `relay/pty.go`'s `paneOf` the
+remote one; both fall back to the child's `/proc` directory when no client
+answers.
+
+That detection is part of the state too: `PtyStateSnapshot.mux` says the child is
+a multiplexer's client, and both readers of the state need it. The panel's `cwd`
+is the pane's (as above), `idle` is the pane's shell's foreground group, and the
+strip's busy rule needs `mux` to drop the client's own alternate screen. See "The
+strip shows one thing".
 
 ### The connect is a labelled, determinate wait, step by step
 

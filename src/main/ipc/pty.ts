@@ -2,7 +2,7 @@ import { existsSync, readFileSync, readlinkSync } from 'node:fs'
 import * as os from 'node:os'
 import { ipcMain, type WebContents } from 'electron'
 import * as pty from 'node-pty'
-import { isMultiplexerClient, paneCwdOf } from '../multiplexer'
+import { isMultiplexerClient, paneOf } from '../multiplexer'
 import type {
   PtyDataEvent,
   PtyExitEvent,
@@ -29,11 +29,13 @@ interface PtySession {
    */
   sent: PtyStateSnapshot | null
   /**
-   * What the multiplexer last answered for its pane's directory (see
-   * multiplexer.ts), whether this is one at all, and the timer that asks it.
-   * The client's own cwd never moves, so this is the answer that matters.
+   * What the multiplexer last answered for its pane (see multiplexer.ts),
+   * whether this is one at all, and the timer that asks it. The client's own
+   * cwd never moves and its process group makes it look forever idle, so the
+   * pane's own shell is what the state is read from.
    */
   paneCwd: string
+  paneShell: number
   mux: boolean
   muxAt: number
   paneTimer: NodeJS.Timeout | null
@@ -67,11 +69,13 @@ function readProcessCwd(pid: number): string | null {
 }
 
 /**
- * True when the shell itself owns the terminal's foreground process group,
- * i.e. it is sitting at a prompt rather than running a child command. That is
- * the only state in which injecting a command is safe.
+ * True when the process owns the terminal's foreground process group, i.e. the
+ * shell is sitting at a prompt rather than running a child command. That is the
+ * only state in which injecting a command is safe. A multiplexer's pane is
+ * asked the same question of *its* shell: the pane's pty is the command line the
+ * user sees.
  */
-function isShellAtPrompt(pid: number): boolean {
+function ownsForeground(pid: number): boolean {
   if (process.platform !== 'linux') return false
   try {
     const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
@@ -88,11 +92,13 @@ function isShellAtPrompt(pid: number): boolean {
 }
 
 function snapshotOf(session: PtySession): PtyStateSnapshot {
-  const cwd =
-    multiplexed(session) && session.paneCwd !== ''
-      ? session.paneCwd
-      : readProcessCwd(session.pid)
-  return { cwd, idle: isShellAtPrompt(session.pid) }
+  const mux = multiplexed(session)
+  const cwd = mux && session.paneCwd !== '' ? session.paneCwd : readProcessCwd(session.pid)
+  // The command line is the multiplexer's pane when there is one: the client's
+  // own process group is bash's, so asking about it would answer "idle" for
+  // ever. The pane's shell is the one that goes busy.
+  const pid = mux && session.paneShell !== 0 ? session.paneShell : session.pid
+  return { cwd, idle: ownsForeground(pid), mux }
 }
 
 /**
@@ -105,7 +111,10 @@ function multiplexed(session: PtySession): boolean {
   if (now - session.muxAt < MUX_CHECK_TTL_MS) return session.mux
   session.muxAt = now
   session.mux = isMultiplexerClient(session.pid)
-  if (!session.mux) session.paneCwd = ''
+  if (!session.mux) {
+    session.paneCwd = ''
+    session.paneShell = 0
+  }
   return session.mux
 }
 
@@ -123,26 +132,37 @@ function sendState(session: PtySession): void {
   if (session.owner.isDestroyed()) return
   const next = snapshotOf(session)
   const sent = session.sent
-  if (sent !== null && sent.cwd === next.cwd && sent.idle === next.idle) return
+  if (
+    sent !== null &&
+    sent.cwd === next.cwd &&
+    sent.idle === next.idle &&
+    sent.mux === next.mux
+  ) {
+    return
+  }
   session.sent = next
   session.owner.send('pty:state', { id: session.id, ...next } satisfies PtyStateEvent)
 }
 
 /**
- * Ask the multiplexer for its pane's directory once the output settles: a long
- * command costs one tmux process at its end, not one per chunk.
+ * Ask the multiplexer for its pane once the output settles: a long command costs
+ * one tmux process at its end, not one per chunk. The pane's shell is stored too,
+ * so the prompt question is asked of it rather than of the client.
  */
 function schedulePaneCwd(session: PtySession): void {
   if (session.paneTimer !== null) clearTimeout(session.paneTimer)
   session.paneTimer = setTimeout(() => {
     session.paneTimer = null
-    void readPaneCwd(session)
+    void readPane(session)
   }, PANE_CWD_DELAY_MS)
 }
 
-async function readPaneCwd(session: PtySession): Promise<void> {
-  const cwd = await paneCwdOf(session.pid)
-  if (cwd !== '') session.paneCwd = cwd
+async function readPane(session: PtySession): Promise<void> {
+  const pane = await paneOf(session.pid)
+  if (pane !== null) {
+    session.paneCwd = pane.path
+    session.paneShell = pane.shell
+  }
   if (sessions.get(session.id) !== session) return
   sendState(session)
 }
@@ -186,6 +206,7 @@ export function registerPtyHandlers(): void {
       pid: proc.pid,
       sent: null,
       paneCwd: '',
+      paneShell: 0,
       mux: false,
       muxAt: 0,
       paneTimer: null
@@ -240,10 +261,13 @@ export function registerPtyHandlers(): void {
   // last answer the output settled with.
   ipcMain.handle('pty:state', async (_event, id: string): Promise<PtyStateSnapshot> => {
     const session = sessions.get(id)
-    if (!session) return { cwd: null, idle: false }
+    if (!session) return { cwd: null, idle: false, mux: false }
     if (multiplexed(session)) {
-      const cwd = await paneCwdOf(session.pid)
-      if (cwd !== '') session.paneCwd = cwd
+      const pane = await paneOf(session.pid)
+      if (pane !== null) {
+        session.paneCwd = pane.path
+        session.paneShell = pane.shell
+      }
     }
     return snapshotOf(session)
   })

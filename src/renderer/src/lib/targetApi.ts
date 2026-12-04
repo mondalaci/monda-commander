@@ -308,9 +308,13 @@ function remotePty(target: Target): McPtyApi {
     },
     state: async (ptyId) => {
       const response = await request(id, 'pty:state', { id: ptyId })
-      if (!response.ok) return { cwd: null, idle: false } satisfies PtyStateSnapshot
-      const data = (response.data ?? {}) as { cwd?: string | null; idle?: boolean }
-      return { cwd: data.cwd ?? null, idle: Boolean(data.idle) } satisfies PtyStateSnapshot
+      if (!response.ok) return { cwd: null, idle: false, mux: false } satisfies PtyStateSnapshot
+      const data = (response.data ?? {}) as { cwd?: string | null; idle?: boolean; mux?: boolean }
+      return {
+        cwd: data.cwd ?? null,
+        idle: Boolean(data.idle),
+        mux: Boolean(data.mux)
+      } satisfies PtyStateSnapshot
     },
     onState: (handler) => {
       return window.mc.remote.onEvent((event) => {
@@ -319,7 +323,8 @@ function remotePty(target: Target): McPtyApi {
         handler({
           id: event.id,
           cwd: typeof event.cwd === 'string' ? event.cwd : null,
-          idle: Boolean(event.idle)
+          idle: Boolean(event.idle),
+          mux: Boolean(event.mux)
         })
       })
     },

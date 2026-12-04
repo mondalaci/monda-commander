@@ -579,6 +579,15 @@ export interface PtyExitEvent {
 export interface PtyStateSnapshot {
   cwd: string | null
   idle: boolean
+  /**
+   * Whether the pty's child is a multiplexer's client. It changes what `idle`
+   * and the screen mean: the client owns the alternate screen for its whole
+   * life, so the screen says nothing about a prompt — while `idle` is the *pane's*
+   * shell's answer, since that pty is the command line on show. The panel already
+   * follows the pane's directory through this flag; the terminal's busy rule
+   * needs it to ignore the client's screen.
+   */
+  mux: boolean
 }
 
 /**

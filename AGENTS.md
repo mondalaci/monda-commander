@@ -55,10 +55,11 @@ src/main/find.ts         the local host-side Find file walk: name/content, batch
 src/main/identity.ts     an entry's owner and group: uid/gid -> names from
                          /etc/passwd and /etc/group, read once and kept (the
                          number itself where nothing names the id)
-src/main/multiplexer.ts  the directory of a shell a multiplexer owns: whether
-                         the pty child is a tmux client, and the active pane's
-                         path from the client whose tty is our pty (its own
-                         /proc cwd never moves)
+src/main/multiplexer.ts  the pane of a shell a multiplexer owns: whether the pty
+                         child is a tmux client, and the active pane's path and
+                         shell pid from the client whose tty is our pty (its own
+                         /proc cwd never moves, and its process group always
+                         looks idle)
 src/main/videoCodec.ts   header-only codec sniff for ISOBMFF (mp4/m4v/mov)
 relay/videoCodec.go      the same walk on a host, answering fs:videoCodec so a
                          remote clip is judged before it is streamed
@@ -345,14 +346,17 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   `tmux attach` (a host's login file often does it) hands the pty to tmux's client,
   and that client's `/proc` cwd is where tmux started and never moves while the
   pane's shell `cd`s — so the panel would sit still for ever. `main/multiplexer.ts`
-  and the relay's `paneCwdOf` detect the client (tmux in the process title, or a
-  tmux child) and take `pane_current_path` from the client whose `client_tty` is
-  our pty, listed through the sockets in the user's tmux socket directory. Asked
-  once the output settles (120ms), not per chunk, and the detection is cached 250ms
-  because a shell may start or leave one at any prompt (a poll asks at once, being
-  the safety net for a missed push); with no client answering, the child's `/proc`
-  directory stands. A daemon that predates this is replaced — `RELAY_VERSION`
-  covers a change in what an answer *means*, not only a new op.
+  and the relay's `paneOf` detect the client (tmux in the process title, or a
+  tmux child) and take `pane_current_path` **and `pane_pid`** from the client whose
+  `client_tty` is our pty, listed through the sockets in the user's tmux socket
+  directory. The pid matters as much as the path: the client shares bash's process
+  group, so `idle` would be true for ever, while the pane's own shell goes busy
+  when a command runs. Asked once the output settles (120ms), not per chunk, and
+  the detection is cached 250ms because a shell may start or leave one at any
+  prompt (a poll asks at once, being the safety net for a missed push); with no
+  client answering, the child's `/proc` directory stands. A daemon that predates
+  this is replaced — `RELAY_VERSION` covers a change in what an answer *means*, not
+  only a new op.
 - **A `cd` typed at the prompt that did not take is said in the pane's notice.**
   The command line is the real shell, so the shell's own complaint lands a row
   above the prompt the collapsed strip shows — `Ctrl+O` is the only way to see it
@@ -928,7 +932,7 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   elapsed time, with a band travelling along the row's bottom edge. The title says
   nothing while the walk runs and carries the final count once it ends. The
   relay's `relayVersion` and `RELAY_VERSION` move together, and the bundled relay
-  is rebuilt with them (they are at 25 now). Reasoning in
+  is rebuilt with them (they are at 27 now). Reasoning in
   [`docs/design.md`](docs/design.md), "Find file is a host-side walk, and its
   results are the pane".
 
@@ -1755,10 +1759,23 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **The terminal is a surface of its own**: xterm `background`/`cursorAccent` are
   `--color-surface-2`, and the sixteen ANSI slots are **xterm's defaults**, not VS
   Code's.
+- **A replay is parsed with the input side held.** `attachTerminal` hands a fresh
+  view the session's history, and a terminal *answers* what it parses — device
+  attributes, a cursor position, a colour — on the same `onData` a keystroke
+  arrives on. Replayed, those answers are the reply to a question nobody is
+  asking any more, and the pty reads them as typing: every workspace switch typed
+  `1;2c0;276;0c` onto the command line. `TerminalPane.replaying` is dropped on
+  the replay write's own callback, so live output is still answered.
 - **The strip says only whether the command line is busy.** Busy is
   `!shell.idle` (a child owns the foreground process group) or xterm's active
-  buffer being the alternate one (a full-screen program, which also covers a
-  multiplexer client). `TerminalPane` derives it itself and draws an orange rule
+  buffer being the alternate one (a full-screen program). A multiplexer's client
+  answers neither question for itself — it holds the alternate screen for ever
+  and shares the login shell's process group — so `PtyStateSnapshot.mux` makes
+  the state be read from **the pane**: the directory from
+  `pane_current_path`, and the prompt from the pane's own shell (`pane_pid`),
+  whose `tpgid` is the same test a plain shell gets. `mux` then only silences the
+  client's screen half. `TerminalPane` derives the boolean itself and draws an
+  orange rule
   (`--color-warning`) one pixel below the panes' outline, just above the command
   line. The rule is 2px and absolutely positioned, so it never takes a row or
   changes the pty's geometry; it fades in and out with the state

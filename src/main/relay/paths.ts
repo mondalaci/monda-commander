@@ -13,7 +13,7 @@ import { app } from 'electron'
  * request *takes*: the hide writes take a list of names now, and a daemon that
  * read a single one would answer about the wrong call.
  */
-export const RELAY_VERSION = 25
+export const RELAY_VERSION = 27
 
 /**
  * The relay binary's location. Root needs an absolute path (pkexec does not do a

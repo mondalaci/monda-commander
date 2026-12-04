@@ -44,6 +44,15 @@ let detach: (() => void) | null = null
 let termReady = false
 let pendingFrame = 0
 
+/**
+ * Whether the bytes the terminal is parsing are the session so far rather than
+ * live output. A terminal answers the queries it finds in what it parses — device
+ * attributes, a cursor position, a colour — by emitting the answer the same way
+ * it emits a keystroke, so history parsed as if it were live asks a program's old
+ * question again and types the answer into the shell. See the replay below.
+ */
+let replaying = false
+
 // One xterm row, in CSS pixels. It is a fraction (12px * 1.25 line height is
 // not a whole pixel), so it has to be measured rather than assumed.
 let stripRowHeight = 0
@@ -76,15 +85,25 @@ let promptKnown = false
  * Whether the command line belongs to something other than the shell: a child
  * command, a full-screen program on the alternate screen, or a multiplexer
  * client. That is the whole signal the strip shows — busy or not — so the pty's
- * foreground group and xterm's screen buffer are enough; no state vocabulary is
- * needed. `altScreen` is re-read after every parse, since that is when a program
- * switches buffers.
+ * foreground group and xterm's screen buffer are the vocabulary, with the one
+ * exception below. `altScreen` is re-read after every parse, since that is when
+ * a program switches buffers.
+ *
+ * A multiplexer's client answers neither question for itself: its screen is the
+ * client's full screen for ever, and its process group is the login shell's, so
+ * taken from the client both would read busy permanently. The state's `mux`
+ * therefore drops the screen half, while `idle` is not the client's in the first
+ * place — main and the relay ask the *pane's* shell for its foreground group, so
+ * a command running in the pane still shows the bar and a prompt still does not.
  */
 let altScreen = false
 const busy = ref(false)
 
 function reportBusy(): void {
-  busy.value = props.shell.started.value && (altScreen || !props.shell.idle.value)
+  // A multiplexer's client answers neither question for itself (see above), so
+  // its own screen is not asked: the pane's shell is what `idle` reports.
+  const running = !props.shell.idle.value || (altScreen && !props.shell.mux.value)
+  busy.value = props.shell.started.value && running
 }
 
 // Readline draws the line itself only in response to keys, and those keys are
@@ -336,6 +355,7 @@ function startTerminal(): void {
   refit()
 
   term.onData((data) => {
+    if (replaying) return
     noteLineEdit(data)
     props.shell.noteInput(data)
     props.shell.write(data)
@@ -371,9 +391,25 @@ function startTerminal(): void {
   // No exit line is written to the view: a shell that ends takes its tab with
   // it (the app watches `shell.exitCode`), so there is no dead terminal left to
   // explain.
+  //
+  // The replay is parsed with input held, and released on the write's own
+  // callback — after its last byte, and before the next write is parsed, since
+  // live output is appended behind it. A workspace switch mounts a fresh
+  // terminal and replays the session so far, and that history still holds the
+  // queries programs asked: xterm answers them (device attributes, a cursor
+  // position, a colour) on `onData`, which is wired to the pty, so every switch
+  // would type `1;2c0;276;0c` onto the command line. Parsed live, an answer is
+  // the right reply to a question being asked now; parsed from history, it is an
+  // answer to nobody, and the shell reads it as typing. Held only for the
+  // replay's own bytes, so everything after it is answered as usual.
   const attached = props.shell.attachTerminal((data) => term?.write(data))
   detach = attached.detach
-  if (attached.initial) term.write(attached.initial)
+  if (attached.initial) {
+    replaying = true
+    term.write(attached.initial, () => {
+      replaying = false
+    })
+  }
 
   void props.shell.ensureStarted(props.cwd, term.cols, term.rows).then(() => {
     refit()
@@ -394,8 +430,12 @@ watch(() => props.shell.idle.value, (idle) => {
 
 // The pty's own half of "busy": a command starting or ending. The alternate
 // screen half is reported from the parse above, which is the only place it
-// becomes known.
-watch([() => props.shell.started.value, () => props.shell.idle.value], reportBusy)
+// becomes known. A multiplexer client's answer is in its own flag, and can
+// change at a prompt, so it is watched too.
+watch(
+  [() => props.shell.started.value, () => props.shell.idle.value, () => props.shell.mux.value],
+  reportBusy
+)
 
 // A line the app clears behind readline's back — `Escape` sends a kill-line
 // itself rather than going through `onData` — still ends the edit guard.

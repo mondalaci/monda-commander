@@ -112,6 +112,10 @@ type Event struct {
 	// which on a remote link is a round trip per shell per tick.
 	Cwd  *string `json:"cwd,omitempty"`
 	Idle *bool   `json:"idle,omitempty"`
+	// Mux says the pty's child is a multiplexer's client: the command line on
+	// show is the client's pane, so `idle` and the screen are the client's, not a
+	// shell prompt's.
+	Mux *bool `json:"mux,omitempty"`
 	// A find:hit event's batch of matches, and how many have been found so far.
 	Hits  []FindHit `json:"hits,omitempty"`
 	Found int       `json:"found,omitempty"`

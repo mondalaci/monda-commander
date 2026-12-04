@@ -68,6 +68,7 @@ type PtySession struct {
 	stateSent bool
 	sentCwd   string
 	sentIdle  bool
+	sentMux   bool
 
 	// A shell that runs a multiplexer — `tmux` in practice — leaves a client
 	// holding the pty, and the client's own /proc cwd stays where the
@@ -75,6 +76,7 @@ type PtySession struct {
 	// pane's directory can only be asked of the multiplexer: paneCwd is its last
 	// answer, mux/muxAt cache whether this is a client at all. Guarded by mu.
 	paneCwd  string
+	panePid  int
 	mux      bool
 	muxAt    time.Time
 	muxTimer *time.Timer
@@ -325,12 +327,13 @@ func killPty(id string) {
 // ptyState reads the same /proc facts the local app reads: the shell's cwd and
 // whether it owns the terminal's foreground process group. The pty belongs to
 // the relay, so the pid is the relay's child, not a local ssh process — and when
-// that child is a multiplexer's client, the pane's directory is asked of the
-// multiplexer instead, because the client's own never moves.
-func ptyState(id string) (string, bool) {
+// that child is a multiplexer's client, the pane is asked of the multiplexer
+// instead: the client's directory never moves, and its foreground group says
+// "at a prompt" for ever, while the pane's own shell answers both.
+func ptyState(id string) (string, bool, bool) {
 	session := findPty(id)
 	if session == nil {
-		return "", false
+		return "", false, false
 	}
 
 	session.mu.Lock()
@@ -344,23 +347,30 @@ func ptyState(id string) (string, bool) {
 	// A client that asks wants the truth now, not the answer of the last time
 	// the output settled.
 	if mux && pid != 0 {
-		if fresh := paneCwdOf(pid); fresh != "" {
-			cwd = fresh
+		if path, shell := paneOf(pid); path != "" {
 			session.mu.Lock()
-			session.paneCwd = fresh
+			session.paneCwd = path
+			session.panePid = shell
+			cwd, idle, _ = currentState(session)
 			session.mu.Unlock()
 		}
 	}
-	return cwd, idle
+	return cwd, idle, mux
 }
 
-// currentState is the /proc read with the multiplexer's answer preferred when
-// the child is a client of one. Called with the session's mu held.
+// currentState is the /proc read with the multiplexer's pane preferred when the
+// child is a client of one: the pane's directory, and the pane's shell for the
+// prompt question. Called with the session's mu held.
 func currentState(session *PtySession) (string, bool, bool) {
 	cwd, idle := stateOf(session)
 	mux := multiplexed(session)
-	if mux && session.paneCwd != "" {
-		cwd = session.paneCwd
+	if mux {
+		if session.paneCwd != "" {
+			cwd = session.paneCwd
+		}
+		if session.panePid != 0 {
+			idle = ownsForeground(session.panePid)
+		}
 	}
 	return cwd, idle, mux
 }
@@ -379,6 +389,7 @@ func multiplexed(session *PtySession) bool {
 	session.mux = isMuxClient(session.cmd.Process.Pid)
 	if !session.mux {
 		session.paneCwd = ""
+		session.panePid = 0
 	}
 	return session.mux
 }
@@ -423,22 +434,30 @@ func stateOf(session *PtySession) (string, bool) {
 	if err != nil {
 		cwd = ""
 	}
+	return cwd, ownsForeground(pid)
+}
 
-	idle := false
+// ownsForeground reports whether the process owns its terminal's foreground
+// process group: the shell is at a prompt rather than running a child command.
+// It is asked of a multiplexer's pane shell too, whose pty is the command line
+// the user sees.
+func ownsForeground(pid int) bool {
 	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err == nil {
-		text := string(stat)
-		if closing := strings.LastIndex(text, ")"); closing >= 0 {
-			fields := strings.Fields(text[closing+2:])
-			// Everything after "comm) " starts at field 3; tpgid is field 8.
-			if len(fields) > 5 {
-				if tpgid, convErr := strconv.Atoi(fields[5]); convErr == nil {
-					idle = tpgid == pid
-				}
-			}
-		}
+	if err != nil {
+		return false
 	}
-	return cwd, idle
+	text := string(stat)
+	closing := strings.LastIndex(text, ")")
+	if closing < 0 {
+		return false
+	}
+	fields := strings.Fields(text[closing+2:])
+	// Everything after "comm) " starts at field 3; tpgid is field 8.
+	if len(fields) <= 5 {
+		return false
+	}
+	tpgid, convErr := strconv.Atoi(fields[5])
+	return convErr == nil && tpgid == pid
 }
 
 // announceState tells the attached client where the shell is and whether it is
@@ -448,7 +467,7 @@ func stateOf(session *PtySession) (string, bool) {
 // across the network for it. The second return says whether anything was sent.
 func announceState(session *PtySession) bool {
 	cwd, idle, mux := currentState(session)
-	changed := sendState(session, cwd, idle)
+	changed := sendState(session, cwd, idle, mux)
 	if mux {
 		schedulePaneCwd(session)
 	}
@@ -458,13 +477,14 @@ func announceState(session *PtySession) bool {
 // sendState is the compare-and-send half, under mu. A detached session still
 // remembers what it last told, and attachPty resets that, so a client that has
 // just joined is told even though nothing moved.
-func sendState(session *PtySession, cwd string, idle bool) bool {
-	if session.stateSent && session.sentCwd == cwd && session.sentIdle == idle {
+func sendState(session *PtySession, cwd string, idle bool, mux bool) bool {
+	if session.stateSent && session.sentCwd == cwd && session.sentIdle == idle && session.sentMux == mux {
 		return false
 	}
 	session.stateSent = true
 	session.sentCwd = cwd
 	session.sentIdle = idle
+	session.sentMux = mux
 	if session.sink == nil {
 		return false
 	}
@@ -472,7 +492,7 @@ func sendState(session *PtySession, cwd string, idle bool) bool {
 	if cwd != "" {
 		cwdPtr = &cwd
 	}
-	_ = session.sink.SendEvent(Event{Type: "pty:state", ID: session.id, Cwd: cwdPtr, Idle: &idle})
+	_ = session.sink.SendEvent(Event{Type: "pty:state", ID: session.id, Cwd: cwdPtr, Idle: &idle, Mux: &mux})
 	return true
 }
 
@@ -497,45 +517,54 @@ func readPaneCwd(session *PtySession) {
 	session.mu.Unlock()
 
 	cwd := ""
+	shell := 0
 	if pid != 0 {
-		cwd = paneCwdOf(pid)
+		cwd, shell = paneOf(pid)
 	}
 
 	session.mu.Lock()
 	defer session.mu.Unlock()
 	if cwd != "" {
 		session.paneCwd = cwd
+		session.panePid = shell
 	}
-	next, idle, _ := currentState(session)
-	sendState(session, next, idle)
+	next, idle, mux := currentState(session)
+	sendState(session, next, idle, mux)
 }
 
-// paneCwdOf asks the multiplexer whose client holds this pty for the directory
-// of that client's active pane. The client is found by the tty it was given —
-// our pty — and the server by the sockets in the tmux socket directory, since
-// more than one may exist.
-func paneCwdOf(pid int) string {
+// paneOf asks the multiplexer whose client holds this pty for its active pane:
+// the directory the pane's shell is in, and that shell's pid. The client is
+// found by the tty it was given — our pty — and the server by the sockets in the
+// tmux socket directory, since more than one may exist. The pane's shell comes
+// back because the prompt question is asked of it: the client shares bash's
+// process group and would answer "at a prompt" for ever.
+func paneOf(pid int) (string, int) {
 	tty, err := os.Readlink(fmt.Sprintf("/proc/%d/fd/0", pid))
 	if err != nil || !strings.HasPrefix(tty, "/dev/") {
-		return ""
+		return "", 0
 	}
 	binary, err := exec.LookPath("tmux")
 	if err != nil {
-		return ""
+		return "", 0
 	}
 	for _, socket := range tmuxSockets(pid) {
-		out, err := tmuxRead(binary, "-S", socket, "list-clients", "-F", "#{client_tty}\t#{pane_current_path}")
+		out, err := tmuxRead(binary, "-S", socket, "list-clients", "-F", "#{client_tty}\t#{pane_current_path}\t#{pane_pid}")
 		if err != nil {
 			continue
 		}
 		for _, line := range strings.Split(string(out), "\n") {
-			client, dir, found := strings.Cut(line, "\t")
-			if found && client == tty && dir != "" {
-				return dir
+			fields := strings.Split(line, "\t")
+			if len(fields) < 3 || fields[0] != tty || fields[1] == "" {
+				continue
 			}
+			shell, convErr := strconv.Atoi(fields[2])
+			if convErr != nil {
+				shell = 0
+			}
+			return fields[1], shell
 		}
 	}
-	return ""
+	return "", 0
 }
 
 // tmuxSockets is where the servers of this user keep their sockets. A server is
