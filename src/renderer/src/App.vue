@@ -2809,7 +2809,10 @@ async function changeQuickCd(
  * The groups are built first and the separators put *between* the ones that came
  * out with something in them: what the menu can offer depends on the row (a folder
  * has no view, edit or full-screen to offer), and a divider with nothing on one
- * side of it is a line the menu has nothing to say.
+ * side of it is a line the menu has nothing to say. There are four of them — what
+ * is read, what is done, what is marked, and what the menu remembers about the
+ * folder (its `.mchide` list and its quick cd bookmark) — so the folder's notes
+ * stand apart from the selection's operations rather than trailing them.
  */
 const paneMenuItems = computed<PaneMenuItem[]>(() => {
   const menu = paneMenu.value
@@ -2996,6 +2999,15 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     }
   ]
 
+  /**
+   * What the menu remembers about a folder rather than what it does to the row:
+   * the folder's own `.mchide` list and the quick cd bookmarks. The two are one
+   * group of their own — a section away from the mark operations above, since
+   * they are the folder's notes rather than the selection's — and neither is
+   * written by any gesture outside this menu.
+   */
+  const remembering: PaneMenuItem[] = []
+
   // A folder's list may already cover a name — it is on screen only because the
   // mode is off, and the pane's own title bar says so with its dim icon — in
   // which case there is nothing to add for it, and what the menu can offer instead
@@ -3019,7 +3031,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     const unlisted = targets.filter((row) => !pane.state.hideNames.has(row.name))
 
     if (unlisted.length > 0) {
-      belonging.push({
+      remembering.push({
         kind: 'action',
         label:
           unlisted.length > 1
@@ -3031,7 +3043,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
       })
     }
     if (listed.length > 0 && !hideMode.value) {
-      belonging.push({
+      remembering.push({
         kind: 'action',
         label:
           listed.length > 1
@@ -3044,25 +3056,24 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
   }
 
   /**
-   * The quick cd list belongs in the same section as the folder's own `.mchide`
-   * list: both are what this menu remembers about a folder. The target is the row's
-   * own folder when it is a folder and the pane's directory otherwise, offered as
-   * an add, or as a remove when it is already listed. An archive location is no
-   * directory a shell could go back to, so it is left out.
+   * The quick cd bookmark joins the hide list in the group above. The target is
+   * the row's own folder when it is a folder and the pane's directory otherwise,
+   * offered as an add, or as a remove when it is already listed. An archive
+   * location is no directory a shell could go back to, so it is left out.
    */
   const quickCdTarget = folder
     ? entry.path
     : (pane.state.find !== null && entry.findParent) || pane.state.path
   if (quickCdTarget && !isArchivePath(quickCdTarget)) {
     if (isQuickCd(quickCdTarget)) {
-      belonging.push({
+      remembering.push({
         kind: 'action',
         label: 'Remove from quick cd',
         key: 'R',
         run: () => void changeQuickCd(pane, () => removeQuickCd(quickCdTarget))
       })
     } else {
-      belonging.push({
+      remembering.push({
         kind: 'action',
         label: folder ? 'Add to quick cd' : 'Add this folder to quick cd',
         key: 'A',
@@ -3072,7 +3083,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
   }
 
   const items: PaneMenuItem[] = []
-  for (const group of [reading, acting, belonging]) {
+  for (const group of [reading, acting, belonging, remembering]) {
     if (group.length === 0) continue
     if (items.length > 0) items.push({ kind: 'separator' })
     items.push(...group)

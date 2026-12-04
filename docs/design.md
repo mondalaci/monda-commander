@@ -898,19 +898,24 @@ pane for its marks, so what they say and do is the marks they will really act on
 row's own gesture, and a menu that repeats what the pointer has just done is a
 longer way to the same place — so what the menu carries is what the listing cannot
 say with one click, which is View/Edit for a file, the full-screen mode for media,
-the transfers, Rename, Delete, the mark, and the two hide-list items (`Hide (add to
+the transfers, Rename, Delete, the mark, the two hide-list items (`Hide (add to
 .mchide)` and `Remove from .mchide`, written up with the file they write — see the
-hide mode above). **Each item carries the key that runs it**, and the menu shows it
-in its right-hand column, since being where those are found is half of what the menu
-is for: the gesture's own key where it has one (`F5`, `Shift+F6`, `Alt+Up`), and a
-letter the menu assigns where the keyboard has no other door at all (the hide list's
-`H` and `U`, the quick cd bookmarks' `A` and `R`). Those keys are live while the
+hide mode above) and the quick cd bookmark. **Each item carries the key that runs
+it**, and the menu shows it in its right-hand column, since being where those are
+found is half of what the menu is for: the gesture's own key where it has one
+(`F5`, `Shift+F6`, `Alt+Up`), and a letter the menu assigns where the keyboard has
+no other door at all (the hide list's `H` and `U`, the quick cd bookmarks' `A` and
+`R`). Those keys are live while the
 menu is up — pressing one picks its item, exactly as clicking it would, on the row
 the menu was opened on — so the column is a shortcut list rather than a caption to
 read and then hunt for behind the menu. The separators are put *between* the groups
 that came out with something in them rather than written into the list: what a row
 can offer depends on what it is — a folder has no view, edit or full-screen — and a
-divider with nothing on one side of it is a line the menu has nothing to say.
+divider with nothing on one side of it is a line the menu has nothing to say. There
+are four sections — what is read, what is done, what is marked, and what the menu
+*remembers* about the folder (its `.mchide` list and its quick cd bookmark) — the
+last of them holding together because the two are the folder's notes rather than
+anything the selection is for.
 
 **An item that takes a set takes the marks.** Copy, Move, Delete and the hide-list
 items are the pane's `selectionTargets` — the marked rows when any are set, the row
