@@ -6078,11 +6078,14 @@ function onRenameBlur(): void {
              here competes with a selection further down. -->
         <!-- The whole chip is a button: its own pointer door to the commit
              gesture (Ctrl+G), which is the one action the git state it reports
-             makes possible from here. -->
+             makes possible from here. Only its hover background transitions:
+             `transition-colors` would also fade the chip's inherited text color
+             when Tab makes the other pane active, and the title's words change
+             with it in a snap. -->
         <button
           v-if="gitView && !quickCdMode && !findMode"
           type="button"
-          class="-mx-1 flex min-w-0 shrink-0 items-center gap-1 rounded px-1 text-ui-sm transition-colors hover:bg-hover"
+          class="-mx-1 flex min-w-0 shrink-0 items-center gap-1 rounded px-1 text-ui-sm transition-[background-color] hover:bg-hover"
           :title="`${gitTitle}\n\n${COMMIT_TOOLTIP}`"
           aria-label="Commit changes"
           @click.stop="emit('commit')"
