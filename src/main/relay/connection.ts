@@ -240,6 +240,9 @@ export class TargetConnection {
     // channel the watches use, because a remote search is one request and many
     // answers rather than a request per directory.
     client.onEvent('find:hit', (event) => this.callbacks.onEvent(event))
+    // A remote search's own counters, pushed while the host walks; the app's
+    // title, line or banner reads them exactly as it reads a local walk's.
+    client.onEvent('find:progress', (event) => this.callbacks.onEvent(event))
     client.onEvent('pty:data', (event) => this.notePtyData(event))
     // Where a shell is and whether it is at a prompt, announced as it changes
     // rather than asked for: the panel follows the shell on these, and a poll

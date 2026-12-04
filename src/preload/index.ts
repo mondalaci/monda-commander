@@ -13,6 +13,7 @@ import type {
   FindHitsEvent,
   FindOptions,
   FindOutcome,
+  FindProgress,
   FsChangeEvent,
   GitChangeEvent,
   GitCommitResult,
@@ -57,6 +58,11 @@ const api: McApi = {
       const listener = (_event: IpcRendererEvent, payload: FindHitsEvent) => handler(payload)
       ipcRenderer.on('fs:find-hits', listener)
       return () => ipcRenderer.off('fs:find-hits', listener)
+    },
+    onFindProgress: (handler: (event: FindProgress) => void) => {
+      const listener = (_event: IpcRendererEvent, payload: FindProgress) => handler(payload)
+      ipcRenderer.on('fs:find-progress', listener)
+      return () => ipcRenderer.off('fs:find-progress', listener)
     },
     read: (target: string): Promise<Result<FileContent>> => ipcRenderer.invoke('fs:read', target),
     readImage: (target: string): Promise<Result<ImagePreview>> =>

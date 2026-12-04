@@ -1,0 +1,57 @@
+/*
+ * Find file's progress marks. A search is an open-ended walk — the tree is never
+ * counted before it is walked — so there is no fraction to fill a bar with. What
+ * is left is motion and counters, and these are the pieces of that:
+ *
+ * `.find-scan-line` is a 2px track pinned to the bottom edge of the status row
+ * above the listing, and `.find-scan-band` is the band travelling along it. The
+ * band is a gradient rather than a block, so it reads as a sweep passing over the
+ * line instead of a piece sliding along a rail, which is the same idiom the
+ * transfer progress uses while its total is unknown.
+ *
+ * `.find-spinner` is the row's own mark: an SVG arc turning, a little faster than
+ * the sweep so the two read as one movement at two scales.
+ */
+.find-scan-line {
+  position: absolute;
+  right: 0;
+  bottom: 0;
+  left: 0;
+  height: 2px;
+  overflow: hidden;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--color-accent-strong) 18%, transparent);
+}
+
+.find-scan-band {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 32%;
+  background: linear-gradient(
+    90deg,
+    transparent,
+    var(--color-accent-strong) 50%,
+    transparent
+  );
+  animation: find-scan 1.15s ease-in-out infinite;
+}
+
+@keyframes find-scan {
+  from {
+    transform: translateX(-100%);
+  }
+  to {
+    transform: translateX(320%);
+  }
+}
+
+.find-spinner {
+  animation: find-spin 0.9s linear infinite;
+}
+
+@keyframes find-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}

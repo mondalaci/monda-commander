@@ -115,6 +115,11 @@ type Event struct {
 	// A find:hit event's batch of matches, and how many have been found so far.
 	Hits  []FindHit `json:"hits,omitempty"`
 	Found int       `json:"found,omitempty"`
+	// A find:progress event's news: how many directories and files the walk has
+	// looked at, and the folder it was in. `Found` above is its match count too.
+	Dirs    int    `json:"dirs,omitempty"`
+	Files   int    `json:"files,omitempty"`
+	Current string `json:"current,omitempty"`
 }
 
 // Conn frames one duplex stream. Reads happen on one goroutine; writes may come

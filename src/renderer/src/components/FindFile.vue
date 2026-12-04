@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { onMounted, ref } from 'vue'
 import { injectTargetApi } from '@renderer/lib/targetContext'
 import { isArchivePath } from '@shared/archive'
 import { readableLocation } from '@shared/find'
@@ -40,14 +40,14 @@ const caseSensitive = ref(memory.caseSensitive)
 
 const startInput = ref<HTMLInputElement | null>(null)
 const maskInput = ref<HTMLInputElement | null>(null)
+const contentInput = ref<HTMLInputElement | null>(null)
+const patternsInput = ref<HTMLInputElement | null>(null)
+const recursiveInput = ref<HTMLInputElement | null>(null)
+const caseInput = ref<HTMLInputElement | null>(null)
+const closeButton = ref<HTMLButtonElement | null>(null)
+const findButton = ref<HTMLButtonElement | null>(null)
 const error = ref<string | null>(null)
 let resolving = false
-
-const patternHint = computed(() =>
-  patterns.value
-    ? '* matches any characters, ? one, and [abc] a set of them.'
-    : 'The name is a plain substring; a name of nothing matches every entry.'
-)
 
 /**
  * Resolve what the Start at field says to the absolute location the walk begins
@@ -128,7 +128,72 @@ async function run(): Promise<void> {
   })
 }
 
+/**
+ * The dialog's mnemonics, midnight commander's own idiom: the underlined letter
+ * is pressed with Alt. The three options carry one — **P** for Shell patterns,
+ * **C** for Case sensitive, **R** for Find recursively — while the buttons need
+ * none: Enter and Escape are what find and close already are, and a second letter
+ * for either would be a key to learn for nothing. The three fields have no
+ * mnemonic either: a field is reached with the up/down arrows instead (see
+ * `moveControl`), which is what keeps Alt+C for the Case checkbox rather than the
+ * pane's quick cd behind the dialog.
+ *
+ * `code` rather than `key` is what is matched: with Alt held, a keyboard layout
+ * may produce a character of its own, while the physical key is still the letter
+ * the label underlines.
+ */
+function onMnemonic(event: KeyboardEvent): boolean {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+
+  switch (event.code) {
+    case 'KeyP':
+      patterns.value = !patterns.value
+      break
+    case 'KeyC':
+      caseSensitive.value = !caseSensitive.value
+      break
+    case 'KeyR':
+      recursive.value = !recursive.value
+      break
+    default:
+      return false
+  }
+
+  event.preventDefault()
+  event.stopPropagation()
+  return true
+}
+
+/**
+ * Move the keyboard through the dialog's controls with the up and down arrows,
+ * wrapping at the ends — the step Tab takes, in the order the controls are laid
+ * out: the three fields, the three checkboxes, then Close and Find. Claimed only
+ * while one of them is focused, so the arrows keep whatever meaning they have
+ * anywhere else in the dialog.
+ */
+function moveControl(event: KeyboardEvent, delta: 1 | -1): boolean {
+  if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+  const controls: (HTMLElement | null)[] = [
+    startInput.value,
+    maskInput.value,
+    contentInput.value,
+    patternsInput.value,
+    recursiveInput.value,
+    caseInput.value,
+    closeButton.value,
+    findButton.value
+  ]
+  const at = controls.indexOf(event.target as HTMLElement)
+  if (at < 0) return false
+  controls[(at + delta + controls.length) % controls.length]?.focus()
+  event.preventDefault()
+  return true
+}
+
 function onKey(event: KeyboardEvent): void {
+  if (onMnemonic(event)) return
+  if (event.key === 'ArrowUp' && moveControl(event, -1)) return
+  if (event.key === 'ArrowDown' && moveControl(event, 1)) return
   if (event.key === 'Escape') {
     event.preventDefault()
     event.stopPropagation()
@@ -209,6 +274,7 @@ onMounted(() => {
           <label class="text-ui-sm text-fg-dim" for="find-content">Content</label>
           <input
             id="find-content"
+            ref="contentInput"
             v-model="content"
             type="text"
             class="w-full rounded border border-border bg-bg-alt px-2 py-1 font-mono text-ui text-fg outline-none focus:border-accent-strong"
@@ -219,43 +285,47 @@ onMounted(() => {
         </div>
 
         <div class="flex flex-wrap items-center gap-x-5 gap-y-2">
-          <label class="flex cursor-pointer items-center gap-2 text-ui-sm text-fg">
+          <label
+            class="flex cursor-pointer items-center gap-2 rounded-sm text-ui-sm text-fg focus-within:text-fg-bright focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-strong"
+          >
             <input
+              ref="patternsInput"
               v-model="patterns"
               type="checkbox"
-              class="h-3.5 w-3.5 accent-[var(--color-accent-strong)]"
+              class="h-3.5 w-3.5 accent-[var(--color-accent-strong)] focus:outline-none"
             />
-            <span>Using shell patterns</span>
+            <span>Shell <span class="underline">p</span>atterns</span>
           </label>
-          <label class="flex cursor-pointer items-center gap-2 text-ui-sm text-fg">
+          <label
+            class="flex cursor-pointer items-center gap-2 rounded-sm text-ui-sm text-fg focus-within:text-fg-bright focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-strong"
+          >
             <input
+              ref="recursiveInput"
               v-model="recursive"
               type="checkbox"
-              class="h-3.5 w-3.5 accent-[var(--color-accent-strong)]"
+              class="h-3.5 w-3.5 accent-[var(--color-accent-strong)] focus:outline-none"
             />
-            <span>Find recursively</span>
+            <span>Find <span class="underline">r</span>ecursively</span>
           </label>
-          <label class="flex cursor-pointer items-center gap-2 text-ui-sm text-fg">
+          <label
+            class="flex cursor-pointer items-center gap-2 rounded-sm text-ui-sm text-fg focus-within:text-fg-bright focus-within:outline-2 focus-within:outline-offset-2 focus-within:outline-accent-strong"
+          >
             <input
+              ref="caseInput"
               v-model="caseSensitive"
               type="checkbox"
-              class="h-3.5 w-3.5 accent-[var(--color-accent-strong)]"
+              class="h-3.5 w-3.5 accent-[var(--color-accent-strong)] focus:outline-none"
             />
-            <span>Case sensitive</span>
+            <span><span class="underline">C</span>ase sensitive</span>
           </label>
         </div>
-        <p class="-mt-1 text-ui-sm text-fg-dim">{{ patternHint }}</p>
 
-        <p class="text-ui-sm text-fg-dim">
-          The matches replace this pane's listing. <span class="font-mono">Escape</span> stops a
-          running search, then gives the listing back; F3/F4 and the transfer keys work on the
-          results.
-        </p>
         <p v-if="error" class="text-ui-sm text-danger">{{ error }}</p>
       </div>
 
       <div class="flex items-center justify-end gap-2 border-t border-border-subtle px-4 py-3">
         <button
+          ref="closeButton"
           type="button"
           class="rounded border border-border bg-surface px-3 py-1 text-ui text-fg hover:bg-hover focus:border-accent-strong focus:bg-accent-strong focus:text-white"
           @click="$emit('cancel')"
@@ -263,6 +333,7 @@ onMounted(() => {
           Close
         </button>
         <button
+          ref="findButton"
           type="button"
           class="rounded border border-accent-strong bg-accent-strong/15 px-3 py-1 text-ui text-accent-strong hover:bg-accent-strong/25 focus:border-accent-strong focus:bg-accent-strong focus:text-white focus:outline-2 focus:outline-accent-strong"
           @click="run"

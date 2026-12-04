@@ -59,9 +59,22 @@ export interface FindState {
   stopped: boolean
   /** True when the host stopped at the result limit rather than the tree's end. */
   limit: boolean
+  /**
+   * Whether the user has given the results an order. False is the state a search
+   * starts in: the rows are appended as the host finds them, in discovery order,
+   * rather than being re-ordered under the cursor with every batch. A header click
+   * is what sets it, and from then on each batch is folded in by that column.
+   */
+  ordered: boolean
   found: number
+  /** Folders listed so far, reported by the host while it walks. */
   dirs: number
+  /** Files and other non-directories looked at so far. */
   files: number
+  /** The folder the walk was in at its last report; empty before the first. */
+  current: string
+  /** When the search began, for the elapsed reading beside its counters. */
+  startedAt: number
 }
 
 export type ScrollAlign = 'nearest' | 'start' | 'end'
@@ -903,11 +916,15 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   /**
    * Rebuild the rows after a change of the sort. Find results are already in
    * hand — there is no directory behind them to read — so they are re-ordered
-   * directly, exactly as the listing's own rows are.
+   * directly, exactly as the listing's own rows are. A search that has not been
+   * given an order yet is left in discovery order: there is no sorted column to
+   * rebuild by.
    */
   function rebuildRows(): void {
     if (state.find !== null) {
-      state.allRows = sortEntries(state.allRows, state.sortKey, state.sortDir, state.dirSizes)
+      if (state.find.ordered) {
+        state.allRows = sortEntries(state.allRows, state.sortKey, state.sortDir, state.dirSizes)
+      }
       return
     }
     state.allRows = buildRows()
@@ -1361,11 +1378,27 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     appendFindHits(event.hits)
   })
 
+  /**
+   * Where the walk is, from the host's own counters: what makes a search's wait
+   * readable while it has no total to divide by. Like a batch, a report is this
+   * pane's only when the id is its own — a second pane may be searching at the
+   * same time.
+   */
+  const stopFindProgress = api.fs.onFindProgress((event) => {
+    const find = state.find
+    if (find === null || find.id !== event.id) return
+    find.dirs = event.dirs
+    find.files = event.files
+    find.found = Math.max(find.found, event.found)
+    find.current = event.current
+  })
+
   onScopeDispose(() => {
     stopWatching()
     stopGitWatching()
     stopDirSizeProgress()
     stopFindHits()
+    stopFindProgress()
     if (state.find !== null) api.fs.cancelFind(state.find.id)
     sizeStops.delete(stopSizing)
     unwatchCurrent()
@@ -1675,7 +1708,15 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    */
   function sortBy(key: SortKey): void {
     const previous = current()
-    if (state.sortKey === key) {
+    const find = state.find
+    if (find !== null && !find.ordered) {
+      // The results are in discovery order. The first header click gives them an
+      // order — ascending, never a toggle of the listing's own sort, which the
+      // user was not looking at.
+      find.ordered = true
+      state.sortKey = key
+      state.sortDir = 'asc'
+    } else if (state.sortKey === key) {
       state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc'
     } else {
       state.sortKey = key
@@ -1786,8 +1827,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * it back exactly as it was. Only one such mode is on at a time, so one stash
    * serves both. It is held here and not in `state` because it is the *previous*
    * listing, never something the view draws. The marks are stashed as a copy
-   * because find results carry marks of their own; the pane's path, watcher, sort
-   * and column order are deliberately not stashed — the modes do not touch them.
+   * because find results carry marks of their own. The sort is stashed too: quick
+   * cd never touches it, but a header click over find results gives *the results*
+   * an order, and the listing behind them must come back in the order it had.
    */
   let browseListing: {
     allRows: PaneEntry[]
@@ -1795,6 +1837,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     itemCount: number
     cursor: number
     parent: string | null
+    sortKey: SortKey
+    sortDir: SortDirection
     searchActive: boolean
     searchQuery: string
     selected: Set<string>
@@ -1838,6 +1882,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
         state.itemCount = held.itemCount
         state.cursor = held.cursor
         state.parent = held.parent
+        state.sortKey = held.sortKey
+        state.sortDir = held.sortDir
         state.searchActive = held.searchActive
         state.searchQuery = held.searchQuery
         state.selected = held.selected
@@ -1853,6 +1899,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       itemCount: state.itemCount,
       cursor: state.cursor,
       parent: state.parent,
+      sortKey: state.sortKey,
+      sortDir: state.sortDir,
       searchActive: state.searchActive,
       searchQuery: state.searchQuery,
       selected: new Set(state.selected)
@@ -1878,11 +1926,13 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
 
   /**
    * Find file's results, as the pane's rows. The search runs on the host, so the
-   * pane's work is turning each match into a row and keeping the listing's order:
-   * a batch arrives in discovery order, and `sortEntries` puts it in the column
-   * the user is reading. The relative folder is kept on the row (`findDir`) for
-   * the name cell to draw dimly after the name, and the listing it came from
-   * (`findParent`) is what a reveal navigates to.
+   * pane's work is turning each match into a row. A batch arrives in discovery
+   * order and is appended: a search starts unsorted, so the list reads as the
+   * walk's own trail rather than being re-ordered under the cursor on every
+   * batch. Once a header has given the results an order (`FindState.ordered`),
+   * each batch is folded in by that column instead. The relative folder is kept
+   * on the row (`findDir`) for the name cell to draw dimly after the name, and
+   * the listing it came from (`findParent`) is what a reveal navigates to.
    */
   function appendFindHits(hits: FindHit[]): void {
     const find = state.find
@@ -1895,7 +1945,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
         findDir: relativeLocation(find.root, hit.dir)
       })
     }
-    state.allRows = sortEntries(state.allRows, state.sortKey, state.sortDir, state.dirSizes)
+    if (find.ordered) {
+      state.allRows = sortEntries(state.allRows, state.sortKey, state.sortDir, state.dirSizes)
+    }
     find.found = Math.max(find.found, state.allRows.length)
     applyFilter(previous)
   }
@@ -1935,6 +1987,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       state.itemCount = held.itemCount
       state.cursor = held.cursor
       state.parent = held.parent
+      state.sortKey = held.sortKey
+      state.sortDir = held.sortDir
       state.searchActive = held.searchActive
       state.searchQuery = held.searchQuery
       state.selected = held.selected
@@ -1997,6 +2051,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       itemCount: state.itemCount,
       cursor: state.cursor,
       parent: state.parent,
+      sortKey: state.sortKey,
+      sortDir: state.sortDir,
       searchActive: state.searchActive,
       searchQuery: state.searchQuery,
       selected: new Set(state.selected)
@@ -2021,9 +2077,12 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       stopping: false,
       stopped: false,
       limit: false,
+      ordered: false,
       found: 0,
       dirs: 0,
-      files: 0
+      files: 0,
+      current: options.start,
+      startedAt: Date.now()
     }
     state.parent = null
     state.allRows = []

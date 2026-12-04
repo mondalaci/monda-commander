@@ -279,7 +279,7 @@ src/renderer/src/lib/paneMenu.ts      the context menu's model
 Styles are referenced inline below: `styles/mark.css`, `hold.css`, `notice.css`,
 `flash.css`, `help.css`, `hide.css`, `osd.css`, `swap.css`, `tooltip.css`,
 `transfer.css`, `view.css`, `viewer.css`, `diff.css`, `columns.css`,
-`markdown.css`, all under `src/renderer/src/`.
+`markdown.css`, `find-progress.css`, all under `src/renderer/src/`.
 
 ## Gotchas
 
@@ -903,10 +903,32 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   in, so Enter reveals with `navigateTo(dir, path)` — never a path rebuilt by
   cutting a string. Escape stops a running walk and then gives the listing back;
   `Ctrl+R` re-runs the same search; sorting, marks, F3/F4 and the transfers work
-  on the rows as they do on a listing. The relay's `relayVersion` and
-  `RELAY_VERSION` move together, and the bundled relay is rebuilt with them.
-  Reasoning in [`docs/design.md`](docs/design.md), "Find file is a host-side
-  walk, and its results are the pane".
+  on the rows as they do on a listing. Results start in **discovery order** —
+  `FindState.ordered` is false, so a batch is appended as the walk finds it rather
+  than re-ordered under the cursor — and the first header click gives them an
+  order (ascending, then the usual toggle), after which later batches are folded
+  in by that column; no header claims a sort until one is chosen. The listing's
+  own sort is stashed with its rows, so the results' order does not follow the
+  listing back. The dialog's
+  options are reached with mc's Alt mnemonics, the letter underlined (`Alt+P`
+  shell patterns, `Alt+C` case sensitive, `Alt+R` find recursively); the arrows
+  step through every control — the three fields, the three checkboxes, then Close
+  and Find — wrapping at the ends, so no control needs Tab. This is also what
+  keeps `Alt+C` for Case rather than quick cd while the dialog is open. Find and
+  Close carry no mnemonic: Enter and Escape are already what they do. A search has
+  no total to fill a bar with —
+  the tree is walked rather than counted first — so its progress is the counters
+  the host reports (`find:progress`, throttled to `FIND_PROGRESS_MS` in main and
+  `findProgressMS` in the relay: directories listed, files looked at, matches
+  found, and the folder the walk is in) plus a mark that it is still moving. That
+  is one status row above the listing (`styles/find-progress.css`): a spinner,
+  the match count, the folder being walked, the directory/file counters and the
+  elapsed time, with a band travelling along the row's bottom edge. The title says
+  nothing while the walk runs and carries the final count once it ends. The
+  relay's `relayVersion` and `RELAY_VERSION` move together, and the bundled relay
+  is rebuilt with them (they are at 25 now). Reasoning in
+  [`docs/design.md`](docs/design.md), "Find file is a host-side walk, and its
+  results are the pane".
 
 - **The status bar names an entry's owner, as `user:group` beside its mode.**
   `DirEntry.owner`/`group` are the names the ids are spelled with, resolved in

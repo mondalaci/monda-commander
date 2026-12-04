@@ -1737,9 +1737,15 @@ export function registerFsHandlers(): void {
       // One id is one search: a duplicate replaces the one it names.
       runs.get(id)?.cancel()
 
-      const run = startFind(options, (hits, found) => {
-        if (!sender.isDestroyed()) sender.send('fs:find-hits', { id, hits, found })
-      })
+      const run = startFind(
+        options,
+        (hits, found) => {
+          if (!sender.isDestroyed()) sender.send('fs:find-hits', { id, hits, found })
+        },
+        (progress) => {
+          if (!sender.isDestroyed()) sender.send('fs:find-progress', { id, ...progress })
+        }
+      )
       runs.set(id, run)
       const cancelOnDestroy = (): void => run.cancel()
       sender.once('destroyed', cancelOnDestroy)

@@ -13,6 +13,7 @@ import type {
   FindHitsEvent,
   FindOptions,
   FindOutcome,
+  FindProgress,
   FsChangeEvent,
   GitChangeEvent,
   GitFileBase,
@@ -108,6 +109,19 @@ function remoteFs(target: Target): McFsApi {
           id: event.id,
           hits: event.hits as FindHit[],
           found: typeof event.found === 'number' ? event.found : event.hits.length
+        })
+      })
+    },
+    onFindProgress: (handler: (event: FindProgress) => void) => {
+      return window.mc.remote.onEvent((event) => {
+        if (event.targetId !== id || event.type !== 'find:progress') return
+        if (typeof event.id !== 'string') return
+        handler({
+          id: event.id,
+          dirs: typeof event.dirs === 'number' ? event.dirs : 0,
+          files: typeof event.files === 'number' ? event.files : 0,
+          found: typeof event.found === 'number' ? event.found : 0,
+          current: typeof event.current === 'string' ? event.current : ''
         })
       })
     },

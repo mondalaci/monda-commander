@@ -36,6 +36,11 @@ const (
 	findResultLimit = 5000
 	findBatchHits   = 200
 	findBatchMS     = 100
+	// How often the walk tells the app where it is, matching FIND_PROGRESS_MS in
+	// main/find.ts: a search is open-ended, so progress is a rate and a place
+	// rather than a fraction, and about a frame keeps the counters and the folder
+	// moving as smoothly as the rest of the interface.
+	findProgressMS = 16
 )
 
 type findRun struct {
@@ -179,6 +184,8 @@ func findTree(conn *Conn, req Request, id uint32) (FindOutcome, error) {
 	outcome := FindOutcome{}
 	var batch []FindHit
 	lastFlush := time.Now()
+	lastReport := time.Now()
+	current := start
 	limitReached := false
 	stopNow := false
 
@@ -200,6 +207,25 @@ func findTree(conn *Conn, req Request, id uint32) (FindOutcome, error) {
 		lastFlush = now
 	}
 
+	// Where the walk is, said at most once per findProgressMS. The counters are
+	// exact as of the report, so a reader can show a rate and a place even though
+	// the tree has no total to compare them against.
+	report := func(force bool) {
+		now := time.Now()
+		if !force && now.Sub(lastReport) < findProgressMS*time.Millisecond {
+			return
+		}
+		lastReport = now
+		_ = conn.SendEvent(Event{
+			Type:    "find:progress",
+			ID:      req.ID,
+			Dirs:    outcome.Dirs,
+			Files:   outcome.Files,
+			Found:   outcome.Found,
+			Current: current,
+		})
+	}
+
 	addHit := func(entry DirEntry, dir string) {
 		outcome.Found++
 		batch = append(batch, FindHit{Entry: entry, Dir: dir})
@@ -210,6 +236,7 @@ func findTree(conn *Conn, req Request, id uint32) (FindOutcome, error) {
 
 	stack := []string{start}
 	root := true
+	report(true)
 
 	for len(stack) > 0 && !limitReached && !stopNow {
 		if run.stopped() {
@@ -218,6 +245,7 @@ func findTree(conn *Conn, req Request, id uint32) (FindOutcome, error) {
 		}
 		dir := stack[len(stack)-1]
 		stack = stack[:len(stack)-1]
+		current = dir
 
 		dirents, readErr := os.ReadDir(dir)
 		if readErr != nil {
@@ -228,6 +256,7 @@ func findTree(conn *Conn, req Request, id uint32) (FindOutcome, error) {
 		}
 		root = false
 		outcome.Dirs++
+		report(false)
 
 		sort.Slice(dirents, func(a, b int) bool {
 			return dirents[a].Name() < dirents[b].Name()
@@ -248,6 +277,9 @@ func findTree(conn *Conn, req Request, id uint32) (FindOutcome, error) {
 			if entryErr != nil {
 				continue
 			}
+			// The counters are what move within one folder; the check is a clock
+			// read per entry, which the loop can afford.
+			report(false)
 
 			if entry.Kind == "directory" {
 				// A symlinked directory is a match like any other, but never a road
@@ -304,6 +336,7 @@ func findTree(conn *Conn, req Request, id uint32) (FindOutcome, error) {
 	}
 
 	flush(true)
+	report(true)
 	outcome.Limit = limitReached
 	return outcome, nil
 }

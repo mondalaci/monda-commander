@@ -20,7 +20,7 @@ import (
 // operation to the protocol is what bumps it — and so is a change in what an
 // existing request takes or what its answer means, since a stale daemon answering
 // the old way would be taken as current.
-const relayVersion = 24
+const relayVersion = 25
 
 type HelloInfo struct {
 	Version      int    `json:"version"`

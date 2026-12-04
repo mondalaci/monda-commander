@@ -1094,6 +1094,16 @@ entry to act on, not a message: the cursor, marks, sorting, `F3`/`F4`, `F5`/`F6`
 `F8`, `Space`'s size walks, the footer preview and the row menu all work on the
 matches exactly as they do on a listing.
 
+**The dialog's options are mnemonics, in mc's idiom**: an underlined letter pressed
+with Alt, so a checkbox is reached without tabbing. The letters name what the
+option does — **p**atterns, **C**ase, **R**ecursively — while Find and Close need
+none: Enter and Escape are already what they do, and a second key for either would
+be a key to learn for nothing. No control needs Tab either: the up/down arrows
+step through all of them — the three fields, the three checkboxes, then Close and
+Find — wrapping at the ends, without taking a letter away from an option. That is
+also what keeps `Alt+C` for Case rather than for the pane's quick cd while the
+dialog is up.
+
 **The walk runs where the tree is.** A local search is `fs:find` in main
 (`src/main/find.ts`); a remote one is `find:run` in the relay (`relay/find.go`).
 The request carries a search id, the matches stream back as `find:hit` batches
@@ -1131,9 +1141,16 @@ mode of the pane beside quick cd: the listing is held aside, the pane's `path`,
 watcher and shell sync go on meaning the directory the search started in, and
 leaving the results is a restore rather than a re-read. The two modes share one held listing, so a search
 started over a quick cd list first gives the listing back, and quick cd over
-results does the same. Results arrive in batches and are folded into `allRows` in the
-listing's current order, so a sort by size or modified keeps its promise while the
-walk is still finding rows. A found row carries two extra fields: `findParent`,
+results does the same. Results arrive in batches and are appended to `allRows` in
+the order the walk found them: a search starts unsorted (`FindState.ordered` is
+false), so the list reads as the walk's own trail instead of being re-ordered
+under the cursor with every batch, and no header claims an order it is not using.
+The first header click is what sorts the results — ascending, never a toggle of
+whatever the listing behind the mode was sorted by — and from then on each batch
+is folded in by that column, so a sort by size or modified keeps its promise while
+the walk is still finding rows. The listing's own sort is stashed with its rows
+(`browseListing`), so a sort chosen over the results does not follow the listing
+back when the mode is left. A found row carries two extra fields: `findParent`,
 the listing it was read from, and `findDir`, where it sits relative to the root
 (the dim folder drawn after the name). Enter reveals — a file's folder with the
 file under the cursor, a matched directory itself — and `navigateTo` is what leaves
@@ -1142,6 +1159,23 @@ string. `Ctrl+R` re-runs the same search; Escape stops a running walk and keeps
 what it found, and the next Escape gives the listing back. A delete or a move
 drops the rows it took away (`dropFindRows`), falling the cursor the way a re-list
 does; a copy leaves its sources where they are.
+
+**A running search says where it is, not how far it has got.** A tree is walked,
+not counted first, so there is no total a bar could fill against — a determinate
+progress bar would be a lie with a percentage on it. What the host can honestly
+say is what it has done and where it is doing it: `find:progress` carries the
+directories listed, the files looked at, the matches found and the folder the walk
+is in (`FIND_PROGRESS_MS` in main, `findProgressMS` in the relay, both 16ms — about
+one report a frame keeps the counters and the folder being walked moving as
+smoothly as anything else on screen), and the search's start time is kept in
+`FindState` for the elapsed reading. That
+is drawn as one status row above the listing: a spinner, `Scanning`, the match
+count, the folder being walked, the directory/file counters and the elapsed time,
+with a band travelling along the row's bottom edge (`styles/find-progress.css`) so
+the wait reads as movement rather than a number that happens to be rising. The
+title says nothing while the walk runs — repeating the count there would be the
+same number twice — and carries the final count again once it ends, which is when
+the banner goes.
 
 An archive is the one place the results cannot go: the backends walk a real
 filesystem, so the dialog says searching inside an archive is not supported yet

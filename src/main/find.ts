@@ -2,7 +2,7 @@ import { constants as fsConstants, promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import { FIND_RESULT_LIMIT } from '@shared/find'
 import { compileMask } from '@shared/selectMask'
-import type { FindHit, FindOptions, FindOutcome } from '@shared/types'
+import type { FindHit, FindOptions, FindOutcome, FindProgress } from '@shared/types'
 import { readEntry } from './entry'
 
 /**
@@ -22,6 +22,17 @@ const BATCH_HITS = 200
 
 /** How long a batch may wait for more hits before it is sent anyway. */
 const BATCH_MS = 100
+
+/**
+ * How often a running walk tells the window how far it has got. A search is an
+ * open-ended walk — there is no total to divide by — so the report is a rate and
+ * a place, and about once a frame keeps the counters and the folder being walked
+ * moving as smoothly as anything else on screen. A report is a few numbers and a
+ * path; the walk pays a clock read per entry to decide whether this one is due.
+ * Main and the relay use the same interval (see `findProgressMS` in
+ * relay/find.go).
+ */
+export const FIND_PROGRESS_MS = 16
 
 /** The viewer's ceiling, so a content search reads what a file can be viewed as. */
 const MAX_FIND_BYTES = 8 * 1024 * 1024
@@ -79,7 +90,8 @@ function nameMatcher(options: FindOptions): (name: string) => boolean {
 
 export function startFind(
   options: FindOptions,
-  onHits: (hits: FindHit[], found: number) => void
+  onHits: (hits: FindHit[], found: number) => void,
+  onProgress: (progress: Omit<FindProgress, 'id'>) => void
 ): FindRun {
   let cancelled = false
   const matches = nameMatcher(options)
@@ -92,6 +104,8 @@ export function startFind(
   let dirs = 0
   let files = 0
   let limitReached = false
+  let current = ''
+  let lastReport = 0
 
   function flush(force = false): void {
     if (batch.length === 0) return
@@ -103,6 +117,18 @@ export function startFind(
     onHits(sent, found)
   }
 
+  /**
+   * Say where the walk is, at most once per `FIND_PROGRESS_MS`. The counters are
+   * exact at the moment of the report; a report is forced at the start so a
+   * reader has a place to show before the first directory has been listed.
+   */
+  function report(force = false): void {
+    const now = performance.now()
+    if (!force && now - lastReport < FIND_PROGRESS_MS) return
+    lastReport = now
+    onProgress({ dirs, files, found, current })
+  }
+
   const done = (async (): Promise<FindOutcome> => {
     const start = path.resolve(options.start)
     if (options.start === '') {
@@ -111,10 +137,13 @@ export function startFind(
 
     const stack: string[] = [start]
     let root = true
+    current = start
+    report(true)
 
     while (stack.length > 0 && !limitReached) {
       if (cancelled) break
       const dir = stack.pop() as string
+      current = dir
 
       let dirents
       try {
@@ -125,18 +154,32 @@ export function startFind(
       }
       root = false
       dirs += 1
+      report()
 
       dirents.sort((a, b) => a.name.localeCompare(b.name))
       // A directory's entries are stat'd together, as a listing's are: one
       // lstat after another leaves the fs thread pool idle while each one waits.
+      // Each one counts itself as its metadata arrives and asks for a report,
+      // so a directory of many entries shows the counters climbing while the
+      // batch is still settling instead of standing still until the last stat.
       const settled = await Promise.allSettled(
-        dirents.map((dirent) => readEntry(dir, dirent.name))
+        dirents.map((dirent) =>
+          readEntry(dir, dirent.name).then((entry) => {
+            if (entry.kind !== 'directory') files += 1
+            report()
+            return entry
+          })
+        )
       )
       const children: string[] = []
       for (const item of settled) {
         if (cancelled || limitReached) break
         if (item.status !== 'fulfilled') continue
         const entry = item.value
+        // A content search reads one file after another here, so the clock is
+        // asked again between them; with name-only matches the reports above are
+        // already carrying the counters.
+        report()
 
         if (entry.kind === 'directory') {
           // A symlinked directory is a match like any other, but not a road the
@@ -151,7 +194,6 @@ export function startFind(
           continue
         }
 
-        files += 1
         if (!matches(entry.name)) continue
 
         if (searchingContent) {
@@ -181,6 +223,7 @@ export function startFind(
     }
 
     flush(true)
+    report(true)
     return {
       found,
       dirs,

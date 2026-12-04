@@ -198,17 +198,20 @@ once; `Alt+E`, the icon, or `Escape` leaves the mode,
 
 `Alt+?` opens the Find file dialog — mc's own Find — asking about the active
 pane's folder. **File name** is matched as a shell pattern (`*`, `?`, `[abc]`, as
-`+`/`-` do), or as a plain substring with **Using shell patterns** off;
+`+`/`-` do), or as a plain substring with **Shell patterns** off;
 **Content**, when one is given, is text a regular file must hold, and a folder has
 none to hold, so a content search finds files only. **Find recursively** walks the
 tree — a link to a folder is a match but not a road the walk takes, and the hide
 mode is deliberately not applied, since a search asks what is there rather than
 what a listing leaves out. The search runs where the tree is — in main for a local
 pane, in the relay for a remote one — and its results **take the active pane's
-listing**, arriving in batches as the host finds them. The title carries the
+listing**, arriving in batches as the host finds them, each batch appended in that
+order: a search starts unsorted, so the list reads as the walk's own trail rather
+than being re-ordered under the cursor with every batch, and the first header click
+is what sorts it (later batches are folded in by that order). The title carries the
 whole question — `Find: <mask> ⊃ “content” patterns · recursive · case in
-<root>` — and the count or state beside it, with the × button (or Escape) giving
-the listing back. The rows are
+<root>` — and, once the walk has ended, the count or state beside it; the × button
+(or Escape) gives the listing back. The rows are
 ordinary rows, so the arrows/`PgUp`/`PgDn`/`Home`/`End`, the marks, sorting,
 `F3`/`F4`, `F5`/`F6`/`F8`, `Space`'s size walks and the footer preview all work on
 them; each row draws its folder dimly after its name. `Enter` — or a double-click
@@ -218,8 +221,19 @@ folder itself, and leaves the results. `Ctrl+R` re-runs the same search;
 gives the listing back. **Start at** is the pane's own location; a typed `~` is
 home, and a path that is neither absolute nor `~` is taken from the pane's folder.
 Searching inside an archive is not supported yet, which the dialog says rather
-than starting. The mask, content and options are remembered for the session, while
-the start follows the pane,
+than starting. The dialog's options carry midnight commander's idiom — an
+underlined letter, pressed with `Alt`: `Alt+P` Shell patterns, `Alt+C` Case
+sensitive and `Alt+R` Find recursively. No field, checkbox or button needs Tab:
+the up/down arrows move through every control — the three fields, the three
+checkboxes, then Close and Find — wrapping at the ends, and `Alt+C` is the Case
+checkbox while the dialog is open rather than the pane's quick cd behind it.
+Find and Close carry no mnemonic: `Enter` and `Escape` already do what they do.
+The mask, content and options are
+remembered for the session, while the start follows the pane. A running walk says
+where it is in a status row above the rows — the folders listed, files looked at
+and matches found, the folder being walked and the elapsed time, with a travelling
+line along the row's bottom edge — while the title is left to the question and
+shows the final count once the walk ends,
 
 `Alt+T` cycles the active pane's view — the detail listing, a wall of thumbnails,
 and back to the listing. The mode is the pane's own, like its sort and its

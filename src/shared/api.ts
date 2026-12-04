@@ -13,6 +13,7 @@ import type {
   FindHitsEvent,
   FindOptions,
   FindOutcome,
+  FindProgress,
   FsChangeEvent,
   GitChangeEvent,
   GitCommitResult,
@@ -80,6 +81,14 @@ export interface McFsApi {
    * listens for the whole window and takes the batches whose id is its own.
    */
   onFindHits(handler: (event: FindHitsEvent) => void): () => void
+  /**
+   * How far a running search has got, pushed while the host is still walking:
+   * the directories and files it has looked at, the matches found, and the folder
+   * it is in. A search has no total to report a fraction of — the tree is walked
+   * rather than counted first — so this is what a progress indication has to work
+   * with.
+   */
+  onFindProgress(handler: (event: FindProgress) => void): () => void
   /**
    * The running total of a walk still in progress, so the row can show the size
    * as subdirectories are traversed. `path` is the folder the walk was asked
@@ -569,6 +578,10 @@ export interface McRemoteEvent {
   /** For a `find:hit` event: the batch of matches, and how many so far. */
   hits?: FindHit[]
   found?: number
+  /** For a `find:progress` event: the walk's counters and the folder it is in. */
+  dirs?: number
+  files?: number
+  current?: string
 }
 
 /**

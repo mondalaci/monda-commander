@@ -157,6 +157,28 @@ export interface FindHitsEvent {
   found: number
 }
 
+/**
+ * A running search's progress, pushed while the host is still walking. `found`
+ * is the matches counted so far and `current` the folder the walk was in when the
+ * report was made — a search's progress is a rate and a place, not a fraction:
+ * the tree is never counted before it is walked, so there is no total to divide
+ * by. The report is throttled by the host, and the counters are exact at the
+ * moment it was made.
+ */
+export interface FindProgress {
+  /** The search this report belongs to. */
+  id: string
+  /** Directories listed so far. */
+  dirs: number
+  /** Files and other non-directories looked at so far. */
+  files: number
+  /** Matches found so far. */
+  found: number
+  /** The folder the walk was in; empty before it has listed one. */
+  current: string
+}
+
+
 /** What a search answers when it ends: why it ended, and how far it got. */
 export interface FindOutcome {
   /** Matches reported. */

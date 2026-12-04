@@ -59,7 +59,7 @@ import PlaybackOsd from '@renderer/components/PlaybackOsd.vue'
 import { hideMode, hideToggleTick } from '@renderer/composables/useHideMode'
 import { pdfView, setPdfFit, setPdfZoom } from '@renderer/composables/usePdfView'
 import { archiveDisplay } from '@shared/archive'
-import { readableLocation } from '@shared/find'
+import { readableLocation, relativeLocation } from '@shared/find'
 import { docFormatFor, type DocFormat } from '@shared/doc'
 import { HIDE_MODE_OFF_TOOLTIP, HIDE_MODE_TOOLTIP } from '@shared/hide'
 import { targetHostLabel, targetLabel, type Target } from '@shared/target'
@@ -358,12 +358,23 @@ const sortKey = computed(() => props.controller.state.sortKey)
 const sortDir = computed(() => props.controller.state.sortDir)
 
 /**
+ * The column the rows are actually ordered by, or null while Find file's results
+ * are still in discovery order. A search starts unsorted — the rows appear in the
+ * order the walk found them — so no header is the sorted one until a click gives
+ * the results an order; `FindState.ordered` is what a click sets.
+ */
+const sortedKey = computed<SortKey | null>(() => {
+  const find = props.controller.state.find
+  return find !== null && !find.ordered ? null : sortKey.value
+})
+
+/**
  * The arrow beside a sorted column: a downward one for ascending, an upward one
  * for descending. It is drawn only on the column in use, so an unsorted header
  * says nothing about an order it is not part of.
  */
 function sortArrow(key: SortKey): string | null {
-  if (sortKey.value !== key) return null
+  if (sortedKey.value !== key) return null
   return sortDir.value === 'asc' ? '↓' : '↑'
 }
 
@@ -972,16 +983,69 @@ const findOptionsTooltip = computed(() => {
 })
 
 /**
- * How the search stands, beside its mask: the count while it streams in, and one
- * word for each way it can end. The count is the rows in hand, so it moves with
- * the batches rather than only when the host's walk answers.
+ * A clock for the elapsed reading, ticked only while a search is actually
+ * walking. A second is all an elapsed counter needs, and holding the interval to
+ * the search means a pane sitting still re-renders nothing.
+ */
+const findClock = ref(Date.now())
+let findClockTimer: number | null = null
+
+function stopFindClock(): void {
+  if (findClockTimer === null) return
+  window.clearInterval(findClockTimer)
+  findClockTimer = null
+}
+
+watch(
+  () => props.controller.state.find?.scanning === true,
+  (scanning) => {
+    stopFindClock()
+    if (!scanning) return
+    findClock.value = Date.now()
+    findClockTimer = window.setInterval(() => {
+      findClock.value = Date.now()
+    }, 1000)
+  },
+  { immediate: true }
+)
+
+onBeforeUnmount(stopFindClock)
+
+/**
+ * What a running search has to say about itself: the host's counters, the folder
+ * it is in, and how long it has been going. Null when no walk is running — the
+ * progress elements are for the wait, and the title's own final count is what
+ * remains once it ends.
+ */
+const findScan = computed(() => {
+  const find = props.controller.state.find
+  if (find === null || !find.scanning) return null
+  const relative = find.current ? relativeLocation(find.root, find.current) : ''
+  return {
+    stopping: find.stopping,
+    dirs: find.dirs,
+    files: find.files,
+    found: props.controller.state.allRows.length,
+    current: relative === '' || relative === '.' ? readableLocation(find.root) : relative,
+    currentPath: find.current,
+    elapsed: Math.max(0, (findClock.value - find.startedAt) / 1000)
+  }
+})
+
+/**
+ * How the search stands, beside its mask: one word for each way it can end, and
+ * the count for the ones that have a count. While the walk is still running the
+ * title says nothing — the banner above the listing is the progress indication,
+ * and repeating "Finding… 37" up here would be the same count twice. The count is
+ * the rows in hand, so it moves with the batches rather than only when the host's
+ * walk answers.
  */
 const findStatus = computed(() => {
   const find = props.controller.state.find
   if (find === null) return ''
   const total = props.controller.state.allRows.length
   const count = total.toLocaleString()
-  if (find.scanning) return find.stopping ? 'Stopping…' : `Finding… ${count}`
+  if (find.scanning) return ''
   if (find.limit) return `${count} · stopped at the limit`
   if (find.stopped) return `Stopped · ${count}`
   return total === 0 ? 'Nothing found' : `${count} found`
@@ -5924,7 +5988,9 @@ function onRenameBlur(): void {
               >
                 in {{ findParams.root }}
               </span>
-              <span class="ml-2 shrink-0 text-ui-sm opacity-80">{{ findStatus }}</span>
+              <span v-if="findStatus" class="ml-2 shrink-0 text-ui-sm opacity-80">{{
+                findStatus
+              }}</span>
             </span>
           </template>
           <!-- An archive the pane is inside: the archive's own name is drawn in
@@ -6171,6 +6237,52 @@ function onRenameBlur(): void {
         </Transition>
       </div>
 
+      <!-- Find file's progress, above the listing: the counters the host reports —
+           directories listed, files looked at, matches found — the folder the walk
+           is in, and how long it has been going. A search is an open-ended walk,
+           so there is no total to fill a bar against; what the band travelling
+           along the bottom says is that it is still moving. It is up only while a
+           walk is actually running — the title's final count is what remains when
+           it ends. -->
+      <div
+        v-if="findMode && findScan"
+        class="relative flex h-7 shrink-0 items-center gap-2 overflow-hidden border-b border-border-subtle bg-bg-alt px-3 text-ui-sm"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          class="find-spinner h-3 w-3 shrink-0 text-accent-strong"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="3"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <circle cx="12" cy="12" r="8" stroke-dasharray="16 34" />
+        </svg>
+        <span class="shrink-0 font-medium text-fg-bright">
+          {{ findScan.stopping ? 'Stopping…' : 'Scanning' }}
+        </span>
+        <span class="shrink-0 tabular-nums font-medium text-fg-bright">
+          {{ findScan.found.toLocaleString() }} found
+        </span>
+        <span
+          class="min-w-0 flex-1 truncate font-mono text-fg-dim"
+          :title="findScan.currentPath"
+        >
+          in {{ findScan.current }}
+        </span>
+        <span class="shrink-0 tabular-nums text-fg-dim">
+          {{ findScan.dirs.toLocaleString() }} folders ·
+          {{ findScan.files.toLocaleString() }} files
+        </span>
+        <span class="shrink-0 tabular-nums text-fg-dim">
+          {{ formatDuration(findScan.elapsed) }}
+        </span>
+        <div class="find-scan-line" aria-hidden="true">
+          <span class="find-scan-band" />
+        </div>
+      </div>
+
       <div
         v-if="!quickCdMode && !thumbnails"
         ref="headerEl"
@@ -6278,7 +6390,7 @@ function onRenameBlur(): void {
             class="relative flex cursor-pointer select-none items-center transition-colors hover:text-fg"
             :class="[
               headerClass(col),
-              sortKey === col ? 'text-fg-bright' : '',
+              sortedKey === col ? 'text-fg-bright' : '',
               draggingColumn === col ? 'opacity-50' : ''
             ]"
             :title="`Sort by ${COLUMN_LABELS[col]} — drag to move the column`"
