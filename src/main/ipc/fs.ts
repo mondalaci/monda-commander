@@ -33,8 +33,11 @@ import { statusFor as gitStatusFor } from './git'
 import {
   archiveDirSize,
   canArchive,
+  extractArchive,
   listArchive,
-  readArchiveEntry
+  planExtraction,
+  readArchiveEntry,
+  type ExtractHooks
 } from '../archive'
 import type {
   ConflictChoice,
@@ -209,6 +212,21 @@ async function deviceOf(target: string): Promise<number | null> {
 function copyCurrent(root: string, file: string): string {
   if (file === root) return path.basename(root)
   return `${path.basename(root)}/${path.relative(root, file)}`
+}
+
+/**
+ * Where a relative destination in the extract dialog lands. The pane's own place
+ * is the archive, and its `..` row at the root leaves to the folder holding it —
+ * so a relative path is read the same way: `..` is that folder, `../x` a sibling
+ * of the archive, and a name that would land on or inside the archive *file*
+ * (which is not a folder) is taken to mean a folder beside it.
+ */
+function resolveExtractDestination(archive: string, field: string): string {
+  const direct = path.resolve(archive, field)
+  if (direct === archive || direct.startsWith(archive + path.sep)) {
+    return path.resolve(path.dirname(archive), field)
+  }
+  return direct
 }
 
 /** The next collision's id, named on the wire so its answer can be routed back. */
@@ -2325,6 +2343,243 @@ export function registerFsHandlers(): void {
       } catch (error) {
         // A cancellation raised while weighing, or any other escape, still
         // answers as a Result rather than rejecting across the bridge.
+        return { ok: false, error: toFsError(error) }
+      } finally {
+        if (transferId) releaseTransfer(sender.id, transferId)
+      }
+    }
+  )
+
+  /**
+   * Extract part of an archive into a folder. The destination is always the
+   * folder the entries land in — unlike a copy's, it can never be a new name —
+   * and it is made when it is not there, because that is what the dialog's
+   * default (the archive's own name, less its extension) is: a folder that does
+   * not exist yet.
+   *
+   * Every collision is settled *before* 7z is started. An extraction cannot be
+   * held open to ask a question the way `copyTree` is, and 7z has no per-name
+   * answer, so the names the user chose to leave are simply not passed to it and
+   * the ones they said to write are, with `-aoa` making the write final. A
+   * folder onto a folder is the one merge; anything else is replaced, and a
+   * target of the wrong kind is cleared first so 7z never trips over it.
+   *
+   * The progress, the stop and the "… all" answers are the copy's own machinery,
+   * under the copy's own id and events.
+   */
+  ipcMain.handle(
+    'fs:extract',
+    async (
+      event,
+      id: unknown,
+      archivePath: unknown,
+      inner: unknown,
+      names: unknown,
+      destinationField: unknown
+    ): Promise<Result<CopyOutcome>> => {
+      if (typeof archivePath !== 'string' || archivePath.length === 0) {
+        return { ok: false, error: { code: 'EINVAL', message: 'No archive to extract' } }
+      }
+      if (isArchivePath(archivePath)) {
+        return {
+          ok: false,
+          error: {
+            code: 'ENOTSUP',
+            message: 'Extracting a place inside an archive is not supported yet'
+          }
+        }
+      }
+      if (typeof destinationField !== 'string' || destinationField.length === 0) {
+        return { ok: false, error: { code: 'EINVAL', message: 'No destination folder' } }
+      }
+
+      const sender = event.sender
+      const transferId = typeof id === 'string' ? id : ''
+      const archive = path.resolve(archivePath)
+      const where = typeof inner === 'string' ? inner : ''
+      const wanted = Array.isArray(names)
+        ? names.filter((name): name is string => typeof name === 'string' && name.length > 0)
+        : []
+
+      // A relative destination is read from the archive's own place, the way the
+      // pane reads its own `..`: at the archive's root `..` leaves to the folder
+      // holding it. See `resolveExtractDestination`.
+      const dest = path.isAbsolute(destinationField)
+        ? path.resolve(destinationField)
+        : resolveExtractDestination(archive, destinationField)
+
+      const control = newTransferControl()
+      if (transferId) registerTransfer(sender.id, transferId, control)
+
+      /** The top-level entries this run writes, and whether each was already there. */
+      const placed: { path: string; existed: boolean }[] = []
+      let destMade = false
+
+      try {
+        const destStats = await fs.lstat(dest).catch(() => null)
+        if (destStats && !destStats.isDirectory()) {
+          return {
+            ok: false,
+            error: { code: 'ENOTDIR', message: `"${path.basename(dest)}" is not a folder` }
+          }
+        }
+
+        const plan = await planExtraction(archive, where, wanted)
+        const missing: CopyFailure[] = [
+          ...plan.missing.map((name) => ({
+            path: `${archive}/${name}`,
+            error: { code: 'ENOENT', message: 'The archive does not hold this entry' }
+          })),
+          ...plan.unsafe.map((name) => ({
+            path: `${archive}/${name}`,
+            error: { code: 'EINVAL', message: "This entry's path would leave the destination" }
+          }))
+        ]
+
+        const include: { name: string; bytes: number; files: number; existed: boolean }[] = []
+        let skipped = 0
+
+        for (const top of plan.top) {
+          if (control.cancelled) throw abortError()
+          const to = path.join(dest, top.name)
+          const stats = await fs.lstat(to).catch(() => null)
+          if (stats === null) {
+            include.push({ name: top.name, bytes: top.bytes, files: top.files, existed: false })
+            continue
+          }
+
+          // A folder onto a folder merges; anything else replaces what is there.
+          const kind: ConflictKind = top.isDir && stats.isDirectory() ? 'directory' : 'file'
+          const choice = await askConflictWith(sender, transferId, control, kind, {
+            source: `${archive}/${top.name}`,
+            target: to,
+            sourceSize: top.isDir ? null : top.bytes,
+            sourceMtime: top.mtimeMs > 0 ? top.mtimeMs : null,
+            targetSize: stats.isFile() ? stats.size : null,
+            targetMtime: stats.mtimeMs
+          })
+          if (choice === 'skip') {
+            skipped += 1
+            continue
+          }
+          if (choice === 'cancel') throw abortError()
+
+          // 7z can replace a file in place but cannot make a file out of a folder
+          // (or the other way round), so a target of the wrong kind goes first —
+          // the answer to the collision was "overwrite", and this is what that
+          // means for a shape 7z cannot merge.
+          if (top.isDir !== stats.isDirectory()) {
+            await fs.rm(to, { recursive: true, force: true })
+          }
+          include.push({ name: top.name, bytes: top.bytes, files: top.files, existed: true })
+        }
+
+        for (const entry of include) {
+          placed.push({ path: path.join(dest, entry.name), existed: entry.existed })
+        }
+
+        if (include.length === 0) {
+          // Everything chosen is already there (or the archive is empty): there
+          // is nothing to write, and a folder made for nothing is not left behind.
+          return {
+            ok: true,
+            data: {
+              copied: [],
+              failed: missing,
+              destination: dest,
+              skipped
+            }
+          }
+        }
+
+        await fs.mkdir(dest, { recursive: true })
+        destMade = destStats === null
+
+        let totalBytes = 0
+        let totalFiles = 0
+        for (const entry of include) {
+          totalBytes += entry.bytes
+          totalFiles += entry.files
+        }
+
+        let doneBytes = 0
+        let doneFiles = 0
+        let fileCopied = 0
+        let fileTotal = 0
+        let lastReport = 0
+
+        const report = (force: boolean): void => {
+          if (!transferId || sender.isDestroyed()) return
+          const now = Date.now()
+          if (!force && now - lastReport < TRANSFER_REPORT_MS) return
+          lastReport = now
+          sender.send('fs:transfer-progress', {
+            id: transferId,
+            copied: doneBytes + fileCopied,
+            total: totalBytes,
+            current: control.current,
+            fileCopied,
+            fileTotal,
+            files: doneFiles,
+            totalFiles
+          })
+        }
+
+        const hooks: ExtractHooks = {
+          entry: (name, size) => {
+            // The entry that was in flight is finished: 7z names the next one
+            // only once the previous is written whole.
+            if (control.current !== null) {
+              doneBytes += fileTotal
+              doneFiles += 1
+            }
+            control.current = name
+            fileCopied = 0
+            fileTotal = size
+            report(false)
+          },
+          written: (bytes) => {
+            fileCopied = bytes
+            report(false)
+          }
+        }
+
+        report(true)
+        await extractArchive({
+          archive,
+          innerTar: plan.innerTar,
+          names: include.map((entry) => entry.name),
+          destination: dest,
+          hooks,
+          signal: control.controller.signal
+        })
+
+        // The job's own last reading: a bar that stopped at the last tick would
+        // not say the extraction finished.
+        doneBytes = totalBytes
+        fileCopied = fileTotal
+        report(true)
+
+        return {
+          ok: true,
+          data: {
+            copied: include.map((entry) => path.join(dest, entry.name)),
+            failed: missing,
+            destination: dest,
+            skipped
+          }
+        }
+      } catch (error) {
+        if (control.cancelled || (error as NodeJS.ErrnoException).code === 'EABORTED') {
+          // A stopped extraction takes back the entries that were not there
+          // before, and the folder it made — exactly as a stopped copy takes its
+          // half-written entry back. A merge is not ours to unmake.
+          for (const entry of placed) {
+            if (!entry.existed) await fs.rm(entry.path, { recursive: true, force: true }).catch(() => undefined)
+          }
+          if (destMade) await fs.rmdir(dest).catch(() => undefined)
+          return { ok: false, error: { code: 'EABORTED', message: 'Extraction cancelled' } }
+        }
         return { ok: false, error: toFsError(error) }
       } finally {
         if (transferId) releaseTransfer(sender.id, transferId)

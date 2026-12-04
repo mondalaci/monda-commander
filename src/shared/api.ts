@@ -229,6 +229,23 @@ export interface McFsApi {
   /** Move `sources` into `destination`, mirroring `copy` and sharing its `id`. */
   move(id: string, sources: string[], destination: string, baseDir: string): Promise<Result<MoveOutcome>>
   /**
+   * Extract an archive's entries into a folder. `archive` is the archive file's
+   * real path, `inner` the folder inside it the pane is showing, and `names` the
+   * inner paths to take (relative to the archive's root; empty means everything
+   * at `inner`, which is what `Extract all` on the archive itself asks for).
+   * `destination` is always the folder to land in — made if it is not there — and
+   * a relative one resolves against the archive's own directory, since the pane
+   * is inside the archive and has no directory of its own. `id` names the
+   * transfer, so progress, collisions and a stop reach it exactly as a copy's do.
+   */
+  extract(
+    id: string,
+    archive: string,
+    inner: string,
+    names: string[],
+    destination: string
+  ): Promise<Result<CopyOutcome>>
+  /**
    * Copy `sources` from one target to another — a local pane and a host's, or
    * two hosts'. Neither end sees the other's filesystem, so the app proxies the
    * bytes itself: the source is read through its own target and written through

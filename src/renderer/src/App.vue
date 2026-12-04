@@ -41,7 +41,13 @@ import {
   type PaneMenuRequest
 } from '@renderer/lib/paneMenu'
 import { commitBranchLabel, commitEntries, defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
-import { archiveDisplay, isArchivePath, splitArchivePath } from '@shared/archive'
+import {
+  archiveDisplay,
+  defaultExtractDir,
+  isArchivePath,
+  isEnterableArchiveName,
+  splitArchivePath
+} from '@shared/archive'
 import { docFormatFor, docParentDir } from '@shared/doc'
 import { targetHostLabel, targetLabel, type Target } from '@shared/target'
 import { targetApiKey } from '@renderer/lib/targetContext'
@@ -52,7 +58,7 @@ import {
   TRANSFER_CANCEL_KEY,
   TRANSFER_PILLS_KEY
 } from '@shared/transfer'
-import { loadArchiveSupport } from '@renderer/lib/archive'
+import { archiveSupported, loadArchiveSupport } from '@renderer/lib/archive'
 import { useTransfers, type TransferTask } from '@renderer/composables/useTransfers'
 import { withViewTransition } from '@renderer/lib/viewTransition'
 import { untrackedAbove } from '@renderer/lib/gitMark'
@@ -312,6 +318,42 @@ const copyJob = ref<{ entries: PaneEntry[]; source: string; destination: string 
  * pane's directory, which the dialog can edit before confirming.
  */
 const moveJob = ref<{ entries: PaneEntry[]; source: string; destination: string } | null>(null)
+
+/**
+ * F5 inside an archive stages an extraction. `entries` are the rows it takes —
+ * the marks if any, otherwise the cursor's — and `archive`/`inner` are the two
+ * halves of the pane's location, which is where the rows live. `names` are their
+ * inner paths (empty means the whole archive, which is what the archive file's
+ * own `Extract all…` asks for). The destination is the folder the dialog starts
+ * with: the archive's name without its extension, beside it. `source` is the
+ * readable location the transfer's tooltip names, since an archive entry's own
+ * path is the internal NUL-joined form.
+ */
+const extractJob = ref<{
+  entries: PaneEntry[]
+  archive: string
+  inner: string
+  names: string[]
+  source: string
+  destination: string
+} | null>(null)
+
+/**
+ * Whether one of the app's own modal dialogs is up. Each one holds the keyboard
+ * while it is, so nothing may take it back: `focusPanes` stands down for as long
+ * as this is true, or a menu handing the keyboard back a tick after it asked for
+ * a dialog would take it from the field the dialog had just focused.
+ */
+const dialogOpen = computed(
+  () =>
+    mkdirOpen.value ||
+    selectGroup.value !== null ||
+    deleteTargets.value.length > 0 ||
+    copyJob.value !== null ||
+    moveJob.value !== null ||
+    extractJob.value !== null ||
+    commitJob.value !== null
+)
 
 /**
  * The transfers this window is running, and the dialogs and title-bar pills that
@@ -1038,6 +1080,10 @@ function setTerminalFocused(value: boolean): void {
  * the shell. Expanded, it is a real terminal and owns the keyboard outright.
  */
 function focusPanes(): void {
+  // A dialog is holding the keyboard: the field it focused is where typing goes,
+  // and putting it back on the command line would take the path the user is about
+  // to edit away from them.
+  if (dialogOpen.value) return
   // A disabled terminal takes no keyboard, and an expanded one has left the panes
   // no room: both leave the focus on the panes' own host.
   if (terminalExpanded.value || archiveMode.value) {
@@ -1090,16 +1136,7 @@ function restoreFocus(): void {
   if (docEdit.value !== null) return
   if (paneMenu.value !== null) return
   if (findOpen.value) return
-  if (
-    deleteTargets.value.length > 0 ||
-    copyJob.value !== null ||
-    moveJob.value !== null ||
-    mkdirOpen.value ||
-    selectGroup.value !== null ||
-    foregroundTasks.value.length > 0
-  ) {
-    return
-  }
+  if (dialogOpen.value || foregroundTasks.value.length > 0) return
   if (!focusIsUnclaimed()) return
   focusPanes()
 }
@@ -1712,6 +1749,12 @@ function baseName(target: string): string {
   return slash >= 0 ? target.slice(slash + 1) : target
 }
 
+/** The directory holding a path, for the panes an extraction could appear in. */
+function parentDir(target: string): string {
+  const slash = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'))
+  return slash > 0 ? target.slice(0, slash) : slash === 0 ? '/' : target
+}
+
 /**
  * What the pane says when a file cannot be opened in the viewer. A binary file
  * is the one refusal worth explaining rather than quoting: the code and main's
@@ -2111,6 +2154,146 @@ async function confirmMove(destination: string): Promise<void> {
 }
 
 /**
+ * F5 inside an archive extracts rather than copies: there is no other pane a
+ * zip's entries could be copied *to*, and what the gesture means there is "take
+ * these out". The destination the dialog starts with is the other pane's
+ * directory — the same place every other F5 puts things, and the folder the user
+ * was already looking at — because a selection is something *taken out* to
+ * wherever the panes are working. When the other pane cannot receive it (another
+ * host's path, or a pane inside another archive), the archive's own name without
+ * its extension is the fallback (`foo.zip` → `foo`, beside it), which is where
+ * the contents were before they were packed.
+ *
+ * `archiveFile` is the gesture's other door: `Extract all…` on an archive file in
+ * a real folder asks for the whole archive without entering it. That one is the
+ * whole archive, so its folder is the archive's name without its extension, as
+ * the unpack dialog of every archive tool offers.
+ */
+function requestExtract(pane: PaneController = activePane.value, archiveFile?: PaneEntry): void {
+  // Archives are read by this machine's own 7z, so only a local pane has one to
+  // take anything out of — and only a local destination to put it in.
+  if (pane.api.target.kind !== 'local') return
+
+  if (archiveFile !== undefined) {
+    if (!archiveSupported.value) return
+    extractJob.value = {
+      entries: [archiveFile],
+      archive: archiveFile.path,
+      inner: '',
+      names: [],
+      source: archiveFile.path,
+      destination: defaultExtractDir(archiveFile.path)
+    }
+    return
+  }
+
+  const location = splitArchivePath(pane.state.path)
+  if (location === null) return
+  const targets = pane.selectionTargets()
+  if (targets.length === 0) return
+
+  // A row's location is `<archive>\0<inner>`; 7z is given the inner halves.
+  const names = targets
+    .map((target) => splitArchivePath(target.path)?.inner ?? '')
+    .filter((name) => name !== '')
+  if (names.length === 0) return
+
+  const other = pane === activePane.value ? inactivePane.value : activePane.value
+  const intoOther =
+    other.api.target.kind === 'local' && !isArchivePath(other.state.path) && other.state.path !== ''
+
+  const shown = archiveDisplay(pane.state.path)
+  extractJob.value = {
+    entries: targets,
+    archive: location.archive,
+    inner: location.inner,
+    names,
+    source:
+      shown === null || shown.inner === ''
+        ? location.archive
+        : `${location.archive}/${shown.inner}`,
+    destination: intoOther ? other.state.path : defaultExtractDir(location.archive)
+  }
+}
+
+function cancelExtract(): void {
+  extractJob.value = null
+  focusPanes()
+}
+
+/**
+ * Run the extraction the dialog confirmed. It is a transfer like a copy — the
+ * same dialog, bars, stop and collision questions — but the destination is a
+ * folder, so every collision is settled before 7z starts (see `fs:extract`).
+ * The panes showing the folder it lands in, or the folder holding that one, are
+ * re-read: nothing else announces an extraction in a listing.
+ */
+async function confirmExtract(destination: string): Promise<void> {
+  const job = extractJob.value
+  extractJob.value = null
+  if (job === null) return
+
+  const pane = activePane.value
+  const other = inactivePane.value
+  // The job lives in a `ref`, so its array is a Vue proxy — and a proxy cannot be
+  // structured-cloned across the bridge. The names are handed over as a plain
+  // array, or the invoke fails before main is ever reached.
+  const names = [...job.names]
+  const task = createTransfer({
+    mode: 'extract',
+    entries: job.entries,
+    source: job.source,
+    destination,
+    // 7z is a local child this app owns, so a stop kills it and the take-back
+    // removes what it had written.
+    cancellable: true,
+    sourceHost: targetHostLabel(pane.api.target),
+    destHost: targetHostLabel(pane.api.target)
+  })
+
+  const panes = [pane, other]
+  let resolved = destination
+  for (const target of panes) target.beginSelfChange()
+  try {
+    const outcome = await pane.api.fs.extract(task.id, job.archive, job.inner, names, destination)
+    resolved = outcome.ok ? outcome.data.destination : destination
+    task.resolvedDestination = resolved
+
+    const touched = new Set([resolved, parentDir(resolved)])
+    for (const target of panes) {
+      if (touched.has(target.state.path)) await target.refresh()
+    }
+
+    if (!outcome.ok) {
+      if (outcome.error.code === 'EABORTED') {
+        finishTransfer(task, 'cancelled')
+        return
+      }
+      pane.state.error = `${outcome.error.code}: ${outcome.error.message}`
+      finishTransfer(task, 'error', pane.state.error)
+      return
+    }
+
+    if (outcome.data.failed.length > 0) {
+      const [first] = outcome.data.failed
+      if (first) pane.state.error = `${first.error.code}: ${first.error.message}`
+    }
+
+    // A mark is the promise about what the *next* F5 takes, not a record of what
+    // the last one did — the same rule a copy follows. The archive's rows are
+    // still there, so nothing else would ever retire them.
+    for (const row of job.entries) pane.setSelected(row.path, false)
+
+    finishTransfer(task, 'done', pane.state.error, outcome.data.failed.length, outcome.data.skipped ?? 0)
+  } catch (error) {
+    finishTransfer(task, 'error', String(error))
+  } finally {
+    for (const target of panes) target.endSelfChange()
+    if (foregroundTasks.value.length === 0) focusPanes()
+  }
+}
+
+/**
  * F7 stages the create-directory dialog for the active pane. The pane itself is
  * read when the name is confirmed, since the dialog only asks for the name.
  */
@@ -2354,12 +2537,17 @@ function closePaneMenu(): void {
 }
 
 /**
- * A pick: the menu goes first, and the action runs into the focus that gives back,
- * so a dialog or a rename the item starts is free to take the keyboard itself.
+ * A pick: the menu goes, and the action runs without the menu handing the
+ * keyboard back first. A dialog or an in-place input the item opens claims it
+ * itself, and `focusPanes` defers to the next tick — so a hand-back here would
+ * arrive *after* the dialog's own focus and take the field it had just filled
+ * away from the user. An item that claims nothing (a mark, a quick cd re-order)
+ * is answered by the focus model's own restore, which runs when the menu's
+ * removal drops the focus.
  */
 function choosePaneMenuItem(choice: PaneMenuChoice): void {
   if (paneMenu.value === null) return
-  closePaneMenu()
+  paneMenu.value = null
   choice.run()
 }
 
@@ -2590,43 +2778,76 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
   // row itself (View, Edit, Rename, the mark) keep naming the row.
   const targets = pane.selectionTargets()
   const several = targets.length > 1
+  const insideArchive = isArchivePath(pane.state.path)
 
-  const acting: PaneMenuItem[] = [
-    {
-      kind: 'action',
-      label: several
-        ? `Copy ${targets.length} items to the other pane…`
-        : 'Copy to the other pane…',
-      key: 'F5',
-      run: requestCopy
-    },
-    {
-      kind: 'action',
-      label: several
-        ? `Move ${targets.length} items to the other pane…`
-        : 'Move to the other pane…',
-      key: 'F6',
-      run: requestMove
-    },
-    // A find result is not a row of the pane's folder, so an in-place rename has
-    // no listing to land in; F6's dialog still renames by moving.
-    ...(pane.state.find === null
-      ? [
-          {
-            kind: 'action' as const,
-            label: 'Rename',
-            key: 'Shift+F6',
-            run: () => pane.beginRename()
-          }
-        ]
-      : []),
-    {
-      kind: 'action',
-      label: several ? `Delete ${targets.length} items…` : 'Delete…',
-      key: 'F8',
-      run: requestDelete
-    }
-  ]
+  // An archive file in a real folder is a container the row itself can empty in
+  // one gesture — the only extraction a real folder offers. It has no key of its
+  // own because F5 on that row copies the file.
+  const canExtractAll =
+    !insideArchive &&
+    !folder &&
+    pane.api.target.kind === 'local' &&
+    archiveSupported.value &&
+    isEnterableArchiveName(entry.name)
+
+  // Inside an archive there is nowhere for a copy or move to go and nothing that
+  // can be renamed or deleted, so the whole group is one item: take the marks (or
+  // the row) out to a folder.
+  const acting: PaneMenuItem[] = insideArchive
+    ? [
+        {
+          kind: 'action',
+          label: several ? `Extract ${targets.length} items…` : 'Extract…',
+          key: 'F5',
+          run: () => requestExtract(pane)
+        }
+      ]
+    : [
+        {
+          kind: 'action',
+          label: several
+            ? `Copy ${targets.length} items to the other pane…`
+            : 'Copy to the other pane…',
+          key: 'F5',
+          run: requestCopy
+        },
+        {
+          kind: 'action',
+          label: several
+            ? `Move ${targets.length} items to the other pane…`
+            : 'Move to the other pane…',
+          key: 'F6',
+          run: requestMove
+        },
+        // A find result is not a row of the pane's folder, so an in-place rename
+        // has no listing to land in; F6's dialog still renames by moving.
+        ...(pane.state.find === null
+          ? [
+              {
+                kind: 'action' as const,
+                label: 'Rename',
+                key: 'Shift+F6',
+                run: () => pane.beginRename()
+              }
+            ]
+          : []),
+        {
+          kind: 'action',
+          label: several ? `Delete ${targets.length} items…` : 'Delete…',
+          key: 'F8',
+          run: requestDelete
+        },
+        ...(canExtractAll
+          ? [
+              {
+                kind: 'action' as const,
+                label: 'Extract all…',
+                key: 'E',
+                run: () => requestExtract(pane, entry)
+              }
+            ]
+          : [])
+      ]
 
   const marked = pane.isSelected(entry)
   const belonging: PaneMenuItem[] = [
@@ -2670,8 +2891,9 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
   //
   // A find result's folder is not the pane's folder, and the pane only holds the
   // listing's own hide names, so the list is not offered over results: the item
-  // would write the name into the wrong directory.
-  if (pane.state.find === null) {
+  // would write the name into the wrong directory. An archive has no `.mchide`
+  // of its own either — the mode refuses to write one there.
+  if (pane.state.find === null && !insideArchive) {
     const listed = targets.filter((row) => pane.state.hideNames.has(row.name))
     const unlisted = targets.filter((row) => !pane.state.hideNames.has(row.name))
 
@@ -3240,7 +3462,10 @@ function handlePaneKey(event: KeyboardEvent): void {
     }
     case 'F5':
       consume(event)
-      requestCopy()
+      // Inside an archive, F5 is the only way out for the entries: it extracts
+      // them to a folder rather than copying them to the other pane.
+      if (archiveMode.value) requestExtract()
+      else requestCopy()
       break
     case 'F8':
       consume(event)
@@ -3283,12 +3508,7 @@ function canOpenHelp(): boolean {
     discardOpen.value ||
     foregroundTasks.value.length > 0 ||
     conflictingTasks.value.length > 0 ||
-    mkdirOpen.value ||
-    selectGroup.value !== null ||
-    deleteTargets.value.length > 0 ||
-    copyJob.value !== null ||
-    moveJob.value !== null ||
-    commitJob.value !== null
+    dialogOpen.value
   )
 }
 
@@ -3482,20 +3702,14 @@ function onKeydown(event: KeyboardEvent): void {
   // The dialogs are modal. Escape cancels; every other key is left to the
   // dialog (its default button is focused, arrows move between the buttons,
   // Enter activates the focused one) instead of reaching the panes or shell.
-  if (
-    mkdirOpen.value ||
-    selectGroup.value !== null ||
-    deleteTargets.value.length > 0 ||
-    copyJob.value !== null ||
-    moveJob.value !== null ||
-    commitJob.value !== null
-  ) {
+  if (dialogOpen.value) {
     if (event.key === 'Escape') {
       consume(event)
       if (mkdirOpen.value) cancelMkdir()
       else if (selectGroup.value !== null) cancelSelectGroup()
       else if (deleteTargets.value.length > 0) cancelDelete()
       else if (moveJob.value !== null) cancelMove()
+      else if (extractJob.value !== null) cancelExtract()
       else if (commitJob.value !== null) cancelCommit()
       else cancelCopy()
     }
@@ -4376,6 +4590,15 @@ onBeforeUnmount(() => {
       mode="move"
       @confirm="confirmMove"
       @cancel="cancelMove"
+    />
+
+    <ConfirmTransfer
+      v-if="extractJob"
+      :entries="extractJob.entries"
+      :destination="extractJob.destination"
+      mode="extract"
+      @confirm="confirmExtract"
+      @cancel="cancelExtract"
     />
 
     <ConfirmMkdir

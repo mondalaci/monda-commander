@@ -16,7 +16,7 @@ import type { PaneEntry } from '@renderer/composables/useDirectory'
  * dialog, the pill or the progress with it.
  */
 
-export type TransferMode = 'copy' | 'move' | 'delete'
+export type TransferMode = 'copy' | 'move' | 'extract' | 'delete'
 
 /**
  * Where a transfer sits. `done` and `cancelled` are a moment rather than an end —
@@ -88,6 +88,7 @@ export interface TransferInput {
 const VERBS: Record<TransferMode, { running: string; done: string; failed: string }> = {
   copy: { running: 'Copying', done: 'Copied', failed: 'Copy failed' },
   move: { running: 'Moving', done: 'Moved', failed: 'Move failed' },
+  extract: { running: 'Extracting', done: 'Extracted', failed: 'Extract failed' },
   delete: { running: 'Deleting', done: 'Deleted', failed: 'Delete failed' }
 }
 
@@ -119,7 +120,15 @@ export function transferPhrase(task: TransferTask): string {
  */
 export function transferTooltip(task: TransferTask): string {
   const [first] = task.entries
-  const from = task.entries.length === 1 && first ? first.path : task.source
+  // An extraction's entries live inside the archive, whose NUL-joined location is
+  // internal, so the tooltip names the archive (and the folder in it) instead —
+  // `task.source` is that readable form.
+  const from =
+    task.mode === 'extract'
+      ? task.source
+      : task.entries.length === 1 && first
+        ? first.path
+        : task.source
   const to = task.resolvedDestination ?? task.destination
   const lines = [transferPhrase(task)]
   // The two panes can be on different machines, where two paths alone would not

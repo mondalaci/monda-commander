@@ -36,7 +36,7 @@ src/main/windowState.ts  remembered window size/position/maximized flag
 src/main/ipc/fs.ts       IPC: fs:home, fs:list, fs:dir-size, fs:dir-size-cancel,
                          fs:read, fs:write, fs:read-image, fs:image-size, fs:open,
                          fs:open-external, fs:reveal, fs:hide-add, fs:hide-remove,
-                         fs:mkdir, fs:cross-copy, fs:cross-move
+                         fs:mkdir, fs:extract, fs:cross-copy, fs:cross-move
 src/main/crossTransfer.ts  a copy between two targets, run by the app: each end as
                          a TransferEndpoint (this machine's fs, or the relay's
                          chunk ops), measure, tree copy/move, collisions, stop,
@@ -147,10 +147,13 @@ src/shared/transfer.ts   the transfer background (Escape), cancel (Ctrl+X) and
                          the keys and the buttons agree
 src/shared/archive.ts    the archive location model: the NUL-joined
                          `<archive>\0<inner>` string, its split/normalize/display
-                         helpers, and the enterable-extension list
+                         helpers, the enterable-extension list, and the folder an
+                         archive extracts to by default (its name, less the
+                         extension)
 src/main/archive.ts      the 7z-backed archive reader (pure: no Electron):
                          listing with synthesized dirs, entry reads, folder sums,
-                         and the tar-inside-a-wrapper chain
+                         the tar-inside-a-wrapper chain, and the extraction
+                         planner/writer (7z `x -o`, progress, stop)
 src/renderer/src/App.vue global keyboard model, workspace stack, layout, focus
 src/renderer/src/components/TitleBar.vue       frameless title bar, window controls and
                                                the help button (F1's pointer door);
@@ -1177,13 +1180,59 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   the archive's own name **in the archive hue** (the gold its icon uses; no icon,
   no underline; `archiveDisplay`), which is what tells "inside `foo.zip`" from
   "inside a folder named `foo.zip`".
-- **Read-only for now.** Writes (save/delete/rename/mkdir/copy in or out) are
-  refused in main (`ENOTSUP`) and guarded in the pane; a video inside an archive is
-  not previewable (the `mc-media` stream serves a real file); git is not asked, no
-  watcher is opened; the terminal is **disabled** while the pane is inside an archive
-  (`archiveMode` → `TerminalPane`'s `disabled`: the prompt is kept under a light scrim
-  with a centred note, `disableStdin`, focus to the panes), and the path pastes are
-  skipped.
+- **Read-only in place, but its entries can be taken out.** Writes *into* an archive
+  (save/delete/rename/mkdir/copy in) are refused in main (`ENOTSUP`) and guarded in
+  the pane, because editing an archive is a whole-archive rewrite and a phase of its
+  own. Taking entries *out* is extraction, and it is the one write the archive has.
+  A video inside an archive is not previewable (the `mc-media` stream serves a real
+  file); git is not asked, no watcher is opened; the terminal is **disabled** while
+  the pane is inside an archive (`archiveMode` → `TerminalPane`'s `disabled`: the
+  prompt is kept under a light scrim with a centred note, `disableStdin`, focus to
+  the panes), and the path pastes are skipped.
+- **Extraction is `F5` inside an archive, and `Extract all…` on an archive file's
+  row outside it.** The gesture takes what F5 always takes — the marks, or the
+  cursor's row — and the destination is the *folder* they land in, never a new name.
+  Inside the archive it starts at **the other pane's directory**, because that is
+  where every other F5 puts things and it is the folder the user was already
+  working in; when the other pane cannot receive it (a path on another host, or a
+  pane inside another archive) the fallback is **the archive's own name without its
+  extension, beside it** (`pkg.zip` → `pkg`, `pkg.tar.gz` → `pkg`;
+  `defaultExtractDir` in `shared/archive.ts`). `Extract all…` — the whole archive,
+  asked from its own row — always offers that archive-name folder, as every unpack
+  dialog does. The folder is made if it is not there, and entries keep the paths
+  they have inside the archive, so extracting `docs/a.md` lands at
+  `<dest>/docs/a.md`. The whole-archive door asks with `names: []`, which
+  `planExtraction` expands to the archive's root entries. A **relative**
+  destination is read from the archive's own place, the way the pane's `..` is:
+  `..` is the folder holding the archive, `../x` its sibling, and a name that would
+  land on the archive file itself (which is not a folder) means a folder beside it
+  (`resolveExtractDestination` in `main/ipc/fs.ts`). It is local-only — the relay
+  has no 7z — so neither door is offered on a pane that is not local.
+- **Every collision is asked before 7z starts.** An extraction cannot be held open
+  for a question the way a copy is, and 7z has no per-name answer, so `fs:extract`
+  reads the plan (`planExtraction`: sizes, file count and the top-level entries) and
+  puts each existing name to the same `ConflictDialog`, with `…All` decisions carried
+  by the shared `TransferControl`. A folder onto a folder merges; anything else is
+  replaced, and a target of the wrong kind is removed first (7z cannot turn a file
+  into a folder). Names the user skipped are simply not passed to 7z, and the ones
+  they kept run under `-aoa` — the write is already agreed, so there is nothing left
+  to prompt.
+- **Progress is 7z's entry lines plus a stat of the file it is writing.** `extractArchive`
+  reads `-bsp1 -bb1` stdout for the entry being written (its line field is a percentage
+  for a solid block and a size, `0M`, once a tar is being piped) and polls the
+  destination file's size every 120ms, so one huge entry still moves the `File` bar;
+  the dialog's own two bars are the copy's. A stop kills the 7z child (an archive can
+  take minutes, so there is no wall-clock timeout — the stop is the escape) and
+  `fs:extract` takes back the top-level entries that were not there before, plus the
+  folder it made, exactly as a stopped copy takes its half-written entry back. A
+  failure exit (7z's 2 and up) leaves what it wrote and reports 7z's own words; a
+  selection the listing could not find is reported as failed (`ENOENT`) rather than
+  handed to 7z, which answers "No files to process" with a success code.
+- **A `tar.gz`-style wrapper is extracted through the same pipe the reader uses** —
+  `x -so` of the wrapper into `x -si -ttar -o<dest>` — so the tar is never written to
+  disk on its own. The mode is `extract` in the transfer store (its own verb,
+  `Extracting`), and the dialog counts it as a transfer, so a background pill and
+  `Ctrl+X` work as they do for a copy.
 
 ### The preview footer
 
@@ -1706,5 +1755,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - Keep filesystem and pty access in the main process; the renderer only talks to
   `window.mc`. Never enable `nodeIntegration`.
 - IPC handlers return `Result<T>` instead of throwing across the bridge.
+- **Never hand a reactive proxy across the bridge.** A `ref`/`reactive` wraps the
+  arrays and objects inside it, and `ipcRenderer.invoke` refuses a proxy with
+  "An object could not be cloned" before main ever sees the call. Copy it into a
+  plain value at the call site (`[...job.names]`, `rows.map((row) => row.path)`),
+  as the transfers do.
 - The security model is contextIsolation on, nodeIntegration off, and the preload
   exposes a narrow, explicitly typed surface.

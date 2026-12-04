@@ -106,6 +106,14 @@ const api: McApi = {
       baseDir: string
     ): Promise<Result<MoveOutcome>> =>
       ipcRenderer.invoke('fs:move', id, sources, destination, baseDir),
+    extract: (
+      id: string,
+      archive: string,
+      inner: string,
+      names: string[],
+      destination: string
+    ): Promise<Result<CopyOutcome>> =>
+      ipcRenderer.invoke('fs:extract', id, archive, inner, names, destination),
     crossCopy: (
       id: string,
       sourceTarget: string,

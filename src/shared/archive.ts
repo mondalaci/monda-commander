@@ -129,3 +129,50 @@ export function isEnterableArchiveName(name: string): boolean {
   if (dot <= 0 || dot === name.length - 1) return false
   return ENTERABLE_ARCHIVE_EXTENSIONS.has(name.slice(dot + 1).toLowerCase())
 }
+
+/**
+ * The compression suffix of a compound tar name, whose second extension belongs
+ * to the wrapper rather than to the archive: `foo.tar.gz` is a tar, so the folder
+ * it extracts to is `foo`, not `foo.tar`.
+ */
+const TAR_COMPRESSION_EXTENSIONS = new Set([
+  'gz',
+  'bz2',
+  'xz',
+  'zst',
+  'lzma',
+  'lz',
+  'lzo',
+  'z'
+])
+
+/**
+ * Where an archive extracts to when the user has not said otherwise: a folder
+ * beside it, named after the archive without its extension — `pkg.zip` becomes
+ * `pkg`, and `pkg.tar.gz` becomes `pkg` too (the `.tar` is part of the compound
+ * name, so stripping only `.gz` would leave a `.tar` folder nobody asked for).
+ * The answer is an absolute path in the archive's own directory, and the archive
+ * file's own extension is never touched: a name with no extension keeps its name
+ * as the folder, and `.zip` (a dot-file) keeps the dot-file's name.
+ */
+export function defaultExtractDir(archivePath: string): string {
+  const slash = Math.max(archivePath.lastIndexOf('/'), archivePath.lastIndexOf('\\'))
+  const separator = slash >= 0 ? archivePath[slash] ?? '/' : '/'
+  const dir = slash > 0 ? archivePath.slice(0, slash) : slash === 0 ? '/' : ''
+  const name = slash >= 0 ? archivePath.slice(slash + 1) : archivePath
+
+  const dot = name.lastIndexOf('.')
+  const folder = (stem: string): string =>
+    dir === '' ? stem : dir === separator ? `${separator}${stem}` : `${dir}${separator}${stem}`
+  if (dot <= 0) return folder(name)
+
+  let stem = name.slice(0, dot)
+  const extension = name.slice(dot + 1).toLowerCase()
+  if (TAR_COMPRESSION_EXTENSIONS.has(extension) && stem.toLowerCase().endsWith('.tar')) {
+    stem = stem.slice(0, -'.tar'.length)
+  }
+  if (stem === '') stem = name
+
+  return folder(stem)
+}
+

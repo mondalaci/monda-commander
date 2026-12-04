@@ -219,6 +219,12 @@ function remoteFs(target: Target): McFsApi {
       toResult<CopyOutcome>(await request(id, 'fs:copy', { sources, destination, baseDir })),
     move: async (_id, sources, destination, baseDir) =>
       toResult<MoveOutcome>(await request(id, 'fs:move', { sources, destination, baseDir })),
+    // Reading an archive is this machine's job — the relay has no 7z and no
+    // archive ops — so a pane on a host cannot extract from one at all.
+    extract: async () => ({
+      ok: false,
+      error: { code: 'ENOTSUP', message: 'Archives are read on the local machine only' }
+    }),
     // A cross-target transfer is the window's, not a host's: neither end can
     // answer for the other, so these go to main's own bridge, which can reach
     // both. See `runCrossTransfer` in main.

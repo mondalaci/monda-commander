@@ -3151,10 +3151,7 @@ colour. `archiveDisplay` is the one place that split is read.
 
 ### What an archive cannot yet do is said, not attempted
 
-Read-only first: entering, viewing (F3), image previews (footer and display, through
-`fs:read-image`), and folder sizes (`Space`, summed from the listing rather than
-walked) all work; a few things are deliberately suspended or refused with the pane's
-notice. Writes — save (F4), delete, rename, mkdir, copy in or out — are refused in
+Writes *into* an archive — save (F4), delete, rename, mkdir, copy in — are refused in
 main (`ENOTSUP`) and guarded in the pane, because editing an archive is a whole-
 archive rewrite and a phase of its own. A video inside an archive is not previewable
 (the ranged `mc-media` stream serves a real file, not an entry) — `previewKindFor`
@@ -3178,6 +3175,72 @@ running — it is the workspace's, and killing it for a navigation would lose th
 session — and is still anchored to the directory holding the archive
 (`useWorkspace.shellTargetFor`) so it re-syncs to something real when the pane
 leaves, which is what the pane's path changing re-runs.
+
+### Extraction is the archive's one write, and it is settled before 7z runs
+
+The entries can leave. `F5` inside an archive — the key that elsewhere copies to the
+other pane — extracts what its marks (or the cursor) name, and an archive file's own
+row offers `Extract all…` from the menu, so a container can be emptied without being
+walked into. Neither is offered on a non-local pane: the relay has no 7z, so an
+archive is a local machine's thing to read.
+
+The destination is the **folder** the entries land in — never a new name, the way a
+copy's last component can be. The two doors differ in what they offer first, because
+they are two different gestures. `F5` inside an archive is a *selection taken out*,
+so it starts where every other `F5` puts things: the other pane's directory — the
+folder the user was already working in. Only when that pane cannot receive it (a
+path on another host, or a pane inside another archive) does it fall back to the
+archive's own name, less its extension, beside it. `Extract all…` on the archive file
+itself is the whole archive, so its folder is that archive-name folder — `pkg.zip`
+extracts to `pkg/`, which is the name the contents had before they were packed, and
+what every archive tool offers first. A compound name loses the compound, not just
+the tail (`pkg.tar.gz` → `pkg`), since a `pkg.tar` folder is the wrapper's spelling,
+not the archive's (`defaultExtractDir` in `shared/archive.ts`). Paths inside the
+archive are kept: extracting `docs/a.md` lands at `<dest>/docs/a.md`, which is what
+makes extracting a whole archive a mirror of it rather than a heap of names.
+
+A relative destination is read from the archive's own place, because that is the
+place the pane is: its `..` row at the archive's root leaves to the folder holding
+the archive, so `..` typed in the dialog means that folder too, and `../x` a sibling
+of the archive. A name that would land *on* the archive file — `.`, or `sub`, which
+would be inside it — is not a folder anyone can write, so it means a folder beside
+the archive instead (`resolveExtractDestination`). The rule is one function rather
+than a special case in the dialog, so the field can be typed into the way the panes
+are navigated.
+
+The collisions are the reason extraction is shaped differently from a copy. A copy
+holds itself open at a taken name and asks; 7z cannot — it has no per-name answer, and
+a run that had to stop for a dialog would have to be restarted, re-reading the archive
+from the beginning. So `fs:extract` reads the plan first (`planExtraction`: each
+top-level entry it will write, with its bytes and file count) and puts every name that
+already exists to the same `ConflictDialog` a copy uses, with `Overwrite all` / `Skip
+all` remembered in the shared `TransferControl`. Only then does 7z start: the names
+the user left are simply not passed to it, and the rest run under `-aoa`, because
+there is nothing left to prompt. A folder onto a folder is the one merge; a file onto
+a file is replaced; a target of the wrong kind is removed first, since 7z cannot turn
+a file into a folder. The plan is also what makes the bar determinate from the first
+byte, and what lets a selection the listing no longer holds be reported as failed
+`ENOENT` instead of being handed to 7z — which answers "No files to process" with a
+success code and would read as if it had extracted something.
+
+Progress comes from two places, because neither alone is enough. 7z's `-bsp1 -bb1`
+stdout names the entry it is writing, and its field is a percentage on a solid block
+but a *size* (`0M`) once a tar is piped, so the line is read for its entry and not
+for its number; how far through that entry it is comes from a 120ms `stat` of the
+destination file, which is what keeps one huge entry from sitting at zero until it
+lands. The dialog's `File` and `Total` bars are the copy's own, under the copy's own
+transfer id and events — an extraction *is* a transfer, so it can be backgrounded as
+a pill and stopped with `Ctrl+X`.
+
+There is no wall-clock timeout: a large archive legitimately takes minutes, and the
+stop is the honest escape. A stop kills the 7z child (both stages, for a wrapper) and
+`fs:extract` takes back the top-level entries that were not there before, plus the
+folder it made — the copy's rule, that a stopped write leaves no half-written result
+of its own. A merge is not ours to unmake. A failure exit (7z's 2 and up) is reported
+with 7z's own words and leaves what it wrote, as a delete does. A `tar.gz`-style
+wrapper is extracted through the same pipe the reader uses — `x -so` of the wrapper
+into `x -si -ttar -o<dest>` — so the tar is never written to disk on its own, exactly
+as listing and reading never write it.
 
 ## Targets: local, root and remote
 

@@ -80,11 +80,14 @@ function key(keys: string[], text: string): HelpHint {
 /** The hint groups the cursor row owns, trimmed of the ones a mode cannot use. */
 function rowHints(ctx: HelpContext): HelpHint[] {
   // An archive is read-only, and its rows are not files its folder could be
-  // moved or renamed in: there is nothing to edit, mark or transfer here.
+  // moved or renamed in: there is nothing to edit, mark or transfer here. What
+  // can be done with them is take them out — to the folder the archive is named
+  // after, beside it.
   if (ctx.archiveMode) {
     return [
       key(['Enter'], 'open'),
       key(['F3'], 'view'),
+      key(['F5'], 'extract'),
       key(['Ctrl+Enter'], 'full screen'),
       key([], 'Read-only: nothing in here can be written.')
     ]
@@ -465,6 +468,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
             key(['Alt+T'], 'back to the listing'),
             key(['Enter'], 'open'),
             key(['F3'], 'view'),
+            key(['F5'], 'extract'),
             key([], 'Read-only: nothing in here can be written.')
           ]
         : [
@@ -492,6 +496,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
             key(['↑', '↓', 'PgUp', 'PgDn'], 'move'),
             key(['Enter'], 'open or step in'),
             key(['F3'], 'view a file'),
+            key(['F5'], 'extract to a folder'),
             key([], 'Nothing inside an archive can be written. `..` at the root leaves it.')
           ]
         : [

@@ -370,6 +370,48 @@ function listArgs(archive: string): string[] {
 }
 
 /**
+ * The direct children of one directory inside an archive, keyed by their segment
+ * name. Directories are synthesized from the entry paths as well as read from
+ * explicit records, because zip often stores no record for an intermediate
+ * directory at all — a `sub/deep` file implies both `sub` and `sub/deep` without
+ * either appearing on its own. A directory wins over a file that shares its name,
+ * since the entries below it are what makes it one.
+ */
+function childEntries(entries: RawEntry[], where: string): Map<string, RawEntry> {
+  const prefix = where === '' ? '' : `${where}/`
+  const children = new Map<string, RawEntry>()
+
+  for (const entry of entries) {
+    if (where !== '' && !entry.path.startsWith(prefix)) continue
+    const rest = entry.path.slice(prefix.length)
+    if (rest === '') continue
+
+    const slash = rest.indexOf('/')
+    const segment = slash < 0 ? rest : rest.slice(0, slash)
+    // A name that walks up is not a child of anything: POSIX has no such entry,
+    // and a zip can still spell one. It is left out of the listing rather than
+    // offered as a row with a `..` in its name.
+    if (segment === '..') continue
+    const isDir = slash >= 0 ? true : entry.isDir
+
+    const existing = children.get(segment)
+    // A directory wins over a file that shares the name, since the entries below
+    // it are what makes it one.
+    if (existing && (existing.isDir || !isDir)) continue
+
+    children.set(segment, {
+      path: prefix + segment,
+      size: isDir ? 0 : entry.size,
+      mtimeMs: entry.mtimeMs,
+      isDir,
+      symlinkTarget: isDir ? null : entry.symlinkTarget
+    })
+  }
+
+  return children
+}
+
+/**
  * The children of one directory inside an archive. Directories are synthesized
  * from the entry paths as well as read from explicit records, because zip often
  * stores no record for an intermediate directory at all — a `sub/deep` file
@@ -386,31 +428,7 @@ export async function listArchive(
   const where = normalizeInner(inner)
   const view = await loadView(abs)
 
-  const prefix = where === '' ? '' : `${where}/`
-  const children = new Map<string, RawEntry>()
-
-  for (const entry of view.entries) {
-    if (where !== '' && !entry.path.startsWith(prefix)) continue
-    const rest = entry.path.slice(prefix.length)
-    if (rest === '') continue
-
-    const slash = rest.indexOf('/')
-    const segment = slash < 0 ? rest : rest.slice(0, slash)
-    const isDir = slash >= 0 ? true : entry.isDir
-
-    const existing = children.get(segment)
-    // A directory wins over a file that shares the name, since the entries below
-    // it are what makes it one.
-    if (existing && (existing.isDir || !isDir)) continue
-
-    children.set(segment, {
-      path: prefix + segment,
-      size: isDir ? 0 : entry.size,
-      mtimeMs: entry.mtimeMs,
-      isDir,
-      symlinkTarget: isDir ? null : entry.symlinkTarget
-    })
-  }
+  const children = childEntries(view.entries, where)
 
   const entries: DirEntry[] = [...children.entries()].map(([name, child]) => ({
     name,
@@ -508,3 +526,339 @@ export async function archiveDirSize(archive: string, inner: string): Promise<nu
   }
   return bytes
 }
+
+/**
+ * One thing an extraction will write at the destination's top level: an entry
+ * the pane had marked, or — when the whole archive is asked for — one of the
+ * folders and files its root holds.
+ */
+export interface ExtractTop {
+  /** Its path inside the archive, which is also its path under the destination. */
+  name: string
+  isDir: boolean
+  /** What the entry and everything under it weighs, and how many files that is. */
+  bytes: number
+  files: number
+  mtimeMs: number
+}
+
+/** What extracting a selection is about to write, read before anything is written. */
+export interface ExtractPlan {
+  /** The single `.tar` member of a compression wrapper, or null for a plain archive. */
+  innerTar: string | null
+  top: ExtractTop[]
+  /** Selections the archive does not hold — a stale mark — reported rather than run. */
+  missing: string[]
+  /**
+   * Selections whose path would leave the destination (`..`), which no archive
+   * needs and a hostile one uses: reported and never extracted.
+   */
+  unsafe: string[]
+  /** The whole job's weight, for the progress dialog's bars. */
+  bytes: number
+  files: number
+}
+
+/**
+ * Whether an entry path can be joined under a destination without leaving it.
+ * 7z sanitizes such a name itself when it extracts, so following its idea of the
+ * path here would point the collision question and the progress stat at the wrong
+ * place — a `..` entry is refused rather than guessed at.
+ */
+function safeInner(value: string): boolean {
+  return value.split('/').every((segment) => segment !== '..')
+}
+
+/**
+ * What an extraction of `names` — inner paths already relative to the archive's
+ * root — will write into the folder the user chose. Names are asked of the
+ * listing rather than of 7z so the collisions can be put to the user *before*
+ * anything is written, and the bar is determinate from the first byte: 7z cannot
+ * ask mid-run, and it will not say how large a selection is until it has done it.
+ * An empty `names` means everything at the pane's folder, which is what the row
+ * menu's `Extract all` on the archive file itself asks for.
+ */
+export async function planExtraction(
+  archive: string,
+  inner: string,
+  names: string[]
+): Promise<ExtractPlan> {
+  const abs = path.resolve(archive)
+  const where = normalizeInner(inner)
+  const view = await loadView(abs)
+
+  const wanted =
+    names.length > 0
+      ? [...new Set(names.map((name) => normalizeInner(name)).filter((name) => name !== ''))]
+      : [...childEntries(view.entries, where).values()].map((child) => child.path)
+
+  const top: ExtractTop[] = []
+  const missing: string[] = []
+  const unsafe: string[] = []
+  let bytes = 0
+  let files = 0
+
+  for (const name of wanted) {
+    const under = view.entries.filter(
+      (entry) => entry.path === name || entry.path.startsWith(`${name}/`)
+    )
+    if (under.length === 0) {
+      missing.push(name)
+      continue
+    }
+    // A hostile entry *inside* the selection walks out of the destination on its
+    // own, and 7z would follow it — a name cannot be pulled out of a run, so the
+    // whole top-level entry is refused rather than half-written.
+    if (!safeInner(name) || under.some((entry) => !safeInner(entry.path))) {
+      unsafe.push(name)
+      continue
+    }
+
+    const isDir = under.some((entry) => entry.isDir || entry.path.startsWith(`${name}/`))
+    let size = 0
+    let count = 0
+    for (const entry of under) {
+      if (entry.isDir) continue
+      size += entry.size
+      count += 1
+    }
+
+    const exact = view.entries.find((entry) => entry.path === name)
+    top.push({ name, isDir, bytes: size, files: count, mtimeMs: exact?.mtimeMs ?? 0 })
+    bytes += size
+    files += count
+  }
+
+  return { innerTar: view.innerTar, top, missing, unsafe, bytes, files }
+}
+
+/**
+ * How often an extraction looks at the file it is writing. 7z says when it
+ * *starts* an entry, not how far through it is, and one large entry is most of a
+ * job — so the bytes on disk are read from the destination itself rather than
+ * parsed out of 7z's own backspaced progress line.
+ */
+const EXTRACT_POLL_MS = 120
+
+/** What an extraction reports as it goes. */
+export interface ExtractHooks {
+  /** A file is about to be written: its inner path, and its stored size. */
+  entry(inner: string, size: number): void
+  /** How many of that file's bytes are on disk, as far as a stat can tell. */
+  written(bytes: number): void
+}
+
+/**
+ * Extract the inner paths `names` (relative to the archive's root) into
+ * `destination`, which the caller has made. 7z is asked directly — `x -o` — and
+ * an archive that is a compressed tar is followed through the same pipe the
+ * reader uses, so the tar is never written to disk on its own.
+ *
+ * The selection has already been agreed with the user, so `-aoa` is safe: every
+ * name passed here is one they said to write, and a name they said to leave is
+ * simply not in the list. A stop kills 7z where it is; the caller takes back the
+ * entries that were not there before, exactly as a stopped copy does.
+ *
+ * An archive with entries 7z could not write exits non-zero and is reported as a
+ * failure with 7z's own words; what it did write stays, as a delete's does.
+ */
+export async function extractArchive(options: {
+  archive: string
+  innerTar: string | null
+  names: string[]
+  destination: string
+  hooks: ExtractHooks
+  signal: AbortSignal
+}): Promise<void> {
+  const abs = path.resolve(options.archive)
+  const names = options.names.map((name) => normalizeInner(name)).filter((name) => name !== '')
+  if (names.length === 0) return
+
+  const view = await loadView(abs)
+  const sizes = new Map<string, number>()
+  for (const entry of view.entries) {
+    if (entry.isDir) continue
+    if (!names.some((name) => entry.path === name || entry.path.startsWith(`${name}/`))) continue
+    sizes.set(entry.path, entry.size)
+  }
+
+  // A name is handed to 7z in both spellings, as the reader does: a tar rooted
+  // at `.` stores `./name` while a zip stores `name`.
+  const selectors = names.flatMap(entrySelectors)
+
+  const common = [
+    `-o${options.destination}`,
+    '-bsp1',
+    '-bb1',
+    '-aoa',
+    '-y',
+    ...(options.innerTar === null ? ['-p-', '--', abs] : ['-ttar', '--'])
+  ]
+  const stages = options.innerTar
+    ? [
+        ['x', '-so', '-p-', '--', abs, options.innerTar],
+        ['x', '-si', ...common, ...selectors]
+      ]
+    : [['x', ...common, ...selectors]]
+
+  const children = stages.map((args, index) => {
+    const stdio: StdioOptions = [index === 0 ? 'ignore' : 'pipe', 'pipe', 'pipe']
+    return spawn(SEVEN_ZIP, args, { stdio })
+  })
+  const last = children[children.length - 1]
+  if (!last?.stdout) throw archiveFailure('Could not start 7z')
+
+  for (let index = 0; index < children.length - 1; index += 1) {
+    const from = children[index]
+    const to = children[index + 1]
+    if (!from || !to) continue
+    from.stdout?.pipe(to.stdin as NodeJS.WritableStream)
+    from.stdout?.on('error', () => undefined)
+  }
+
+  let stderr = ''
+  children.forEach((child) => {
+    child.stderr?.on('data', (chunk: Buffer) => {
+      stderr += chunk.toString('utf8')
+    })
+  })
+
+  let current: { inner: string; size: number } | null = null
+  let settled = false
+  let resolveRun: () => void = () => undefined
+  let rejectRun: (error: unknown) => void = () => undefined
+
+  const finish = (fn: () => void): void => {
+    if (settled) return
+    settled = true
+    clearInterval(poller)
+    options.signal.removeEventListener('abort', stop)
+    for (const child of children) {
+      if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+    }
+    fn()
+  }
+
+  const stop = (): void => {
+    finish(() =>
+      rejectRun(Object.assign(new Error('Extraction cancelled'), { code: 'EABORTED' }))
+    )
+  }
+
+  const writtenState = { value: 0 }
+  const poll = async (): Promise<void> => {
+    const entry = current
+    if (entry === null || settled) return
+    const stats = await fs.stat(path.join(options.destination, entry.inner)).catch(() => null)
+    if (!stats?.isFile()) return
+    const written = Math.min(entry.size, stats.size)
+    if (written === writtenState.value) return
+    writtenState.value = written
+    options.hooks.written(written)
+  }
+  const poller = setInterval(() => void poll(), EXTRACT_POLL_MS)
+
+  // 7z's log line for the entry it is writing: ` 43% 11 - src/f2.bin`, its
+  // progress field overwritten with backspaces when the stream is not a terminal.
+  // The field is a percentage for a solid block and a *size* (`0M`) once a tar
+  // is being read through a pipe, so both spellings are accepted before the dash.
+  const entryLine = /^\s*(?:[\d.,]+\s*[KMGTkmgt]?[Bb%]?\s*)*-\s+(\S.*)$/
+
+  const handleLine = (raw: string): void => {
+    const line = raw.replace(/[\b\r]/g, '').trimEnd()
+    const match = entryLine.exec(line)
+    if (match === null) return
+
+    const name = (match[1] ?? '').trim()
+    if (name === '' || name.endsWith('/')) {
+      // A folder has no bytes of its own; the next file's line comes straight
+      // after it.
+      current = null
+      writtenState.value = 0
+      return
+    }
+
+    const inner = normalizeInner(name)
+    const size = sizes.get(inner) ?? 0
+    current = { inner, size }
+    writtenState.value = 0
+    options.hooks.entry(inner, size)
+  }
+
+  options.signal.addEventListener('abort', stop, { once: true })
+
+  let pending = ''
+  last.stdout.on('data', (chunk: Buffer) => {
+    pending += chunk.toString('utf8')
+    let at = pending.indexOf('\n')
+    while (at >= 0) {
+      handleLine(pending.slice(0, at))
+      pending = pending.slice(at + 1)
+      at = pending.indexOf('\n')
+    }
+  })
+
+  let exitCode: number | null = null
+  children.forEach((child) => {
+    child.on('error', (error: NodeJS.ErrnoException) => {
+      finish(() =>
+        rejectRun(
+          error.code === 'ENOENT'
+            ? archiveFailure('7z is not installed', 'ENO7Z')
+            : archiveFailure(error.message, error.code ?? 'EARCHIVE')
+        )
+      )
+    })
+  })
+
+  const done = new Promise<void>((resolve, reject) => {
+    resolveRun = resolve
+    rejectRun = reject
+  })
+
+  last.on('close', (code) => {
+    exitCode = code
+    if (code === null || code >= 2) {
+      finish(() =>
+        rejectRun(archiveFailure(failureText(stderr) || `7z exited with code ${code ?? 'null'}`))
+      )
+      return
+    }
+    finish(() => resolveRun())
+  })
+
+  last.on('error', () => undefined)
+
+  try {
+    return await done
+  } finally {
+    options.signal.removeEventListener('abort', stop)
+    clearInterval(poller)
+    if (exitCode === null) {
+      for (const child of children) {
+        if (child.exitCode === null && child.signalCode === null) child.kill('SIGKILL')
+      }
+    }
+  }
+}
+
+/**
+ * 7z's own words for a failure, in one line: its banner, its blank lines and its
+ * `ERROR:` markers dropped, and the rest joined so a dialog can say what happened
+ * without a block of text.
+ */
+function failureText(text: string): string {
+  const lines = text
+    .split('\n')
+    .map((line) => line.trim())
+    .filter(
+      (line) =>
+        line.length > 0 &&
+        !line.startsWith('7-Zip ') &&
+        !line.startsWith('Scanning ') &&
+        line !== 'ERROR:' &&
+        line !== 'System ERROR:'
+    )
+  return lines.join(' ').slice(0, 400)
+}
+
