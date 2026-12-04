@@ -3195,9 +3195,15 @@ itself is the whole archive, so its folder is that archive-name folder — `pkg.
 extracts to `pkg/`, which is the name the contents had before they were packed, and
 what every archive tool offers first. A compound name loses the compound, not just
 the tail (`pkg.tar.gz` → `pkg`), since a `pkg.tar` folder is the wrapper's spelling,
-not the archive's (`defaultExtractDir` in `shared/archive.ts`). Paths inside the
-archive are kept: extracting `docs/a.md` lands at `<dest>/docs/a.md`, which is what
-makes extracting a whole archive a mirror of it rather than a heap of names.
+not the archive's (`defaultExtractDir` in `shared/archive.ts`). Paths are kept
+**relative to the folder the gesture was made in**, which is what makes extracting a
+selection mean "these files, here": picking `a.md` inside `docs` lands it at
+`<dest>/a.md`, not at `<dest>/docs/a.md`, while picking the folder `docs` itself at
+the archive root lands it as `<dest>/docs/…`. 7z writes the paths an archive stores
+and has no way to drop a prefix, so an extraction that has one to drop is written
+into a staging folder inside the destination and each top-level entry is renamed
+into place afterwards — a rename, not a second copy, and the collisions were already
+answered against the final paths.
 
 A relative destination is read from the archive's own place, because that is the
 place the pane is: its `..` row at the archive's root leaves to the folder holding

@@ -2414,6 +2414,18 @@ export function registerFsHandlers(): void {
       /** The top-level entries this run writes, and whether each was already there. */
       const placed: { path: string; existed: boolean }[] = []
       let destMade = false
+      /**
+       * Where 7z writes when the selection has a path prefix to drop: a folder of
+       * the destination's own filesystem, so the entries can be renamed into place
+       * rather than copied across one.
+       */
+      let staging: string | null = null
+
+      const dropStaging = async (): Promise<void> => {
+        if (staging === null) return
+        await fs.rm(staging, { recursive: true, force: true }).catch(() => undefined)
+        staging = null
+      }
 
       try {
         const destStats = await fs.lstat(dest).catch(() => null)
@@ -2436,15 +2448,27 @@ export function registerFsHandlers(): void {
           }))
         ]
 
-        const include: { name: string; bytes: number; files: number; existed: boolean }[] = []
+        const include: {
+          name: string
+          relative: string
+          bytes: number
+          files: number
+          existed: boolean
+        }[] = []
         let skipped = 0
 
         for (const top of plan.top) {
           if (control.cancelled) throw abortError()
-          const to = path.join(dest, top.name)
+          const to = path.join(dest, top.relative)
           const stats = await fs.lstat(to).catch(() => null)
           if (stats === null) {
-            include.push({ name: top.name, bytes: top.bytes, files: top.files, existed: false })
+            include.push({
+              name: top.name,
+              relative: top.relative,
+              bytes: top.bytes,
+              files: top.files,
+              existed: false
+            })
             continue
           }
 
@@ -2471,11 +2495,17 @@ export function registerFsHandlers(): void {
           if (top.isDir !== stats.isDirectory()) {
             await fs.rm(to, { recursive: true, force: true })
           }
-          include.push({ name: top.name, bytes: top.bytes, files: top.files, existed: true })
+          include.push({
+            name: top.name,
+            relative: top.relative,
+            bytes: top.bytes,
+            files: top.files,
+            existed: true
+          })
         }
 
         for (const entry of include) {
-          placed.push({ path: path.join(dest, entry.name), existed: entry.existed })
+          placed.push({ path: path.join(dest, entry.relative), existed: entry.existed })
         }
 
         if (include.length === 0) {
@@ -2544,15 +2574,60 @@ export function registerFsHandlers(): void {
           }
         }
 
+        // 7z writes the paths the archive stores and cannot be told to drop a
+        // prefix, so a selection made inside a folder is extracted into a staging
+        // folder and each top-level entry is then renamed into place — that is
+        // what makes the gesture mean "these files, here" rather than "the folders
+        // that hold them". A whole archive has no prefix to drop and goes straight
+        // into the destination.
+        const needsStaging = include.some((entry) => entry.name !== entry.relative)
+        if (needsStaging) staging = await fs.mkdtemp(path.join(dest, '.mc-extract-'))
+        const into = staging ?? dest
+
         report(true)
         await extractArchive({
           archive,
           innerTar: plan.innerTar,
           names: include.map((entry) => entry.name),
-          destination: dest,
+          destination: into,
           hooks,
           signal: control.controller.signal
         })
+
+        const failed: CopyFailure[] = [...missing]
+
+        if (staging !== null) {
+          const stagingDir = staging
+          // A rename reports nothing, and the bar already carries the extraction
+          // it just watched; this only names the entry being put in place.
+          const moveHooks: CopyHooks = {
+            bytes: () => undefined,
+            file: (file) => {
+              control.current = path.relative(stagingDir, file)
+            },
+            fileDone: () => undefined,
+            skipped: () => undefined
+          }
+          // Every collision was answered before anything was written, so a merge
+          // inside a folder that is already there is the same answer.
+          const overwrite: AskConflict = async () => 'overwrite'
+          for (const entry of include) {
+            if (control.cancelled) throw abortError()
+            control.current = entry.relative
+            try {
+              await moveEntry(
+                path.join(stagingDir, entry.name),
+                path.join(dest, entry.relative),
+                moveHooks,
+                control,
+                overwrite
+              )
+            } catch (error) {
+              if (control.cancelled) throw abortError()
+              failed.push({ path: path.join(dest, entry.relative), error: toFsError(error) })
+            }
+          }
+        }
 
         // The job's own last reading: a bar that stopped at the last tick would
         // not say the extraction finished.
@@ -2563,8 +2638,8 @@ export function registerFsHandlers(): void {
         return {
           ok: true,
           data: {
-            copied: include.map((entry) => path.join(dest, entry.name)),
-            failed: missing,
+            copied: include.map((entry) => path.join(dest, entry.relative)),
+            failed,
             destination: dest,
             skipped
           }
@@ -2574,6 +2649,7 @@ export function registerFsHandlers(): void {
           // A stopped extraction takes back the entries that were not there
           // before, and the folder it made — exactly as a stopped copy takes its
           // half-written entry back. A merge is not ours to unmake.
+          await dropStaging()
           for (const entry of placed) {
             if (!entry.existed) await fs.rm(entry.path, { recursive: true, force: true }).catch(() => undefined)
           }
@@ -2582,6 +2658,7 @@ export function registerFsHandlers(): void {
         }
         return { ok: false, error: toFsError(error) }
       } finally {
+        await dropStaging()
         if (transferId) releaseTransfer(sender.id, transferId)
       }
     }

@@ -1199,15 +1199,20 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   extension, beside it** (`pkg.zip` → `pkg`, `pkg.tar.gz` → `pkg`;
   `defaultExtractDir` in `shared/archive.ts`). `Extract all…` — the whole archive,
   asked from its own row — always offers that archive-name folder, as every unpack
-  dialog does. The folder is made if it is not there, and entries keep the paths
-  they have inside the archive, so extracting `docs/a.md` lands at
-  `<dest>/docs/a.md`. The whole-archive door asks with `names: []`, which
-  `planExtraction` expands to the archive's root entries. A **relative**
-  destination is read from the archive's own place, the way the pane's `..` is:
-  `..` is the folder holding the archive, `../x` its sibling, and a name that would
-  land on the archive file itself (which is not a folder) means a folder beside it
-  (`resolveExtractDestination` in `main/ipc/fs.ts`). It is local-only — the relay
-  has no 7z — so neither door is offered on a pane that is not local.
+  dialog does. The folder is made if it is not there, and entries keep their paths
+  **relative to the folder they come from**, so a file picked inside `docs` lands
+  in the destination itself (`<dest>/a.md`), not in a `docs` folder re-made there;
+  picking the folder `docs` at the archive root lands it as `<dest>/docs/…`. 7z
+  cannot drop a prefix, so an extraction with one to drop goes through a staging
+  folder of the destination's own filesystem and each top-level entry is renamed
+  into place afterwards (`fs:extract`). The whole-archive door asks with
+  `names: []`, which `planExtraction` expands to the archive's root entries. A
+  **relative** destination is read from the archive's own place, the way the
+  pane's `..` is: `..` is the folder holding the archive, `../x` its sibling, and a
+  name that would land on the archive file itself (which is not a folder) means a
+  folder beside it (`resolveExtractDestination` in `main/ipc/fs.ts`). It is
+  local-only — the relay has no 7z — so neither door is offered on a pane that is
+  not local.
 - **Every collision is asked before 7z starts.** An extraction cannot be held open
   for a question the way a copy is, and 7z has no per-name answer, so `fs:extract`
   reads the plan (`planExtraction`: sizes, file count and the top-level entries) and

@@ -121,7 +121,7 @@ function onKey(event: KeyboardEvent): void {
           autocomplete="off"
         />
         <p v-if="isExtract" class="text-ui-sm text-fg-dim">
-          The entries keep the paths they have inside the archive.
+          The entries keep their paths, relative to the folder they come from.
         </p>
       </div>
 

@@ -533,8 +533,14 @@ export async function archiveDirSize(archive: string, inner: string): Promise<nu
  * folders and files its root holds.
  */
 export interface ExtractTop {
-  /** Its path inside the archive, which is also its path under the destination. */
+  /** Its path inside the archive, which is what 7z is asked for. */
   name: string
+  /**
+   * Where it lands under the destination: its path with the pane's own folder
+   * taken off, so a file picked inside `docs` lands in the destination itself
+   * rather than in a `docs` folder re-made there.
+   */
+  relative: string
   isDir: boolean
   /** What the entry and everything under it weighs, and how many files that is. */
   bytes: number
@@ -595,6 +601,7 @@ export async function planExtraction(
   const top: ExtractTop[] = []
   const missing: string[] = []
   const unsafe: string[] = []
+  const prefix = where === '' ? '' : `${where}/`
   let bytes = 0
   let files = 0
 
@@ -624,7 +631,8 @@ export async function planExtraction(
     }
 
     const exact = view.entries.find((entry) => entry.path === name)
-    top.push({ name, isDir, bytes: size, files: count, mtimeMs: exact?.mtimeMs ?? 0 })
+    const relative = name.startsWith(prefix) ? name.slice(prefix.length) : name
+    top.push({ name, relative, isDir, bytes: size, files: count, mtimeMs: exact?.mtimeMs ?? 0 })
     bytes += size
     files += count
   }
