@@ -1136,7 +1136,10 @@ unterminated class as a literal) so `*.txt` means the same on either side.
 draws the mask, the content when there is one, the three choices (`patterns` or
 `substring`, `recursive` or `here`, `case` or `ignore case`) and the root it
 started in, then how the search stands; a narrow pane gives up the root first,
-and the chip's hover text has the whole question either way. `state.find` is a
+and the chip's hover text has the whole question either way. The root carries the
+pane's host when the files are not on this machine — `in laci@monda:/home/laci` —
+because find mode hides the title's host chip: the title is the question, not a
+place, and the path alone would not say which machine answered it. `state.find` is a
 mode of the pane beside quick cd: the listing is held aside, the pane's `path`,
 watcher and shell sync go on meaning the directory the search started in, and
 leaving the results is a restore rather than a re-read. The two modes share one held listing, so a search

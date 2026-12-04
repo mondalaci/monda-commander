@@ -898,7 +898,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   symlinked folder is matched but never descended, the hide mode is not applied,
   and a found row means what a listed row means. The dialog (`FindFile.vue`) asks
   only the question; `state.find` puts the matches in the pane's rows (the title
-  spells the whole search: mask, content, options and root), and
+  spells the whole search: mask, content, options and root — the root prefixed by
+  the pane's host when it is remote, `in laci@monda:/home/laci`, because find mode
+  hides the title's host chip), and
   `findParent`/`findDir` carry the listing a row came from and the folder it sits
   in, so Enter reveals with `navigateTo(dir, path)` — never a path rebuilt by
   cutting a string. Escape stops a running walk and then gives the listing back;

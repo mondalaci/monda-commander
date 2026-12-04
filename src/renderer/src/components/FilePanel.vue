@@ -951,6 +951,19 @@ const archiveTitle = computed(() => archiveDisplay(props.controller.state.path))
 const findMode = computed(() => props.controller.state.find !== null)
 
 /**
+ * Where a location inside a search reads: the path itself, with the pane's host
+ * prefixed when the files are not on this machine. Find mode hides the title's
+ * host chip — the title is the question, not a place — so the root is what has to
+ * say which machine the walk is on. A local path needs no address: the machine
+ * the app is on is the one thing that needs no saying.
+ */
+function readFindLocation(location: string): string {
+  const shown = readableLocation(location)
+  const target = props.controller.api.target
+  return target.kind === 'local' ? shown : `${targetHostLabel(target)}:${shown}`
+}
+
+/**
  * Everything the search was asked with, in the title's own words: the mask, the
  * content when there is one, the three choices the checkboxes made, and the
  * directory it started in. The title is one line and a narrow pane will cut the
@@ -962,7 +975,7 @@ const findParams = computed(() => {
   return {
     mask: find.mask || '*',
     content: find.content,
-    root: readableLocation(find.root),
+    root: readFindLocation(find.root),
     options: [
       find.patterns ? 'patterns' : 'substring',
       find.recursive ? 'recursive' : 'here',
@@ -1026,8 +1039,8 @@ const findScan = computed(() => {
     dirs: find.dirs,
     files: find.files,
     found: props.controller.state.allRows.length,
-    current: relative === '' || relative === '.' ? readableLocation(find.root) : relative,
-    currentPath: find.current,
+    current: relative === '' || relative === '.' ? readFindLocation(find.root) : relative,
+    currentPath: find.current ? readFindLocation(find.current) : '',
     elapsed: Math.max(0, (findClock.value - find.startedAt) / 1000)
   }
 })

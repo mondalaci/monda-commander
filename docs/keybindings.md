@@ -211,7 +211,9 @@ than being re-ordered under the cursor with every batch, and the first header cl
 is what sorts it (later batches are folded in by that order). The title carries the
 whole question — `Find: <mask> ⊃ “content” patterns · recursive · case in
 <root>` — and, once the walk has ended, the count or state beside it; the × button
-(or Escape) gives the listing back. The rows are
+(or Escape) gives the listing back. A remote pane's root is prefixed with its host
+(`in laci@monda:/home/laci`), since the title has no host chip of its own while it
+is the search's question. The rows are
 ordinary rows, so the arrows/`PgUp`/`PgDn`/`Home`/`End`, the marks, sorting,
 `F3`/`F4`, `F5`/`F6`/`F8`, `Space`'s size walks and the footer preview all work on
 them; each row draws its folder dimly after its name. `Enter` — or a double-click
