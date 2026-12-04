@@ -225,6 +225,11 @@ function remoteFs(target: Target): McFsApi {
       ok: false,
       error: { code: 'ENOTSUP', message: 'Archives are read on the local machine only' }
     }),
+    // The writer is the same local 7z, so a host's pane has none either.
+    compress: async () => ({
+      ok: false,
+      error: { code: 'ENOTSUP', message: 'Archives are written on the local machine only' }
+    }),
     // A cross-target transfer is the window's, not a host's: neither end can
     // answer for the other, so these go to main's own bridge, which can reach
     // both. See `runCrossTransfer` in main.

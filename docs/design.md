@@ -3152,8 +3152,11 @@ colour. `archiveDisplay` is the one place that split is read.
 ### What an archive cannot yet do is said, not attempted
 
 Writes *into* an archive — save (F4), delete, rename, mkdir, copy in — are refused in
-main (`ENOTSUP`) and guarded in the pane, because editing an archive is a whole-
-archive rewrite and a phase of its own. A video inside an archive is not previewable
+main (`ENOTSUP`) and guarded in the pane, because every update 7z offers is a whole-
+archive rewrite: it writes `<archive>.tmp` and renames it over the original, so
+renaming one entry in a 4 GB archive costs a 4 GB copy and 4 GB of free space (the
+same is true of Info-ZIP `zip`, measured). Extraction and compression are therefore
+the two archive writes we do offer, and neither edits an archive that exists. A video inside an archive is not previewable
 (the ranged `mc-media` stream serves a real file, not an entry) — `previewKindFor`
 gives up the video answer while an image still previews. Git is not asked (nothing
 inside an archive is in a work tree), no watcher is opened (there is no inotify for
@@ -3213,6 +3216,58 @@ would be inside it — is not a folder anyone can write, so it means a folder be
 the archive instead (`resolveExtractDestination`). The rule is one function rather
 than a special case in the dialog, so the field can be typed into the way the panes
 are navigated.
+
+### Compressing is a new archive, not an edit
+
+The other archive write is the one that costs nothing to get right: a *new* archive
+from a selection. The row menu's `Compress…` (`C`) takes the marks, or the cursor's
+row, and always writes beside them — it is a "make this here" row operation, not a
+transfer between panes, so there is no other-pane destination to ask about. The
+dialog asks two things, because those are the two the user knows: a name and a
+format. The name proposed is the single entry's own, or the folder's for a set;
+choosing another format swaps the extension rather than stacking a second one
+(`withArchiveExtension`), and the resolved path is shown under the field so the
+place is never in doubt.
+
+The formats are the ones 7z can *create*: Zip (the default — every machine opens
+it), 7z, Tar.gz, Tar.bz2, Tar.xz, and Tar. Nothing else in the enterable list can be
+written at all (`7z a -t<fmt>` gives `E_NOTIMPL` for rar, iso, cab, chm, rpm, ar and
+cpio), so there is no menu pretending otherwise; every format that *can* be written
+is offered as a chip, all visible at once, because a dropdown showing one of them
+made the rest look like a secret. The name and the choice follow each other both
+ways: a chip swaps the extension for the format's
+(`withArchiveExtension`), and an extension typed into the name moves the choice
+(`formatForName`, short spellings like `.tgz` included) — the name is never
+rewritten under the caret, only the choice moves. `zip`, `7z` and `tar` are one
+`7z a` pass. A compressed tar is two — the tar in a staging folder, then the
+compression of it. The wrapper's single member has to be named `<base>.tar`, and
+none of these compressors carries a useful name of its own (the listing synthesizes
+it from the wrapper's file name), so the tar is written under its final base name
+and compressed into the output rather than from a scratch name. `tar.gz` is gzipped
+by Node, whose byte count is the bar; `tar.bz2` and `tar.xz` go through 7z's own
+bzip2/xz handlers, reporting their percent. A two-pass job's weight starts at an
+estimate of the tar (`inputBytes + files × 1536 + 20480`) and becomes the real size
+once the tar exists, so the fill has a denominator from the first byte and never
+starts over; the handler's last report lands it on 100%.
+
+The output is written under `.mc-compress-<id>.<ext>` in the destination and renamed
+into place only once it is whole, so a stop or a failure leaves any archive that was
+already there untouched — and the temp is the only thing to take back. A taken name
+is the same collision question a copy's is (`ConflictDialog`, with the shared
+`TransferControl`), asked before the first byte; "skip" and "cancel" both mean the
+job does not happen, since there is one output and nothing to skip *within* it. A
+rename replaces a file atomically where the platform allows it; one that refuses
+gets the target cleared first, the answer to its collision already given.
+
+Progress is 7z's own percent, which it rewrites into its stdout line with backspaces
+rather than restarting a line per report — so `compressArchive` walks the stream a
+character at a time, the backspaces erasing what they pass, and reads the
+percentages from the part of the line before the entry `+ name` it is naming (a file
+can hold a `%`). It also counts the `+ entry` lines, which is the "N of M files"
+readout; a tar's directory records are skipped so the count stays the files the
+weight promised. The mode is `compress` in the transfer store, so it is a transfer
+like any other: the same bars, a background pill, `Ctrl+X`. It is local only, like
+everything that asks this machine's 7z.
 
 The collisions are the reason extraction is shaped differently from a copy. A copy
 holds itself open at a taken name and asks; 7z cannot — it has no per-name answer, and

@@ -1,4 +1,5 @@
 import type { Target } from './target'
+import type { CompressFormat } from './archive'
 import type {
   ConflictChoice,
   CopyOutcome,
@@ -244,6 +245,22 @@ export interface McFsApi {
     inner: string,
     names: string[],
     destination: string
+  ): Promise<Result<CopyOutcome>>
+  /**
+   * Write a new archive from `names` — entries of `dir`, given as paths inside it
+   * — called `archive` (a plain file name; the format's extension is added or
+   * swapped) and put in `dir`. It never edits an archive that exists: a taken
+   * name is a collision question, and the old archive is replaced only once the
+   * new one is whole. `id` names the transfer, so progress and a stop reach it
+   * exactly as they do a copy's. Local only — the 7z that writes is this
+   * machine's.
+   */
+  compress(
+    id: string,
+    dir: string,
+    names: string[],
+    archive: string,
+    format: CompressFormat
   ): Promise<Result<CopyOutcome>>
   /**
    * Copy `sources` from one target to another — a local pane and a host's, or

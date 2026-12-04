@@ -15,7 +15,7 @@ import type { DirEntry, ListingEntries } from '@shared/types'
  * Nothing here touches Electron: this module is the pure reader, as
  * `gitStatus.ts` is, and `ipc/fs.ts` is what wires it to the bridge.
  */
-const SEVEN_ZIP = process.env.MC_7Z ?? '7z'
+export const SEVEN_ZIP = process.env.MC_7Z ?? '7z'
 
 /** Ceiling on a listing. A tree of hundreds of thousands of entries is text in
  * the tens of megabytes; past this the answer is refused rather than streamed
@@ -160,7 +160,11 @@ function run7zPipe(stages: string[][], maxBytes = MAX_LIST_BYTES): Promise<Buffe
       const to = children[index + 1]
       if (!from || !to) continue
       from.stdout?.pipe(to.stdin as NodeJS.WritableStream)
+      // A stage that exits early — its input was not what it was told to read —
+      // leaves the one above writing into a closed pipe. That EPIPE is expected
+      // and is reported by the stage that refused the stream, not by this one.
       from.stdout?.on('error', () => undefined)
+      to.stdin?.on('error', () => undefined)
     }
 
     const chunks: Buffer[] = []
@@ -332,12 +336,37 @@ interface ArchiveView {
 const viewCache = new Map<string, { mtimeMs: number; view: ArchiveView }>()
 const VIEW_CACHE_MAX = 8
 
+/**
+ * The name 7z's plain listing gives a wrapper's member when the format carries no
+ * name of its own (bzip2, xz): the archive's name without the compression
+ * extension, so `notes.txt.bz2` holds `notes.txt` and `real.tar.xz` a `real.tar`.
+ */
+function wrapperMemberName(archive: string): string {
+  const base = path.basename(archive)
+  const dot = base.lastIndexOf('.')
+  return dot > 0 ? base.slice(0, dot) : base
+}
+
 async function loadView(archive: string): Promise<ArchiveView> {
   const stats = await fs.stat(archive)
   const cached = viewCache.get(archive)
   if (cached && cached.mtimeMs === stats.mtimeMs) return cached.view
 
   const direct = parseListing((await run7z(listArgs(archive))).toString('utf8'))
+
+  // bzip2 and xz describe their single member with no name at all, and 7z's plain
+  // listing answers with the archive's own name minus the compression extension
+  // (`notes.txt.bz2` → `notes.txt`, `real.tar.xz` → `real.tar`). That is the name
+  // the wrapper chain below has to read, so the member is given it here.
+  if (direct.type !== null && isWrapperType(direct.type) && direct.entries.length === 0) {
+    direct.entries.push({
+      path: normalizeInner(wrapperMemberName(archive)),
+      size: 0,
+      mtimeMs: 0,
+      isDir: false,
+      symlinkTarget: null
+    })
+  }
 
   let view: ArchiveView = { innerTar: null, entries: direct.entries }
 
@@ -721,7 +750,10 @@ export async function extractArchive(options: {
     const to = children[index + 1]
     if (!from || !to) continue
     from.stdout?.pipe(to.stdin as NodeJS.WritableStream)
+    // See `run7zPipe`: a stage that gives up leaves the one above writing into a
+    // closed pipe, and that EPIPE is the stage's error to report.
     from.stdout?.on('error', () => undefined)
+    to.stdin?.on('error', () => undefined)
   }
 
   let stderr = ''
@@ -855,7 +887,7 @@ export async function extractArchive(options: {
  * `ERROR:` markers dropped, and the rest joined so a dialog can say what happened
  * without a block of text.
  */
-function failureText(text: string): string {
+export function failureText(text: string): string {
   const lines = text
     .split('\n')
     .map((line) => line.trim())

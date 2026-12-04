@@ -176,3 +176,113 @@ export function defaultExtractDir(archivePath: string): string {
   return folder(stem)
 }
 
+/** The archive formats a selection can be compressed into. */
+export type CompressFormat = 'zip' | '7z' | 'tar.gz' | 'tar.bz2' | 'tar.xz' | 'tar'
+
+/**
+ * Every format 7z can create from a selection, in the order the dialog offers
+ * them: the one every machine can open first, then 7-Zip's own, then the
+ * compressed tars and the plain one. The list is the writer's whole reach — the
+ * formats it cannot create are not offered (see `COMPRESS_FORMATS`'s use in the
+ * dialog and `fs:compress`).
+ */
+export const COMPRESS_FORMATS: readonly {
+  id: CompressFormat
+  label: string
+  extension: string
+}[] = [
+  { id: 'zip', label: 'Zip', extension: '.zip' },
+  { id: '7z', label: '7z', extension: '.7z' },
+  { id: 'tar.gz', label: 'Tar.gz', extension: '.tar.gz' },
+  { id: 'tar.bz2', label: 'Tar.bz2', extension: '.tar.bz2' },
+  { id: 'tar.xz', label: 'Tar.xz', extension: '.tar.xz' },
+  { id: 'tar', label: 'Tar', extension: '.tar' }
+]
+
+/** The extension a format's archives are named with. */
+export function archiveExtension(format: CompressFormat): string {
+  return COMPRESS_FORMATS.find((candidate) => candidate.id === format)?.extension ?? '.zip'
+}
+
+/** The extensions a chosen format replaces rather than appends to. */
+const ARCHIVE_EXTENSIONS = [
+  '.tar.gz',
+  '.tgz',
+  '.tar.bz2',
+  '.tbz2',
+  '.tbz',
+  '.tar.xz',
+  '.txz',
+  '.zip',
+  '.7z',
+  '.tar'
+]
+
+/** A name without the extension an archive of it would have. */
+function withoutExtension(name: string): string {
+  const lower = name.toLowerCase()
+  const known = ARCHIVE_EXTENSIONS.find((extension) => lower.endsWith(extension))
+  if (known) return name.slice(0, -known.length)
+  const dot = name.lastIndexOf('.')
+  return dot > 0 ? name.slice(0, dot) : name
+}
+
+/**
+ * A name with the extension of `format`: an archive extension already on it is
+ * swapped, so choosing another format renames the archive rather than producing
+ * `foo.zip.7z`, while a name of the user's own (`backup.data`) keeps what it has
+ * and only gains the extension.
+ */
+export function withArchiveExtension(name: string, format: CompressFormat): string {
+  const lower = name.toLowerCase()
+  const known = ARCHIVE_EXTENSIONS.find((extension) => lower.endsWith(extension))
+  const stem = known ? name.slice(0, -known.length) : name
+  return `${stem}${archiveExtension(format)}`
+}
+
+/**
+ * The format a name's extension asks for, or null when the name does not end in
+ * one of them — what the dialog follows while the name is typed, so `pkg.7z`
+ * selects 7z without the format having to be chosen twice.
+ */
+/** The short spellings a user may type for the same archives. */
+const EXTENSION_ALIASES: Record<string, CompressFormat> = {
+  '.tgz': 'tar.gz',
+  '.tbz': 'tar.bz2',
+  '.tbz2': 'tar.bz2',
+  '.txz': 'tar.xz'
+}
+
+export function formatForName(name: string): CompressFormat | null {
+  const lower = name.toLowerCase()
+  const found = COMPRESS_FORMATS.find((candidate) => lower.endsWith(candidate.extension))
+  if (found !== undefined) return found.id
+  for (const [extension, format] of Object.entries(EXTENSION_ALIASES)) {
+    if (lower.endsWith(extension)) return format
+  }
+  return null
+}
+
+/**
+ * What the compress dialog proposes: the single entry's own name, or — for a set
+ * — the folder the pane is in, so compressing a whole folder produces
+ * `download.zip` rather than a name about one of its files.
+ */
+export function defaultArchiveName(dir: string, names: string[]): string {
+  const [only] = names
+  let proposed: string
+  if (names.length === 1 && only !== undefined) {
+    const base = baseName(only)
+    const stem = withoutExtension(base)
+    proposed = `${stem === '' ? base : stem}.zip`
+  } else {
+    const folder = baseName(dir.replace(/[/\\]+$/, ''))
+    proposed = `${folder === '' ? 'archive' : folder}.zip`
+  }
+
+  // An archive is never one of the files it would hold: selecting `foo.zip` and
+  // being offered `foo.zip` again would be a name the operation then has to
+  // refuse, so a name that matches a selected entry gains a second extension.
+  return names.some((name) => baseName(name) === proposed) ? `${proposed}.zip` : proposed
+}
+

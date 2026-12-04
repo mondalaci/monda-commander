@@ -2,6 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, shallowRef, watch } from 'vue'
 import FilePanel from '@renderer/components/FilePanel.vue'
 import ConfirmTransfer from '@renderer/components/ConfirmTransfer.vue'
+import CompressDialog from '@renderer/components/CompressDialog.vue'
 import ConfirmMkdir from '@renderer/components/ConfirmMkdir.vue'
 import SelectGroup from '@renderer/components/SelectGroup.vue'
 import ConfirmCommit from '@renderer/components/ConfirmCommit.vue'
@@ -43,10 +44,12 @@ import {
 import { commitBranchLabel, commitEntries, defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
 import {
   archiveDisplay,
+  defaultArchiveName,
   defaultExtractDir,
   isArchivePath,
   isEnterableArchiveName,
-  splitArchivePath
+  splitArchivePath,
+  type CompressFormat
 } from '@shared/archive'
 import { docFormatFor, docParentDir } from '@shared/doc'
 import { targetHostLabel, targetLabel, type Target } from '@shared/target'
@@ -339,6 +342,18 @@ const extractJob = ref<{
 } | null>(null)
 
 /**
+ * The compress dialog's job: the marks (or the cursor's row), the folder they are
+ * in — which is where the archive is written — and the name and format the dialog
+ * starts with. It is a new archive every time; nothing here edits one.
+ */
+const compressJob = ref<{
+  entries: PaneEntry[]
+  dir: string
+  name: string
+  format: CompressFormat
+} | null>(null)
+
+/**
  * Whether one of the app's own modal dialogs is up. Each one holds the keyboard
  * while it is, so nothing may take it back: `focusPanes` stands down for as long
  * as this is true, or a menu handing the keyboard back a tick after it asked for
@@ -352,6 +367,7 @@ const dialogOpen = computed(
     copyJob.value !== null ||
     moveJob.value !== null ||
     extractJob.value !== null ||
+    compressJob.value !== null ||
     commitJob.value !== null
 )
 
@@ -2294,6 +2310,98 @@ async function confirmExtract(destination: string): Promise<void> {
 }
 
 /**
+ * The row menu's `Compress…`: a new archive of the marks (or the cursor's row),
+ * made in the pane's own folder — compressing is a "make this here" gesture, like
+ * every other row operation, so there is no other-pane destination to ask about.
+ * The name proposed is the single entry's own, or the folder's for a set.
+ */
+function requestCompress(pane: PaneController = activePane.value): void {
+  // The 7z that writes is this machine's, so a host's pane has none — and a
+  // machine without 7z can write none of the formats either.
+  if (pane.api.target.kind !== 'local' || !archiveSupported.value) return
+  if (isArchivePath(pane.state.path) || pane.state.quickCd) return
+  const targets = pane.selectionTargets()
+  if (targets.length === 0) return
+  compressJob.value = {
+    entries: targets,
+    dir: pane.state.path,
+    name: defaultArchiveName(pane.state.path, targets.map((target) => target.name)),
+    format: 'zip'
+  }
+}
+
+function cancelCompress(): void {
+  compressJob.value = null
+  focusPanes()
+}
+
+/**
+ * Run the compression the dialog confirmed. It is a transfer like a copy — the
+ * same dialog, bars and stop — but its output is one new file in the pane's
+ * folder, so a name collision is settled first and the archive is only replaced
+ * once the new one is whole (see `fs:compress`).
+ */
+async function confirmCompress(name: string, format: CompressFormat): Promise<void> {
+  const job = compressJob.value
+  compressJob.value = null
+  if (job === null) return
+
+  const pane = activePane.value
+  const other = inactivePane.value
+  const dir = job.dir.replace(/[\\/]+$/, '')
+  const output = dir === '' ? `/${name}` : `${dir}/${name}`
+
+  const task = createTransfer({
+    mode: 'compress',
+    entries: job.entries,
+    source: job.dir,
+    destination: output,
+    // The 7z child is this app's, so a stop kills it and the temporary goes.
+    cancellable: true,
+    sourceHost: targetHostLabel(pane.api.target),
+    destHost: targetHostLabel(pane.api.target)
+  })
+
+  const panes = [pane, other]
+  for (const target of panes) target.beginSelfChange()
+  try {
+    const outcome = await pane.api.fs.compress(
+      task.id,
+      job.dir,
+      job.entries.map((entry) => entry.path),
+      name,
+      format
+    )
+    task.resolvedDestination = outcome.ok ? (outcome.data.copied[0] ?? output) : output
+
+    for (const target of panes) {
+      if (target.state.path === job.dir) await target.refresh()
+    }
+
+    if (!outcome.ok) {
+      if (outcome.error.code === 'EABORTED') {
+        finishTransfer(task, 'cancelled')
+        return
+      }
+      pane.state.error = `${outcome.error.code}: ${outcome.error.message}`
+      finishTransfer(task, 'error', pane.state.error)
+      return
+    }
+
+    // The marks are spent, as a copy's are: the new archive is what the gesture
+    // was about.
+    for (const row of job.entries) pane.setSelected(row.path, false)
+
+    finishTransfer(task, 'done', null, outcome.data.failed.length, outcome.data.skipped ?? 0)
+  } catch (error) {
+    finishTransfer(task, 'error', String(error))
+  } finally {
+    for (const target of panes) target.endSelfChange()
+    if (foregroundTasks.value.length === 0) focusPanes()
+  }
+}
+
+/**
  * F7 stages the create-directory dialog for the active pane. The pane itself is
  * read when the name is confirmed, since the dialog only asks for the name.
  */
@@ -2819,6 +2927,19 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
           key: 'F6',
           run: requestMove
         },
+        // Compressing writes one new archive in the pane's own folder, so it is a
+        // row operation rather than a transfer between panes — and only a local
+        // pane can do it, since the 7z that writes is this machine's.
+        ...(pane.api.target.kind === 'local' && archiveSupported.value
+          ? [
+              {
+                kind: 'action' as const,
+                label: several ? `Compress ${targets.length} items…` : 'Compress…',
+                key: 'C',
+                run: () => requestCompress(pane)
+              }
+            ]
+          : []),
         // A find result is not a row of the pane's folder, so an in-place rename
         // has no listing to land in; F6's dialog still renames by moving.
         ...(pane.state.find === null
@@ -3710,6 +3831,7 @@ function onKeydown(event: KeyboardEvent): void {
       else if (deleteTargets.value.length > 0) cancelDelete()
       else if (moveJob.value !== null) cancelMove()
       else if (extractJob.value !== null) cancelExtract()
+      else if (compressJob.value !== null) cancelCompress()
       else if (commitJob.value !== null) cancelCommit()
       else cancelCopy()
     }
@@ -4599,6 +4721,16 @@ onBeforeUnmount(() => {
       mode="extract"
       @confirm="confirmExtract"
       @cancel="cancelExtract"
+    />
+
+    <CompressDialog
+      v-if="compressJob"
+      :entries="compressJob.entries"
+      :dir="compressJob.dir"
+      :name="compressJob.name"
+      :format="compressJob.format"
+      @confirm="confirmCompress"
+      @cancel="cancelCompress"
     />
 
     <ConfirmMkdir

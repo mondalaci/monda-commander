@@ -16,7 +16,7 @@ import type { PaneEntry } from '@renderer/composables/useDirectory'
  * dialog, the pill or the progress with it.
  */
 
-export type TransferMode = 'copy' | 'move' | 'extract' | 'delete'
+export type TransferMode = 'copy' | 'move' | 'extract' | 'compress' | 'delete'
 
 /**
  * Where a transfer sits. `done` and `cancelled` are a moment rather than an end —
@@ -89,6 +89,7 @@ const VERBS: Record<TransferMode, { running: string; done: string; failed: strin
   copy: { running: 'Copying', done: 'Copied', failed: 'Copy failed' },
   move: { running: 'Moving', done: 'Moved', failed: 'Move failed' },
   extract: { running: 'Extracting', done: 'Extracted', failed: 'Extract failed' },
+  compress: { running: 'Compressing', done: 'Compressed', failed: 'Compress failed' },
   delete: { running: 'Deleting', done: 'Deleted', failed: 'Delete failed' }
 }
 

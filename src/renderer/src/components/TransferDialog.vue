@@ -44,6 +44,7 @@ function onKey(event: KeyboardEvent): void {
 const isMove = computed(() => props.task.mode === 'move')
 const isDelete = computed(() => props.task.mode === 'delete')
 const isExtract = computed(() => props.task.mode === 'extract')
+const isCompress = computed(() => props.task.mode === 'compress')
 const phrase = computed(() => transferPhrase(props.task))
 
 /** A stop that has been asked for but not yet confirmed by main. */
@@ -295,6 +296,10 @@ const notes = computed(() => {
           <template v-else-if="isExtract">
             <path d="M3 8h18v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
             <path d="M3 8l2-4h14l2 4M12 11v6M9 14l3 3 3-3" />
+          </template>
+          <template v-else-if="isCompress">
+            <path d="M3 8h18v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+            <path d="M3 8l2-4h14l2 4M12 18v-6M9 15l3-3 3 3" />
           </template>
           <template v-else>
             <rect x="9" y="9" width="11" height="11" rx="2" />

@@ -1,12 +1,19 @@
 import { constants as fsConstants, createReadStream, createWriteStream, promises as fs, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
+import { randomUUID } from 'node:crypto'
 import { PassThrough } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
 import { createGunzip } from 'node:zlib'
 import * as os from 'node:os'
 import * as path from 'node:path'
 import { ipcMain, nativeImage, shell, type WebContents } from 'electron'
-import { isArchivePath, splitArchivePath } from '@shared/archive'
+import {
+  archiveExtension,
+  COMPRESS_FORMATS,
+  isArchivePath,
+  splitArchivePath,
+  withArchiveExtension
+} from '@shared/archive'
 import { destinationPattern, patternedName } from '@shared/destination'
 import { HIDE_MARKER } from '@shared/hide'
 import { imageMimeFor } from '@shared/image'
@@ -25,6 +32,7 @@ import {
   type TransferEndpoint
 } from '../crossTransfer'
 import { planLocalCopy, streamLocalTree } from '../localPack'
+import { compressArchive, type CompressHooks } from '../compress'
 import { targetRegistry } from '../relay/registry'
 import { TarReader } from '../tar'
 import { startFind, type FindRun } from '../find'
@@ -2659,6 +2667,184 @@ export function registerFsHandlers(): void {
         return { ok: false, error: toFsError(error) }
       } finally {
         await dropStaging()
+        if (transferId) releaseTransfer(sender.id, transferId)
+      }
+    }
+  )
+
+  /**
+   * Write a new archive from a selection — the compress dialog's one operation.
+   * It is local-only (7z is this machine's), and it never edits an archive that
+   * exists: the new one is written under a temporary name and renamed into place
+   * only once it is whole, so a stop or a failure leaves whatever was there
+   * untouched. A taken name is the same question a copy's is, asked before the
+   * first byte is written.
+   */
+  ipcMain.handle(
+    'fs:compress',
+    async (
+      event,
+      id: unknown,
+      dir: unknown,
+      names: unknown,
+      archiveField: unknown,
+      formatField: unknown
+    ): Promise<Result<CopyOutcome>> => {
+      if (typeof dir !== 'string' || dir.length === 0 || isArchivePath(dir)) {
+        return { ok: false, error: { code: 'EINVAL', message: 'No folder to compress into' } }
+      }
+      const format = COMPRESS_FORMATS.find((candidate) => candidate.id === formatField)?.id
+      if (format === undefined) {
+        return { ok: false, error: { code: 'EINVAL', message: 'Unknown archive format' } }
+      }
+
+      const requested = typeof archiveField === 'string' ? archiveField.trim() : ''
+      if (
+        requested === '' ||
+        requested === '.' ||
+        requested === '..' ||
+        requested.includes('/') ||
+        requested.includes('\\')
+      ) {
+        return {
+          ok: false,
+          error: { code: 'EINVAL', message: 'The archive needs a plain file name' }
+        }
+      }
+
+      const folder = path.resolve(dir)
+      const output = path.join(folder, withArchiveExtension(requested, format))
+      const inputs = [
+        ...new Set(
+          (Array.isArray(names) ? names : [])
+            .filter((name): name is string => typeof name === 'string' && name.length > 0)
+            .map((name) => path.resolve(folder, name))
+            .filter((name) => name !== folder && name.startsWith(folder + path.sep))
+        )
+      ]
+      if (inputs.length === 0) {
+        return { ok: false, error: { code: 'EINVAL', message: 'Nothing to compress' } }
+      }
+      if (inputs.includes(output)) {
+        return {
+          ok: false,
+          error: {
+            code: 'EINVAL',
+            message: 'The archive cannot be one of the files it would hold'
+          }
+        }
+      }
+
+      const sender = event.sender
+      const transferId = typeof id === 'string' ? id : ''
+      const control = newTransferControl()
+      if (transferId) registerTransfer(sender.id, transferId, control)
+
+      const temp = path.join(folder, `.mc-compress-${randomUUID()}${archiveExtension(format)}`)
+
+      try {
+        const existing = await fs.lstat(output).catch(() => null)
+        if (existing?.isDirectory()) {
+          return {
+            ok: false,
+            error: { code: 'EISDIR', message: `"${path.basename(output)}" is a folder` }
+          }
+        }
+        if (existing) {
+          const choice = await askConflictWith(sender, transferId, control, 'file', {
+            source: output,
+            target: output,
+            sourceSize: null,
+            sourceMtime: null,
+            targetSize: existing.size,
+            targetMtime: existing.mtimeMs
+          })
+          if (choice === 'cancel' || choice === 'skip') throw abortError()
+        }
+
+        let totalBytes = 0
+        let totalFiles = 0
+        for (const input of inputs) {
+          if (control.cancelled) throw abortError()
+          const measured = await measureCopy(input, control)
+          totalBytes += measured.bytes
+          totalFiles += measured.files
+        }
+
+        let doneBytes = 0
+        let doneFiles = 0
+        let lastReport = 0
+
+        const report = (force: boolean): void => {
+          if (!transferId || sender.isDestroyed()) return
+          const now = Date.now()
+          if (!force && now - lastReport < TRANSFER_REPORT_MS) return
+          lastReport = now
+          sender.send('fs:transfer-progress', {
+            id: transferId,
+            copied: doneBytes,
+            total: totalBytes,
+            current: control.current,
+            fileCopied: 0,
+            fileTotal: 0,
+            files: doneFiles,
+            totalFiles
+          })
+        }
+
+        const hooks: CompressHooks = {
+          entry: (name) => {
+            // A tar holds directory records too; they are not files the count
+            // promised, and there is nothing of theirs being compressed.
+            if (name.endsWith('/')) return
+            control.current = name
+            doneFiles += 1
+            report(false)
+          },
+          progress: (copied, total) => {
+            doneBytes = copied
+            totalBytes = total
+            report(false)
+          }
+        }
+
+        report(true)
+        await compressArchive({
+          dir: folder,
+          names: inputs.map((input) => path.relative(folder, input)),
+          output: temp,
+          format,
+          inputBytes: totalBytes,
+          inputFiles: totalFiles,
+          hooks,
+          signal: control.controller.signal
+        })
+
+        // A rename replaces a file atomically where the platform allows it; one
+        // that refuses is cleared first, the answer to its collision already given.
+        try {
+          await fs.rename(temp, output)
+        } catch (error) {
+          const code = (error as NodeJS.ErrnoException).code
+          if (code !== 'EEXIST' && code !== 'EPERM' && code !== 'EACCES') throw error
+          await fs.rm(output, { force: true })
+          await fs.rename(temp, output)
+        }
+
+        doneBytes = totalBytes
+        report(true)
+
+        return {
+          ok: true,
+          data: { copied: [output], failed: [], destination: folder, skipped: 0 }
+        }
+      } catch (error) {
+        if (control.cancelled || (error as NodeJS.ErrnoException).code === 'EABORTED') {
+          return { ok: false, error: { code: 'EABORTED', message: 'Compression cancelled' } }
+        }
+        return { ok: false, error: toFsError(error) }
+      } finally {
+        await fs.rm(temp, { force: true }).catch(() => undefined)
         if (transferId) releaseTransfer(sender.id, transferId)
       }
     }

@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { McApi, McRemoteEvent, RelayProgress } from '@shared/api'
+import type { CompressFormat } from '@shared/archive'
 import type {
   ConflictChoice,
   CopyOutcome,
@@ -114,6 +115,14 @@ const api: McApi = {
       destination: string
     ): Promise<Result<CopyOutcome>> =>
       ipcRenderer.invoke('fs:extract', id, archive, inner, names, destination),
+    compress: (
+      id: string,
+      dir: string,
+      names: string[],
+      archive: string,
+      format: CompressFormat
+    ): Promise<Result<CopyOutcome>> =>
+      ipcRenderer.invoke('fs:compress', id, dir, names, archive, format),
     crossCopy: (
       id: string,
       sourceTarget: string,

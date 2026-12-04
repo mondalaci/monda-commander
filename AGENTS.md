@@ -36,7 +36,8 @@ src/main/windowState.ts  remembered window size/position/maximized flag
 src/main/ipc/fs.ts       IPC: fs:home, fs:list, fs:dir-size, fs:dir-size-cancel,
                          fs:read, fs:write, fs:read-image, fs:image-size, fs:open,
                          fs:open-external, fs:reveal, fs:hide-add, fs:hide-remove,
-                         fs:mkdir, fs:extract, fs:cross-copy, fs:cross-move
+                         fs:mkdir, fs:extract, fs:compress, fs:cross-copy,
+                         fs:cross-move
 src/main/crossTransfer.ts  a copy between two targets, run by the app: each end as
                          a TransferEndpoint (this machine's fs, or the relay's
                          chunk ops), measure, tree copy/move, collisions, stop,
@@ -147,13 +148,18 @@ src/shared/transfer.ts   the transfer background (Escape), cancel (Ctrl+X) and
                          the keys and the buttons agree
 src/shared/archive.ts    the archive location model: the NUL-joined
                          `<archive>\0<inner>` string, its split/normalize/display
-                         helpers, the enterable-extension list, and the folder an
+                         helpers, the enterable-extension list, the folder an
                          archive extracts to by default (its name, less the
-                         extension)
+                         extension), and the compress formats with the name and
+                         extension a selection's new archive gets
 src/main/archive.ts      the 7z-backed archive reader (pure: no Electron):
                          listing with synthesized dirs, entry reads, folder sums,
                          the tar-inside-a-wrapper chain, and the extraction
                          planner/writer (7z `x -o`, progress, stop)
+src/main/compress.ts     the 7z-backed archive writer (pure: no Electron): one
+                         `7z a` per format into a temporary name, its progress
+                         read from the rewritten stdout line, and the two-pass
+                         tar.gz (tar, then gzip) with a monotonic bar
 src/renderer/src/App.vue global keyboard model, workspace stack, layout, focus
 src/renderer/src/components/TitleBar.vue       frameless title bar, window controls and
                                                the help button (F1's pointer door);
@@ -1174,21 +1180,28 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   no 7z means Enter on a `.zip` opens it with the system, as before. A `.tar.gz` is
   a wrapper: the tar inside it is listed/read through a pipe (`run7zPipe`), never
   written to disk. A name is passed to 7z in both spellings (`name`, `./name`) so a
-  `.`-rooted tar reads too.
+  `.`-rooted tar reads too. bzip2 and xz name their single member **nowhere** —
+  7z's plain listing calls it after the archive itself (`real.tar.bz2` →
+  `real.tar`) — so the member is given that inferred name (`wrapperMemberName`)
+  before the chain, which is what lets a `.tar.bz2`/`.tar.xz` list its contents
+  (and a single-file `.bz2` list its one member instead of nothing).
 - **An archive is entered only from a `file` entry** whose name is in the enterable
   list, so a *directory* named `foo.zip` is just a directory. The pane title draws
   the archive's own name **in the archive hue** (the gold its icon uses; no icon,
   no underline; `archiveDisplay`), which is what tells "inside `foo.zip`" from
   "inside a folder named `foo.zip`".
-- **Read-only in place, but its entries can be taken out.** Writes *into* an archive
-  (save/delete/rename/mkdir/copy in) are refused in main (`ENOTSUP`) and guarded in
-  the pane, because editing an archive is a whole-archive rewrite and a phase of its
-  own. Taking entries *out* is extraction, and it is the one write the archive has.
-  A video inside an archive is not previewable (the `mc-media` stream serves a real
-  file); git is not asked, no watcher is opened; the terminal is **disabled** while
-  the pane is inside an archive (`archiveMode` → `TerminalPane`'s `disabled`: the
-  prompt is kept under a light scrim with a centred note, `disableStdin`, focus to
-  the panes), and the path pastes are skipped.
+- **Read-only in place, but its entries can be taken out and a selection can be
+  packed into a new one.** Writes *into* an archive (save/delete/rename/mkdir/copy
+  in) are refused in main (`ENOTSUP`) and guarded in the pane, because every update
+  7z offers is a whole-archive rewrite — it writes `<archive>.tmp` and renames — so
+  renaming one entry in a 4 GB archive costs a 4 GB copy and 4 GB of free space
+  (measured, and the same for Info-ZIP `zip`). Taking entries *out* is extraction,
+  and making a new archive from a selection is compression; neither edits one that
+  exists. A video inside an archive is not previewable (the `mc-media` stream serves
+  a real file); git is not asked, no watcher is opened; the terminal is **disabled**
+  while the pane is inside an archive (`archiveMode` → `TerminalPane`'s `disabled`:
+  the prompt is kept under a light scrim with a centred note, `disableStdin`, focus
+  to the panes), and the path pastes are skipped.
 - **Extraction is `F5` inside an archive, and `Extract all…` on an archive file's
   row outside it.** The gesture takes what F5 always takes — the marks, or the
   cursor's row — and the destination is the *folder* they land in, never a new name.
@@ -1238,6 +1251,27 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   disk on its own. The mode is `extract` in the transfer store (its own verb,
   `Extracting`), and the dialog counts it as a transfer, so a background pill and
   `Ctrl+X` work as they do for a copy.
+- **Compressing is a new archive, never an update.** The row menu offers
+  `Compress…` (`C`) on a real folder's marks or cursor row, and the dialog asks only
+  for a name and a format — **Zip** (the default), **7z**, **Tar.gz**, **Tar.bz2**,
+  **Tar.xz**, **Tar** — because the place is the pane's own folder: it is a "make
+  this here" row operation, not a transfer between panes. The formats are **chips**,
+  all visible at once, and the two fields follow each other both ways: a chip
+  rewrites the extension (`withArchiveExtension`), and an extension typed into the
+  name selects its format (`formatForName`, short spellings included), so the name
+  and the choice can never disagree about what is written. The name proposed is the
+  single entry's own (`report.pdf` → `report.zip`, compound extensions dropped
+  whole) or, for a set, the folder's (`download.zip`); the resolved path is shown
+  under the field. `fs:compress` writes to `.mc-compress-<id>.<ext>` in the
+  destination and renames it into place only once it is whole, so a stop or a
+  failure leaves an archive that was already there untouched; a taken name is the
+  same collision question a copy's is, asked before the first byte. `tar.gz` is two
+  passes — a tar in a staging folder, then a gzip of it — with a tar-size estimate
+  (`inputBytes + files × 1536 + 20480`) as the job's weight so the bar never jumps
+  backwards. Progress is the percent 7z rewrites into its stdout line (its update is
+  a backspace-overwritten line, not one line per report) plus a `+ entry` line per
+  file; the mode is `compress` in the transfer store. Local only, like everything
+  else that asks this machine's 7z.
 
 ### The preview footer
 
