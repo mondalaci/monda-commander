@@ -217,10 +217,13 @@ export interface McFsApi {
   mkdir(dir: string, name: string): Promise<Result<string>>
   /**
    * Copy `sources` into `destination`. A relative destination resolves against
-   * `baseDir`, the pane the gesture was made in. `id` names the transfer, so the
-   * progress `onTransferProgress` reports and a `cancelTransfer` can be routed to
-   * it; an empty id copies with neither. Best-effort like delete: entries that
-   * collide or cannot be read are reported without aborting the rest.
+   * `baseDir`, the pane the gesture was made in. A `*` in the destination's last
+   * component is a mask for the entry's own name, so `*.backup` copies `a.txt` to
+   * `a.txt.backup` and the destination means the folder the mask sits in. `id`
+   * names the transfer, so the progress `onTransferProgress` reports and a
+   * `cancelTransfer` can be routed to it; an empty id copies with neither.
+   * Best-effort like delete: entries that collide or cannot be read are reported
+   * without aborting the rest.
    */
   copy(id: string, sources: string[], destination: string, baseDir: string): Promise<Result<CopyOutcome>>
   /** Move `sources` into `destination`, mirroring `copy` and sharing its `id`. */

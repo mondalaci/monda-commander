@@ -2420,7 +2420,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   /**
    * Copy the pane's targets into `destination`. A relative destination is
    * resolved against this pane's directory, so `sub` means `<pane>/sub` rather
-   * than a path next to the app. `transferId` names the transfer main reports
+   * than a path next to the app, and a `*` in its last component is a mask for
+   * each entry's own name (`*.backup` names the folder it sits in).
+   * `transferId` names the transfer main reports
    * progress under and a cancel can reach; the dialog that started it supplies
    * one. Best-effort like delete: entries that collide or cannot be read are
    * reported without aborting the rest, and the source listing is re-read in

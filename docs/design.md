@@ -1158,6 +1158,22 @@ instant it is confirmed and is gone the instant the operation is over, with noth
 lingering — a delete that takes no time shows a dialog for no time. The one thing
 that waits is a failure, which stays until it is dismissed.
 
+**A `*` in the destination names each entry.** The field has always meant one of
+two things — a folder to copy into, or, for a single entry, its new name — and a
+mask is the third: a `*` in the last component stands for the source entry's own
+name, so `*.backup` copies `report.pdf` to `report.pdf.backup`. It is the mask
+Midnight Commander and Double Commander put in the same field, and it is the one
+way a single `F5`/`F6` renames a whole marked set: every entry lands in the folder
+the mask sits in, under its own name with the mask applied. Only the last component
+is read (`../backups/*.old` is a folder and a mask; a `*` in a parent directory
+stays a literal character), and a destination that ends in a separator still asks
+for a folder by name, so nothing in it is a mask. The rule lives once for the app
+(`shared/destination.ts`) and once for a host (`relay/fs.go`), since each side
+resolves its own destinations; `RELAY_VERSION` moved for it, because it changes
+what `fs:copy` and `fs:move` *take*. A packed tree is rooted at the name the mask
+gives it, so a patterned copy into or out of a host keeps the stream rather than
+falling back to the walked copy a plain rename needs.
+
 **The bytes come from main, because `fs.cp` cannot report them.** `fs:copy` used
 to hand the whole tree to `fs.cp`; it now walks it itself (`copyTree`), recreating
 a link, streaming a file and counting the bytes off its `data`, and making a

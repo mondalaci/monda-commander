@@ -28,8 +28,6 @@ const title = computed(() => {
   return `${label.value} ${props.entries.length} items?`
 })
 
-const hasDirectory = computed(() => props.entries.some((entry) => entry.kind === 'directory'))
-
 // The destination is the field to edit, so it starts focused with its text
 // selected: typing replaces the path the way the classic transfer dialog does.
 onMounted(() => {
@@ -117,13 +115,6 @@ function onKey(event: KeyboardEvent): void {
           spellcheck="false"
           autocomplete="off"
         />
-        <p class="text-ui-sm text-fg-dim">
-          Existing entries in the destination are left untouched.
-          <template v-if="hasDirectory">
-            Directories are {{ isMove ? 'moved' : 'copied' }} with everything in them.
-          </template>
-          <template v-if="isMove"> Moved entries leave the source pane.</template>
-        </p>
       </div>
 
       <div class="flex justify-end gap-2 border-t border-border-subtle px-4 py-3">

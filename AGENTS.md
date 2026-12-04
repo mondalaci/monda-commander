@@ -925,6 +925,17 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 
 ### Transfers: a progress dialog, and a pill when backgrounded
 
+- **A `*` in the destination names each entry, rather than being a name.**
+  `shared/destination.ts` holds the rule for the app (`fs:copy`/`fs:move` and
+  `runCrossTransfer`) and `relay/fs.go` its copy for a host: a `*` in the
+  destination's *last* component is the source entry's own name, so `*.backup`
+  copies `report.pdf` to `report.pdf.backup` and renames a whole marked set in one
+  gesture. The destination is then the folder the mask sits in (made if missing,
+  as any named folder is), and only the last component is read — a `*` in a parent
+  directory is literal — while a trailing separator still asks for a folder by
+  name. A packed tree is rooted at the mask's answer, so the stream survives it.
+  The rule moved `RELAY_VERSION` with it, since it changes what `fs:copy`/`fs:move`
+  take.
 - **A copy, move or delete keeps its dialog, showing how far it has got, rather
   than closing at once.** `F5`/`F6`/`F8` stage `ConfirmTransfer`/`ConfirmDelete` as
   before; confirming one starts a *task* in `useTransfers` and swaps the form for

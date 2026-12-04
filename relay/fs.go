@@ -602,6 +602,29 @@ func validSources(sources []string) []string {
 	return valid
 }
 
+// destinationPattern is the mask a destination's last component asks for: a "*"
+// stands for the source entry's own name, so "*.backup" copies a.txt to
+// a.txt.backup. It is the classic two-pane file manager's mask, and the app's
+// shared/destination.ts holds the same rule for the local and cross cases. A
+// destination that ends in a separator asks for a folder by name, so nothing in
+// it is a mask.
+func destinationPattern(destination string, forceDirectory bool) string {
+	if forceDirectory {
+		return ""
+	}
+	name := filepath.Base(destination)
+	if strings.Contains(name, "*") {
+		return name
+	}
+	return ""
+}
+
+// patternedName is the name a source takes under a mask: every "*" in it is the
+// source's own name, extension and all.
+func patternedName(pattern, sourceName string) string {
+	return strings.ReplaceAll(pattern, "*", sourceName)
+}
+
 func copyEntries(sources []string, destination, baseDir string) (*CopyOutcome, error) {
 	dest, forceDirectory, err := resolveDestination(destination, baseDir)
 	if err != nil {
@@ -609,11 +632,17 @@ func copyEntries(sources []string, destination, baseDir string) (*CopyOutcome, e
 	}
 	valid := validSources(sources)
 
+	// A "*" in the last component names each entry rather than being a name: the
+	// destination is then the folder that mask sits in.
+	pattern := destinationPattern(destination, forceDirectory)
+
 	var destStats os.FileInfo
-	if info, statErr := os.Lstat(dest); statErr == nil {
-		destStats = info
+	if pattern == "" {
+		if info, statErr := os.Lstat(dest); statErr == nil {
+			destStats = info
+		}
 	}
-	intoDirectory := (destStats != nil && destStats.IsDir()) ||
+	intoDirectory := pattern != "" || (destStats != nil && destStats.IsDir()) ||
 		(destStats == nil && (forceDirectory || len(valid) > 1))
 
 	if intoDirectory && destStats != nil && !destStats.IsDir() {
@@ -622,15 +651,15 @@ func copyEntries(sources []string, destination, baseDir string) (*CopyOutcome, e
 	if !intoDirectory && len(valid) > 1 {
 		return nil, fsError("ENOTDIR", "Copying several entries needs an existing destination directory")
 	}
-	if intoDirectory && destStats == nil {
-		if mkErr := os.MkdirAll(dest, 0o755); mkErr != nil {
-			return nil, mkErr
-		}
-	}
 
 	destDir := dest
-	if !intoDirectory {
+	if pattern != "" || !intoDirectory {
 		destDir = filepath.Dir(dest)
+	}
+	if intoDirectory && destStats == nil {
+		if mkErr := os.MkdirAll(destDir, 0o755); mkErr != nil {
+			return nil, mkErr
+		}
 	}
 	copied := make([]string, 0, len(valid))
 	failed := make([]CopyFailure, 0)
@@ -642,8 +671,17 @@ func copyEntries(sources []string, destination, baseDir string) (*CopyOutcome, e
 			continue
 		}
 		to := dest
-		if intoDirectory {
+		if pattern != "" {
+			to = filepath.Join(destDir, patternedName(pattern, filepath.Base(from)))
+		} else if intoDirectory {
 			to = filepath.Join(dest, filepath.Base(from))
+		}
+		// A copy onto itself — a mask that leaves the name alone, or a destination
+		// naming the entry being copied — is refused rather than overwriting the
+		// source it would still be reading from.
+		if from == to {
+			failed = append(failed, CopyFailure{Path: from, Error: fsError("EINVAL", "The source and the destination are the same")})
+			continue
 		}
 		if _, statErr := os.Lstat(to); statErr == nil {
 			message := fmt.Sprintf("%q already exists", filepath.Base(to))
@@ -673,11 +711,17 @@ func moveEntries(sources []string, destination, baseDir string) (*MoveOutcome, e
 	}
 	valid := validSources(sources)
 
+	// A "*" in the last component names each entry rather than being a name: the
+	// destination is then the folder that mask sits in.
+	pattern := destinationPattern(destination, forceDirectory)
+
 	var destStats os.FileInfo
-	if info, statErr := os.Lstat(dest); statErr == nil {
-		destStats = info
+	if pattern == "" {
+		if info, statErr := os.Lstat(dest); statErr == nil {
+			destStats = info
+		}
 	}
-	intoDirectory := (destStats != nil && destStats.IsDir()) ||
+	intoDirectory := pattern != "" || (destStats != nil && destStats.IsDir()) ||
 		(destStats == nil && (forceDirectory || len(valid) > 1))
 
 	if intoDirectory && destStats != nil && !destStats.IsDir() {
@@ -686,15 +730,15 @@ func moveEntries(sources []string, destination, baseDir string) (*MoveOutcome, e
 	if !intoDirectory && len(valid) > 1 {
 		return nil, fsError("ENOTDIR", "Moving several entries needs an existing destination directory")
 	}
-	if intoDirectory && destStats == nil {
-		if mkErr := os.MkdirAll(dest, 0o755); mkErr != nil {
-			return nil, mkErr
-		}
-	}
 
 	destDir := dest
-	if !intoDirectory {
+	if pattern != "" || !intoDirectory {
 		destDir = filepath.Dir(dest)
+	}
+	if intoDirectory && destStats == nil {
+		if mkErr := os.MkdirAll(destDir, 0o755); mkErr != nil {
+			return nil, mkErr
+		}
 	}
 	moved := make([]string, 0, len(valid))
 	failed := make([]MoveFailure, 0)
@@ -706,7 +750,9 @@ func moveEntries(sources []string, destination, baseDir string) (*MoveOutcome, e
 			continue
 		}
 		to := dest
-		if intoDirectory {
+		if pattern != "" {
+			to = filepath.Join(destDir, patternedName(pattern, filepath.Base(from)))
+		} else if intoDirectory {
 			to = filepath.Join(dest, filepath.Base(from))
 		}
 		if from == to {

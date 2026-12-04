@@ -7,6 +7,7 @@ import * as os from 'node:os'
 import * as path from 'node:path'
 import { ipcMain, nativeImage, shell, type WebContents } from 'electron'
 import { isArchivePath, splitArchivePath } from '@shared/archive'
+import { destinationPattern, patternedName } from '@shared/destination'
 import { HIDE_MARKER } from '@shared/hide'
 import { imageMimeFor } from '@shared/image'
 import { readEntry } from '../entry'
@@ -20,6 +21,7 @@ import {
   targetIsRelay,
   type AskCrossConflict,
   type CrossHooks,
+  type EndpointStats,
   type TransferEndpoint
 } from '../crossTransfer'
 import { planLocalCopy, streamLocalTree } from '../localPack'
@@ -643,15 +645,24 @@ async function runCrossTransfer(
   const dest = toEp.resolve(base, destination)
   const forceDirectory = /[/\\]$/.test(destination)
 
-  let destStats
-  try {
-    destStats = await toEp.lstat(dest)
-  } catch (error) {
-    return { ok: false, error: toFsError(error) }
+  // A `*` in the last component names each entry rather than being a name:
+  // `*.backup` copies `a.txt` to `a.txt.backup`. The destination is then the
+  // folder that mask sits in, and every entry lands there under its own name.
+  const pattern = forceDirectory ? null : destinationPattern(toEp.basename(destination))
+
+  let destStats: EndpointStats | null = null
+  if (pattern === null) {
+    try {
+      destStats = await toEp.lstat(dest)
+    } catch (error) {
+      return { ok: false, error: toFsError(error) }
+    }
   }
 
   const intoDirectory =
-    destStats?.kind === 'directory' || (destStats === null && (forceDirectory || valid.length > 1))
+    pattern !== null ||
+    destStats?.kind === 'directory' ||
+    (destStats === null && (forceDirectory || valid.length > 1))
 
   if (intoDirectory && destStats !== null && destStats.kind !== 'directory') {
     return {
@@ -670,16 +681,16 @@ async function runCrossTransfer(
   }
 
   // A folder the dialog named but that does not exist yet is made, so typing a
-  // fresh folder works instead of failing on a missing chain of parents.
+  // fresh folder works instead of failing on a missing chain of parents. A
+  // mask's folder is its parent; the mask itself is never a path to make.
+  const destDir = intoDirectory && pattern === null ? dest : toEp.dirname(dest)
   if (intoDirectory && destStats === null) {
     try {
-      await toEp.mkdir(dest, true)
+      await toEp.mkdir(destDir, true)
     } catch (error) {
       return { ok: false, error: toFsError(error) }
     }
   }
-
-  const destDir = intoDirectory ? dest : toEp.dirname(dest)
   const control = newTransferControl()
   if (transferId) registerTransfer(sender.id, transferId, control)
 
@@ -805,7 +816,9 @@ async function runCrossTransfer(
 
     for (const source of valid) {
       if (control.cancelled) break
-      const to = intoDirectory ? toEp.join(dest, fromEp.basename(source)) : dest
+      const name =
+        pattern !== null ? patternedName(pattern, fromEp.basename(source)) : fromEp.basename(source)
+      const to = intoDirectory ? toEp.join(destDir, name) : dest
       control.current = fromEp.basename(source)
       // The bar's names are relative to the copy's own root, which is the source
       // for a walk and the destination entry for a packed tree.
@@ -821,17 +834,17 @@ async function runCrossTransfer(
           // there chunk by chunk: one stream, paced end to end. Every collision
           // was answered before a byte left (`planLocalCopy`), because the
           // stream cannot stop half way through a file to ask.
-          const root = fromEp.basename(source)
-          const plan = await planLocalCopy(source, root, dest, toEp, ask, control, () => {
+          const root = name
+          const plan = await planLocalCopy(source, root, destDir, toEp, ask, control, () => {
             hooks.skipped()
           })
           let unpacked: FsError[] = []
           if (plan.include.length > 0) {
             const sessionId = `${transferId || 'transfer'}:${archiveSeq++}`
-            await toEp.unpackBegin(sessionId, dest)
+            await toEp.unpackBegin(sessionId, destDir)
             let ended = false
             try {
-              await streamLocalTree(source, plan.include, toEp, dest, sessionId, control, hooks)
+              await streamLocalTree(source, plan.include, toEp, destDir, sessionId, control, hooks)
               if (control.cancelled) throw abortError()
               unpacked = await toEp.unpackEnd(sessionId)
               ended = true
@@ -850,10 +863,10 @@ async function runCrossTransfer(
           }
         } else if (usePack) {
           // The archive roots the tree at the name it takes at the destination:
-          // its own basename for a copy into a directory, the new name for a
-          // single entry copied to one.
-          const root = intoDirectory ? fromEp.basename(source) : toEp.basename(dest)
-          const base = intoDirectory ? dest : toEp.dirname(dest)
+          // its own name for a copy into a directory, the new name for a single
+          // entry copied to one, and the mask's answer for a patterned one.
+          const root = intoDirectory ? name : toEp.basename(dest)
+          const base = destDir
           const unpacked = await packInto(
             transferId,
             sourceTargetId,
@@ -2123,20 +2136,29 @@ export function registerFsHandlers(): void {
       // rename.
       const forceDirectory = /[/\\]$/.test(destination)
 
+      // A `*` in the last component names each entry rather than being a name:
+      // `*.backup` copies `a.txt` to `a.txt.backup`. The destination is then the
+      // folder that mask sits in, and every entry lands there under its own name.
+      const pattern = forceDirectory ? null : destinationPattern(path.basename(destination))
+
       let destStats: Stats | null = null
-      try {
-        destStats = await fs.lstat(dest)
-      } catch {
-        destStats = null
+      if (pattern === null) {
+        try {
+          destStats = await fs.lstat(dest)
+        } catch {
+          destStats = null
+        }
       }
 
       // The destination is a directory to copy *into* when it already is one, or
       // when a path that does not exist yet can only be a folder because several
-      // entries share it (a trailing separator asks for the same). Otherwise —
-      // a single entry naming a path that is not a directory — it is the copy's
-      // new name: `a.txt` -> `b.txt` copies to `b.txt`, rather than making a
-      // `b.txt` folder and copying `a.txt` inside it. This mirrors `fs:move`.
+      // entries share it (a trailing separator asks for the same, and a mask
+      // always does). Otherwise — a single entry naming a path that is not a
+      // directory — it is the copy's new name: `a.txt` -> `b.txt` copies to
+      // `b.txt`, rather than making a `b.txt` folder and copying `a.txt` inside
+      // it. This mirrors `fs:move`.
       const intoDirectory =
+        pattern !== null ||
         (destStats?.isDirectory() ?? false) ||
         (!destStats && (forceDirectory || valid.length > 1))
 
@@ -2159,16 +2181,17 @@ export function registerFsHandlers(): void {
 
       // A folder destination the dialog named but that does not exist yet is
       // created, so typing a fresh folder name works instead of failing on a
-      // missing parent.
+      // missing parent. A mask's folder is its parent; the mask itself is never
+      // a literal path to make.
+      const destDir = intoDirectory && pattern === null ? dest : path.dirname(dest)
       if (intoDirectory && !destStats) {
         try {
-          await fs.mkdir(dest, { recursive: true })
+          await fs.mkdir(destDir, { recursive: true })
         } catch (error) {
           return { ok: false, error: toFsError(error) }
         }
       }
 
-      const destDir = intoDirectory ? dest : path.dirname(dest)
       const sender = event.sender
       const transferId = typeof id === 'string' ? id : ''
       const control = newTransferControl()
@@ -2242,9 +2265,25 @@ export function registerFsHandlers(): void {
         for (const source of valid) {
           if (control.cancelled) break
           const from = path.resolve(source)
-          const to = intoDirectory ? path.join(dest, path.basename(from)) : dest
+          const to =
+            pattern !== null
+              ? path.join(destDir, patternedName(pattern, path.basename(from)))
+              : intoDirectory
+                ? path.join(dest, path.basename(from))
+                : dest
           control.current = path.basename(from)
           sourceRoot = from
+
+          // A copy onto itself — a mask that leaves the name alone, or the field
+          // naming the entry it is copying — is refused rather than asked about:
+          // overwriting would remove the source it is still reading from.
+          if (to === from) {
+            failed.push({
+              path: from,
+              error: { code: 'EINVAL', message: 'The source and the destination are the same' }
+            })
+            continue
+          }
 
           const existed = await pathExists(to)
           try {
@@ -2396,20 +2435,28 @@ export function registerFsHandlers(): void {
       // rename.
       const forceDirectory = /[/\\]$/.test(destination)
 
+      // A `*` in the last component names each entry rather than being a name:
+      // `*.backup` moves `a.txt` to `a.txt.backup`. The destination is then the
+      // folder that mask sits in, and every entry lands there under its own name.
+      const pattern = forceDirectory ? null : destinationPattern(path.basename(destination))
+
       let destStats: Stats | null = null
-      try {
-        destStats = await fs.lstat(dest)
-      } catch {
-        destStats = null
+      if (pattern === null) {
+        try {
+          destStats = await fs.lstat(dest)
+        } catch {
+          destStats = null
+        }
       }
 
       // The destination is a directory to move *into* when it already is one, or
       // when a path that does not exist yet can only be a folder because several
-      // entries share it (a trailing separator asks for the same). Otherwise —
-      // a single entry naming a path that is not a directory — it is the entry's
-      // new name: `blah` -> `blah2` renames, rather than making a `blah2` folder
-      // and moving `blah` inside it.
+      // entries share it (a trailing separator asks for the same, and a mask
+      // always does). Otherwise — a single entry naming a path that is not a
+      // directory — it is the entry's new name: `blah` -> `blah2` renames,
+      // rather than making a `blah2` folder and moving `blah` inside it.
       const intoDirectory =
+        pattern !== null ||
         (destStats?.isDirectory() ?? false) ||
         (!destStats && (forceDirectory || valid.length > 1))
 
@@ -2432,16 +2479,17 @@ export function registerFsHandlers(): void {
 
       // A folder destination the dialog named but that does not exist yet is
       // created, so typing a fresh folder name works instead of failing on a
-      // missing parent.
+      // missing parent. A mask's folder is its parent; the mask itself is never
+      // a literal path to make.
+      const destDir = intoDirectory && pattern === null ? dest : path.dirname(dest)
       if (intoDirectory && !destStats) {
         try {
-          await fs.mkdir(dest, { recursive: true })
+          await fs.mkdir(destDir, { recursive: true })
         } catch (error) {
           return { ok: false, error: toFsError(error) }
         }
       }
 
-      const destDir = intoDirectory ? dest : path.dirname(dest)
       const sender = event.sender
       const transferId = typeof id === 'string' ? id : ''
       const control = newTransferControl()
@@ -2510,7 +2558,12 @@ export function registerFsHandlers(): void {
         const pairs: Array<{ from: string; to: string }> = []
         for (const source of valid) {
           const from = path.resolve(source)
-          const to = intoDirectory ? path.join(dest, path.basename(from)) : dest
+          const to =
+            pattern !== null
+              ? path.join(destDir, patternedName(pattern, path.basename(from)))
+              : intoDirectory
+                ? path.join(dest, path.basename(from))
+                : dest
 
           // Moving an entry to where it already is leaves it where it is.
           if (from === to) continue
