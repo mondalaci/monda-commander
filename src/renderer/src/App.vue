@@ -15,6 +15,7 @@ import TitleBar from '@renderer/components/TitleBar.vue'
 import FileViewer from '@renderer/components/FileViewer.vue'
 import PaneContextMenu from '@renderer/components/PaneContextMenu.vue'
 import MountMenu from '@renderer/components/MountMenu.vue'
+import TileScaleMenu from '@renderer/components/TileScaleMenu.vue'
 import TransferDialog from '@renderer/components/TransferDialog.vue'
 import TransferPill from '@renderer/components/TransferPill.vue'
 import ConflictDialog from '@renderer/components/ConflictDialog.vue'
@@ -44,6 +45,7 @@ import {
 } from '@renderer/lib/paneMenu'
 import { defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
 import type { MountMenuRequest } from '@renderer/lib/mountMenu'
+import type { TileScaleMenuRequest } from '@renderer/lib/tileScaleMenu'
 import { COMMIT_KEY } from '@shared/git'
 import {
   archiveDisplay,
@@ -1158,6 +1160,7 @@ function restoreFocus(): void {
   if (docEdit.value !== null) return
   if (paneMenu.value !== null) return
   if (mountMenu.value?.focused) return
+  if (tileScaleMenu.value !== null) return
   if (findOpen.value) return
   if (dialogOpen.value || foregroundTasks.value.length > 0) return
   if (!focusIsUnclaimed()) return
@@ -1567,6 +1570,7 @@ async function openTargetPicker(
   // The host picker and the filesystems menu are each other's competition: only
   // one popover is up at a time.
   mountMenu.value = null
+  tileScaleMenu.value = null
   // The same widget clicked again is the list's own toggle — a select closes
   // when its control is pressed a second time, and so does this one.
   if (targetPickerOpen.value && pickerScope.value === scope && pickerSide.value === side) {
@@ -2746,6 +2750,7 @@ function openMountMenu(side: PanelSide, request: MountMenuRequest): void {
   const pane = paneOf(side)
   // The two popovers are each other's competition: only one is up at a time.
   targetPickerOpen.value = false
+  tileScaleMenu.value = null
   mountMenu.value = {
     side,
     anchor: request.anchor,
@@ -2779,6 +2784,55 @@ function chooseMount(mount: string): void {
   mountMenu.value = null
   setActive(menu.side)
   void paneOf(menu.side).navigateTo(mount)
+}
+
+/**
+ * The thumbnail wall's tile-size list, while one is up: the pane that asked and
+ * the magnifier it hangs from. It is the app's, as the filesystems menu is, so
+ * the keyboard model knows about it.
+ */
+const tileScaleMenu = ref<{
+  side: PanelSide
+  anchor: TileScaleMenuRequest['anchor']
+} | null>(null)
+
+/** The list as a component, for the question the app has to ask it. */
+const tileScaleMenuRef = ref<InstanceType<typeof TileScaleMenu> | null>(null)
+
+function openTileScaleMenu(side: PanelSide, request: TileScaleMenuRequest): void {
+  const open = tileScaleMenu.value
+  // A second click on the same magnifier puts the list away; the trigger's own
+  // click is what toggles it, the pointerdown outside being exempt.
+  if (open !== null && open.side === side) {
+    closeTileScaleMenu()
+    return
+  }
+  // The popovers are each other's competition: only one is up at a time.
+  targetPickerOpen.value = false
+  mountMenu.value = null
+  tileScaleMenu.value = { side, anchor: request.anchor }
+}
+
+/**
+ * Put the list away. `returnFocus` is the gestures that were the list's own —
+ * Escape, or the magnifier clicked a second time — which hand the keyboard back
+ * to the command line. A press elsewhere must not: the press is about to land on
+ * something that claims the keyboard itself.
+ */
+function closeTileScaleMenu(returnFocus = true): void {
+  const menu = tileScaleMenu.value
+  if (menu === null) return
+  tileScaleMenu.value = null
+  if (returnFocus) focusPanes()
+}
+
+/** A picked rung is the asked pane's, on the same ladder the keys move it along. */
+function chooseTileScale(step: number): void {
+  const menu = tileScaleMenu.value
+  if (menu === null) return
+  tileScaleMenu.value = null
+  setActive(menu.side)
+  paneOf(menu.side).setTileScale(step)
 }
 
 /**
@@ -3803,6 +3857,7 @@ function canOpenHelp(): boolean {
     findOpen.value ||
     paneMenu.value !== null ||
     mountMenu.value !== null ||
+    tileScaleMenu.value !== null ||
     discardOpen.value ||
     foregroundTasks.value.length > 0 ||
     conflictingTasks.value.length > 0 ||
@@ -3897,6 +3952,20 @@ function onKeydown(event: KeyboardEvent): void {
       if (!mountMenuRef.value?.ownsKey(event.target)) consume(event)
       return
     }
+  }
+
+  // The wall's tile-size list is a menu of the app's too: Escape puts it away,
+  // and the arrows, Home/End and Enter are the list's own because it is what is
+  // focused. A key that reached the app from anywhere else is dropped rather
+  // than left to drive the pane behind the list.
+  if (tileScaleMenu.value !== null) {
+    if (event.key === 'Escape') {
+      consume(event)
+      closeTileScaleMenu()
+      return
+    }
+    if (!tileScaleMenuRef.value?.ownsKey(event.target)) consume(event)
+    return
   }
 
   // The discard dialog sits over the viewer, so it is answered before the
@@ -4700,6 +4769,7 @@ onBeforeUnmount(() => {
           @commit="requestCommitFrom('left')"
           @change-host="openTargetPicker('pane', 'left')"
           @mounts="openMountMenu('left', $event)"
+          @tile-scale-menu="openTileScaleMenu('left', $event)"
           @doc-link="followDocLink"
           @editor-close="closeDocEdit"
           @editor-change="onDocEditChange('left', $event)"
@@ -4779,6 +4849,7 @@ onBeforeUnmount(() => {
           @commit="requestCommitFrom('right')"
           @change-host="openTargetPicker('pane', 'right')"
           @mounts="openMountMenu('right', $event)"
+          @tile-scale-menu="openTileScaleMenu('right', $event)"
           @doc-link="followDocLink"
           @editor-close="closeDocEdit"
           @editor-change="onDocEditChange('right', $event)"
@@ -4871,6 +4942,18 @@ onBeforeUnmount(() => {
       :focused="mountMenu.focused"
       @choose="chooseMount"
       @close="closeMountMenu(false)"
+    />
+
+    <!-- A thumbnail wall's tile sizes, dropped down from the magnifier beside
+         the view switch. The list is the same ladder the keys walk, and a pick
+         is a rung of it: the asking pane's wall animates to that size. -->
+    <TileScaleMenu
+      v-if="tileScaleMenu"
+      ref="tileScaleMenuRef"
+      :anchor="tileScaleMenu.anchor"
+      :current="paneOf(tileScaleMenu.side).state.thumbStep"
+      @choose="chooseTileScale"
+      @close="closeTileScaleMenu(false)"
     />
 
     <!-- Find file (Alt+?): the commander's own dialog, asked of the active pane's

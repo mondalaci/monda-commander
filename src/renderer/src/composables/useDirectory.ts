@@ -17,7 +17,13 @@ import {
 } from '@renderer/lib/commit'
 import { compileMask } from '@shared/selectMask'
 import { relativeLocation } from '@shared/find'
-import { nextViewMode, stepThumbScale, THUMB_SCALE_DEFAULT_STEP, type ViewMode } from '@shared/viewMode'
+import {
+  clampThumbStep,
+  nextViewMode,
+  stepThumbScale,
+  THUMB_SCALE_DEFAULT_STEP,
+  type ViewMode
+} from '@shared/viewMode'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import { shouldExecute } from '@renderer/lib/executable'
 import { previewTargetFor } from '@renderer/lib/preview'
@@ -416,6 +422,8 @@ export interface PaneController {
   toggleViewMode(): void
   /** One rung up or down the wall's tile-size ladder (Ctrl+= / Ctrl+-). */
   stepTileScale(delta: 1 | -1): void
+  /** A picked rung of the wall's tile-size ladder, held to its ends. */
+  setTileScale(step: number): void
   /** Back to the size a wall is drawn at by default (Ctrl+0). */
   resetTileScale(): void
   /**
@@ -1879,6 +1887,14 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     state.thumbStep = stepThumbScale(state.thumbStep, delta)
   }
 
+  /**
+   * The rung the title bar's magnifier list picked. It is the same state the
+   * keys step, so a pick and a press land on the same ladder.
+   */
+  function setTileScale(step: number): void {
+    state.thumbStep = clampThumbStep(step)
+  }
+
   /** Back to the middle of the ladder — the size a wall is drawn at by default. */
   function resetTileScale(): void {
     state.thumbStep = THUMB_SCALE_DEFAULT_STEP
@@ -3214,6 +3230,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     setViewMode,
     toggleViewMode,
     stepTileScale,
+    setTileScale,
     resetTileScale,
     toggleQuickCd,
     moveQuickCdRow,

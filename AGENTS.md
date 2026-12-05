@@ -175,6 +175,9 @@ src/renderer/src/components/ThumbnailGrid.vue  a pane's rows as a windowed wall 
 src/renderer/src/components/DiskUsage.vue      the pane title's disk-occupancy widget:
                                                `used / total` inside a progress bar,
                                                with the mount point in its tooltip
+src/renderer/src/components/TileScaleMenu.vue  the thumbnail wall's tile-size list,
+                                               dropped from the magnifier beside the
+                                               view switch
 src/renderer/src/components/TerminalPane.vue   xterm: collapsed strip / full terminal;
                                                the busy bar above the command line
 src/renderer/src/components/ModelViewer.vue    three.js canvas for a 3D model: the
@@ -583,6 +586,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   / `Ctrl+-` / `Ctrl+0` (`THUMB_SCALE_STEPS`, per pane as `thumbStep`): the grid
   animates its own scale a frame at a time and re-measures, so the model wall —
   which measures each tile's box every frame — grows the models inside their boxes.
+  A title-bar magnifier group, shown only while the wall is up and leftward of the
+  view switch, is the same ladder by pointer: `−`, the magnifier's tile-size list
+  (`TileScaleMenu`, the app's menu like the filesystems one) and `+`, with the
+  wheel anywhere on the group stepping it too.
   A view morph is deliberately *not* used for the zoom, a snapshot being exactly
   what would freeze them. A tile's
   picture is read from main as a *tile* (`fs:thumbnail` decodes and shrinks with

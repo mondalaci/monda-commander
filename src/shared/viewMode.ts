@@ -73,13 +73,31 @@ export const THUMB_SCALE_STEPS: readonly number[] = [0.6, 0.8, 1, 1.25, 1.6, 2]
 /** The rung a wall starts on: the size its tiles are drawn at by default. */
 export const THUMB_SCALE_DEFAULT_STEP = 2
 
+/** A rung index held to the ladder's ends. */
+export function clampThumbStep(step: number): number {
+  return Math.min(Math.max(Math.round(step), 0), THUMB_SCALE_STEPS.length - 1)
+}
+
 /** The factor a rung names, held to the ladder's ends. */
 export function thumbScaleFor(step: number): number {
-  const index = Math.min(Math.max(Math.round(step), 0), THUMB_SCALE_STEPS.length - 1)
-  return THUMB_SCALE_STEPS[index]!
+  return THUMB_SCALE_STEPS[clampThumbStep(step)]!
 }
 
 /** The rung one press of the zoom keys moves to, held to the ladder's ends. */
 export function stepThumbScale(step: number, delta: 1 | -1): number {
-  return Math.min(Math.max(Math.round(step) + delta, 0), THUMB_SCALE_STEPS.length - 1)
+  return clampThumbStep(Math.round(step) + delta)
 }
+
+/** A rung as the percentage the wall's magnifier reads it in. */
+export function thumbScaleLabel(step: number): string {
+  return `${Math.round(thumbScaleFor(step) * 100)}%`
+}
+
+/**
+ * The wall's magnifier group: the two ends of the ladder and the way into its
+ * list. Spelled here, where the ladder lives, so the keys, the buttons and the
+ * documentation cannot drift apart — as the view mode's own key and tooltip are.
+ */
+export const THUMB_ZOOM_OUT_TOOLTIP = 'Smaller tiles (Ctrl+-)'
+export const THUMB_ZOOM_IN_TOOLTIP = 'Larger tiles (Ctrl+=)'
+export const THUMB_SCALE_MENU_TOOLTIP = 'Pick a magnification (Ctrl+0 returns to 100%)'

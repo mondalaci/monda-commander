@@ -38,6 +38,7 @@ import {
 import { targetApiKey } from '@renderer/lib/targetContext'
 import type { PaneMenuRequest } from '@renderer/lib/paneMenu'
 import type { MountMenuRequest } from '@renderer/lib/mountMenu'
+import type { TileScaleMenuRequest } from '@renderer/lib/tileScaleMenu'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import {
   dotStyle,
@@ -67,6 +68,11 @@ import { targetHostLabel, targetLabel, type Target } from '@shared/target'
 import { COMMIT_KEY, COMMIT_TOOLTIP } from '@shared/git'
 import { QUICK_CD_LEAVE_TOOLTIP, QUICK_CD_TOOLTIP } from '@shared/quickCd'
 import {
+  THUMB_SCALE_MENU_TOOLTIP,
+  THUMB_SCALE_STEPS,
+  THUMB_ZOOM_IN_TOOLTIP,
+  THUMB_ZOOM_OUT_TOOLTIP,
+  thumbScaleLabel,
   VIEW_ENTER_MAX,
   VIEW_ENTER_MS,
   VIEW_ENTER_STEP_MS,
@@ -223,6 +229,13 @@ const emit = defineEmits<{
    * request carries the chip's own box and which of the two gestures it was.
    */
   (event: 'mounts', request: MountMenuRequest): void
+  /**
+   * The title bar's magnifier was clicked: the app opens the wall's tile-size
+   * list under it. It is the pointer half of the `Ctrl+=` / `Ctrl+-` ladder, and
+   * the menu is the app's — one more surface the keyboard model has to know
+   * about — so the request carries the trigger's own box.
+   */
+  (event: 'tile-scale-menu', request: TileScaleMenuRequest): void
 }>()
 
 // The target this pane lives on, so a preview reads the file where it actually
@@ -413,6 +426,17 @@ const thumbnails = computed(
   () => props.controller.state.viewMode === 'thumbnails' && !quickCdMode.value && !commitMode.value
 )
 
+/** The rung the wall is on, and the two ends of the ladder beside it. */
+const thumbScaleStep = computed(() => props.controller.state.thumbStep)
+const thumbAtMin = computed(() => thumbScaleStep.value <= 0)
+const thumbAtMax = computed(() => thumbScaleStep.value >= THUMB_SCALE_STEPS.length - 1)
+
+/** The magnifier's own reading: the size the wall is at, and how to change it. */
+const thumbScaleText = computed(() => thumbScaleLabel(thumbScaleStep.value))
+const thumbScaleMenuTitle = computed(
+  () => `Tile size: ${thumbScaleText.value}\n\n${THUMB_SCALE_MENU_TOOLTIP}`
+)
+
 /**
  * How long the icon stays after the last Alt+. before it slides back out. A
  * further press restarts the wait, so a run of presses is one visit whose end is
@@ -550,6 +574,24 @@ function onViewButtonWheel(event: WheelEvent): void {
   event.preventDefault()
   event.stopPropagation()
   props.controller.stepTileScale(event.deltaY < 0 ? 1 : -1)
+}
+
+/**
+ * The magnifier asks the app for the wall's tile-size list under it — the app
+ * owns the menu, as it owns the filesystems one, because the menu is another
+ * surface the keyboard model has to know about.
+ */
+function openTileScaleMenu(event: MouseEvent): void {
+  const box = (event.currentTarget as HTMLElement).getBoundingClientRect()
+  emit('tile-scale-menu', {
+    anchor: {
+      left: box.left,
+      top: box.top,
+      right: box.right,
+      bottom: box.bottom,
+      center: box.left + box.width / 2
+    }
+  })
 }
 
 /** The entrance class an entry at `order` in the window carries, or none. */
@@ -6368,6 +6410,83 @@ function onRenameBlur(): void {
           :active="active"
           @mounts="emit('mounts', $event)"
         />
+        <!-- The wall's magnification, leftward of the view switch: the two ends
+             of the tile-size ladder and the way into its list. It is the pointer
+             half of Ctrl+= / Ctrl+- / Ctrl+0 — the same ladder and the same state
+             — and it exists only while there is a wall of tiles to size. One
+             outlined group whose segments are divided by the outline itself, so
+             the three read as parts of a single control. -->
+        <div
+          v-if="thumbnails"
+          class="flex h-5 shrink-0 items-center divide-x overflow-hidden rounded border"
+          :class="
+            active
+              ? 'divide-border-subtle border-border-subtle'
+              : 'divide-fg-dim/25 border-fg-dim/25'
+          "
+          @wheel="onViewButtonWheel"
+        >
+          <button
+            type="button"
+            class="flex h-full w-5 shrink-0 items-center justify-center transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+            :disabled="thumbAtMin"
+            :title="THUMB_ZOOM_OUT_TOOLTIP"
+            aria-label="Smaller tiles"
+            @click.stop="controller.stepTileScale(-1)"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3.5 w-3.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="10.5" cy="10.5" r="6.5" />
+              <path d="m15.5 15.5 4 4" />
+              <path d="M7.5 10.5h6" />
+            </svg>
+          </button>
+          <button
+            type="button"
+            data-tile-scale-anchor
+            class="flex h-full shrink-0 items-center justify-center px-1.5 tabular-nums leading-none transition-colors hover:bg-hover"
+            :title="thumbScaleMenuTitle"
+            aria-label="Tile size"
+            aria-haspopup="menu"
+            @click.stop="openTileScaleMenu"
+          >
+            <!-- The rung itself, so the group says how large the wall is rather
+                 than only how to change it. -->
+            <span>{{ thumbScaleText }}</span>
+          </button>
+          <button
+            type="button"
+            class="flex h-full w-5 shrink-0 items-center justify-center transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+            :disabled="thumbAtMax"
+            :title="THUMB_ZOOM_IN_TOOLTIP"
+            aria-label="Larger tiles"
+            @click.stop="controller.stepTileScale(1)"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3.5 w-3.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <circle cx="10.5" cy="10.5" r="6.5" />
+              <path d="m15.5 15.5 4 4" />
+              <path d="M7.5 10.5h6" />
+              <path d="M10.5 7.5v6" />
+            </svg>
+          </button>
+        </div>
         <!-- How the pane draws its own rows: the detail listing, or a wall of
              thumbnails. It is the same kind of state as the star beside it — a
              filled grid when the wall is up, an outline list when the rows are —
