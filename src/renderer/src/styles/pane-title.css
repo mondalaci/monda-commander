@@ -1,0 +1,86 @@
+/*
+ * The pane title bar's tail is a run of controls whose presence follows what the
+ * pane is showing: the git chip while there is a work tree to report, the
+ * occupancy chip outside quick cd, the view switch where there is a listing to
+ * draw, find's stop and exit only in their mode, the commit list's exit only in
+ * its, the quick cd star only where the mode can be entered, and the hide eye
+ * only where the folder lists one. The host chip stands inside the title's own
+ * text group rather than the tail, and it follows the same rule for the same
+ * reason. A control that arrives or leaves is a box that grows out of the title
+ * or shrinks back into it: `width` is the animation, because it is the change in
+ * width that moves the chips beside it, so they are pushed along rather than
+ * switched places with it — the same rule the wall's magnifier grows by
+ * (`view.css`).
+ *
+ * `interpolate-size` is what lets that width be `auto`: the git and occupancy
+ * chips are sized by their own content, while the title's square buttons animate
+ * to their 20px as readily. It is set on the title bar and inherited by the
+ * controls, so nothing else in the app starts animating a keyword size.
+ *
+ * The negative margin is the title bar's `gap-2`: a control of no width still
+ * pays the gap on both sides of it, which would put a wider space between its
+ * neighbours than the open control does. Pulling one gap's worth off its left
+ * makes the control layout-neutral — the gap on the left is swallowed, the one on
+ * the right is the space that would have been there anyway — and it is right for
+ * the tail's last control too, where there is no gap on the right to pay.
+ *
+ * The one exception is the git chip, which already sits half a gap into the row
+ * on both sides (`-mx-1`): its gaps are paid, so the closed state keeps that
+ * margin (`title-slot-flush`) instead of taking another half gap and pulling its
+ * neighbours 4px too close.
+ *
+ * The host chip is the same growth in a different place: it stands inside the
+ * title's text group, where there is no row gap, and the room after it is its own
+ * `mr-2`. Its closed state gives that margin up (`title-slot-leading`) rather
+ * than borrowing a gap it does not have, so its own space is part of what grows.
+ */
+.pane-title {
+  interpolate-size: allow-keywords;
+}
+
+.title-slot-enter-active,
+.title-slot-leave-active {
+  overflow: hidden;
+  transition:
+    width 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
+    padding-left 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
+    padding-right 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
+    border-left-width 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
+    border-right-width 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
+    margin-left 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
+    margin-right 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
+    opacity 140ms ease-out;
+}
+
+/* A control on its way out is no longer a door: the pointer belongs to whatever
+   stands where it stood, not to a chip fading under it. */
+.title-slot-leave-active {
+  pointer-events: none;
+}
+
+.title-slot-enter-from,
+.title-slot-leave-to {
+  /* A `border-box` width of zero still draws the box's own padding and side
+     borders — a chip with `px-1.5` and a hairline would close to a 14px empty
+     pill rather than to nothing — so the frame is given up with the width. The
+     two-sided properties keep the chips whose frame is nothing (the icon
+     buttons) animating exactly as before. */
+  width: 0;
+  padding-left: 0;
+  padding-right: 0;
+  border-left-width: 0;
+  border-right-width: 0;
+  margin-left: -0.5rem;
+  opacity: 0;
+}
+
+.title-slot-enter-from.title-slot-flush,
+.title-slot-leave-to.title-slot-flush {
+  margin-left: -0.25rem;
+}
+
+.title-slot-enter-from.title-slot-leading,
+.title-slot-leave-to.title-slot-leading {
+  margin-left: 0;
+  margin-right: 0;
+}

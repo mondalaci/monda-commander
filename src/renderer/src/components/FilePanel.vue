@@ -546,6 +546,12 @@ function entryName(path: string): string {
  * rather than the two exchanging in a single frame.
  */
 function toggleView(): void {
+  // Quick cd has no wall of tiles to turn to — its rows are paths, and the mode
+  // forces the detail listing while it is up — so the title bar's switch stands
+  // down and the key does nothing there. Without this it would set a view mode
+  // nothing on screen could show, which would then turn up when the list is left.
+  if (quickCdMode.value) return
+
   // Leaving the wall, its canvas goes before the old state is captured. A live
   // WebGL canvas is the one thing the flight cannot carry: it is not part of any
   // named tile — it lies *over* them — so it would be copied whole into the morph
@@ -6231,7 +6237,7 @@ function onRenameBlur(): void {
     <div ref="paneContent" class="flex min-h-0 grow flex-col [clip-path:inset(0)]">
       <div
         data-help="pane-title"
-        class="relative flex h-7 shrink-0 items-center gap-2 border-b border-border-subtle px-3"
+        class="pane-title relative flex h-7 shrink-0 items-center gap-2 border-b border-border-subtle px-3"
         :class="active ? 'bg-accent text-fg-bright' : 'bg-surface text-fg-dim'"
       >
         <span class="flex min-w-0 flex-1 items-center text-ui-sm">
@@ -6244,35 +6250,37 @@ function onRenameBlur(): void {
                of that left nothing of its outline. So that state dims the
                contents and keeps a translucent frame; the active title, whose
                background is the accent, keeps the dark hairline it always had. -->
-          <button
-            v-if="!findMode && !quickCdMode && !commitMode"
-            ref="hostChip"
-            data-host-anchor="pane"
-            type="button"
-            class="group mr-2 flex h-5 max-w-[45%] shrink-0 items-center rounded border px-1.5 hover:bg-hover"
-            :class="hostChipClass"
-            :title="hostTooltip"
-            aria-label="Change this pane's host"
-            @click.stop="emit('change-host')"
-          >
-            <span class="flex min-w-0 items-center gap-1" :class="hostChipContentClass">
-              <svg
-                viewBox="0 0 24 24"
-                class="h-3 w-3 shrink-0"
-                fill="none"
-                stroke="currentColor"
-                stroke-width="1.7"
-                stroke-linecap="round"
-                stroke-linejoin="round"
-                aria-hidden="true"
-              >
-                <circle cx="12" cy="12" r="9" />
-                <path d="M3 12h18" />
-                <path d="M12 3c2.5 2.6 3.9 5.6 3.9 9s-1.4 6.4-3.9 9c-2.5-2.6-3.9-5.6-3.9-9S9.5 5.6 12 3z" />
-              </svg>
-              <span class="truncate">{{ paneHost }}</span>
-            </span>
-          </button>
+          <Transition name="title-slot">
+            <button
+              v-if="!findMode && !quickCdMode && !commitMode"
+              ref="hostChip"
+              data-host-anchor="pane"
+              type="button"
+              class="title-slot-leading group mr-2 flex h-5 max-w-[45%] shrink-0 items-center rounded border px-1.5 hover:bg-hover"
+              :class="hostChipClass"
+              :title="hostTooltip"
+              aria-label="Change this pane's host"
+              @click.stop="emit('change-host')"
+            >
+              <span class="flex min-w-0 items-center gap-1" :class="hostChipContentClass">
+                <svg
+                  viewBox="0 0 24 24"
+                  class="h-3 w-3 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="1.7"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <circle cx="12" cy="12" r="9" />
+                  <path d="M3 12h18" />
+                  <path d="M12 3c2.5 2.6 3.9 5.6 3.9 9s-1.4 6.4-3.9 9c-2.5-2.6-3.9-5.6-3.9-9S9.5 5.6 12 3z" />
+                </svg>
+                <span class="truncate">{{ paneHost }}</span>
+              </span>
+            </button>
+          </Transition>
           <!-- Find file's results are not a place, so the title names the search
                instead of a path: the mask, and the count or the word for how it
                ended. The chip's tooltip carries the root and the content. -->
@@ -6389,67 +6397,73 @@ function onRenameBlur(): void {
         <!-- A running search can be stopped where it is, keeping the rows it
              already found; the close button beside it leaves the mode outright.
              Escape is the pair's keyboard: first stop, then back. -->
-        <button
-          v-if="findMode && controller.state.find?.scanning"
-          type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover disabled:cursor-default disabled:opacity-50"
-          :class="{ 'pane-view-find-stop': active }"
-          :disabled="controller.state.find?.stopping"
-          title="Stop the search (Escape)"
-          aria-label="Stop the search"
-          @click.stop="controller.stopFind()"
-        >
-          <svg viewBox="0 0 24 24" class="h-3 w-3" fill="currentColor" aria-hidden="true">
-            <rect x="6" y="6" width="12" height="12" rx="1.5" />
-          </svg>
-        </button>
+        <Transition name="title-slot">
+          <button
+            v-if="findMode && controller.state.find?.scanning"
+            type="button"
+            class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover disabled:cursor-default disabled:opacity-50"
+            :class="{ 'pane-view-find-stop': active }"
+            :disabled="controller.state.find?.stopping"
+            title="Stop the search (Escape)"
+            aria-label="Stop the search"
+            @click.stop="controller.stopFind()"
+          >
+            <svg viewBox="0 0 24 24" class="h-3 w-3" fill="currentColor" aria-hidden="true">
+              <rect x="6" y="6" width="12" height="12" rx="1.5" />
+            </svg>
+          </button>
+        </Transition>
         <!-- The results are a mode with no other way out on screen — the title
              bar is where the way back has to live, exactly as quick cd's star is.
              Escape is the same gesture, so the button's tooltip names it. -->
-        <button
-          v-if="findMode"
-          type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
-          :class="{ 'pane-view-find-exit': active }"
-          title="Back to the listing (Escape)"
-          aria-label="Close find results"
-          @click.stop="controller.leaveFind()"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            class="h-3.5 w-3.5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            aria-hidden="true"
+        <Transition name="title-slot">
+          <button
+            v-if="findMode"
+            type="button"
+            class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
+            :class="{ 'pane-view-find-exit': active }"
+            title="Back to the listing (Escape)"
+            aria-label="Close find results"
+            @click.stop="controller.leaveFind()"
           >
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
-        </button>
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3.5 w-3.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </Transition>
         <!-- The commit list is a mode with no other way out on screen, exactly as
              the find results are: Escape is the same gesture. -->
-        <button
-          v-if="commitMode"
-          type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
-          :class="{ 'pane-view-commit-exit': active }"
-          title="Back to the listing (Escape)"
-          aria-label="Close the commit list"
-          @click.stop="controller.leaveCommit()"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            class="h-3.5 w-3.5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            aria-hidden="true"
+        <Transition name="title-slot">
+          <button
+            v-if="commitMode"
+            type="button"
+            class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
+            :class="{ 'pane-view-commit-exit': active }"
+            title="Back to the listing (Escape)"
+            aria-label="Close the commit list"
+            @click.stop="controller.leaveCommit()"
           >
-            <path d="M6 6l12 12M18 6 6 18" />
-          </svg>
-        </button>
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3.5 w-3.5"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <path d="M6 6l12 12M18 6 6 18" />
+            </svg>
+          </button>
+        </Transition>
         <!-- The work tree this pane is in: its HEAD, how far that has drifted
              from its upstream, and how much of the tree is changed. Per-pane,
              because the two panes can be in different repositories — and in the
@@ -6461,57 +6475,67 @@ function onRenameBlur(): void {
              `transition-colors` would also fade the chip's inherited text color
              when Tab makes the other pane active, and the title's words change
              with it in a snap. -->
-        <button
-          v-if="gitView && !quickCdMode && !findMode"
-          type="button"
-          class="-mx-1 flex min-w-0 shrink-0 items-center gap-1 rounded px-1 text-ui-sm transition-[background-color] hover:bg-hover"
-          :class="{ 'pane-view-git': active }"
-          :title="`${gitTitle}\n\n${COMMIT_TOOLTIP}`"
-          aria-label="Commit changes"
-          @click.stop="emit('commit')"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            class="h-3 w-3 shrink-0"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            aria-hidden="true"
+        <Transition name="title-slot">
+          <button
+            v-if="gitView && !quickCdMode && !findMode"
+            type="button"
+            class="title-slot-flush -mx-1 flex min-w-0 shrink-0 items-center gap-1 rounded px-1 text-ui-sm transition-[background-color] hover:bg-hover"
+            :class="{ 'pane-view-git': active }"
+            :title="`${gitTitle}\n\n${COMMIT_TOOLTIP}`"
+            aria-label="Commit changes"
+            @click.stop="emit('commit')"
           >
-            <line x1="6" y1="3" x2="6" y2="15" />
-            <circle cx="18" cy="6" r="3" />
-            <circle cx="6" cy="18" r="3" />
-            <path d="M18 9a9 9 0 0 1-9 9" />
-          </svg>
-          <span class="max-w-40 truncate">{{ gitBranch }}</span>
-          <span v-if="gitDrift" class="opacity-80">{{ gitDrift }}</span>
-          <!-- How dirty the work tree is, as one count: the branch already
-               answers for all of it, so this does too, and the breakdown the
-               count cannot fit is in the chip's title. -->
-          <span v-if="gitSummaryText" class="flex shrink-0 items-center gap-1 pl-1 opacity-80">
-            <!-- The dot is always filled here (the tree has something changed),
-                 so its outline is the pane's own background rather than the
-                 colour it holds — the same dark ring a row's dot wears, which is
-                 what keeps the mark's hue from bleeding into the title bar. It
-                 is a shadow rather than a border, so the ring sits *around* the
-                 dot instead of eating into its size. -->
-            <span
-              class="h-1.5 w-1.5 shrink-0 rounded-full"
-              :style="{ backgroundColor: gitSummaryColor, boxShadow: '0 0 0 1px var(--color-bg)' }"
-            />
-            <span>{{ gitSummaryText }}</span>
-          </span>
-        </button>
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3 w-3 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              aria-hidden="true"
+            >
+              <line x1="6" y1="3" x2="6" y2="15" />
+              <circle cx="18" cy="6" r="3" />
+              <circle cx="6" cy="18" r="3" />
+              <path d="M18 9a9 9 0 0 1-9 9" />
+            </svg>
+            <span class="max-w-40 truncate">{{ gitBranch }}</span>
+            <span v-if="gitDrift" class="opacity-80">{{ gitDrift }}</span>
+            <!-- How dirty the work tree is, as one count: the branch already
+                 answers for all of it, so this does too, and the breakdown the
+                 count cannot fit is in the chip's title. -->
+            <span v-if="gitSummaryText" class="flex shrink-0 items-center gap-1 pl-1 opacity-80">
+              <!-- The dot is always filled here (the tree has something changed),
+                   so its outline is the pane's own background rather than the
+                   colour it holds — the same dark ring a row's dot wears, which is
+                   what keeps the mark's hue from bleeding into the title bar. It
+                   is a shadow rather than a border, so the ring sits *around* the
+                   dot instead of eating into its size. -->
+              <span
+                class="h-1.5 w-1.5 shrink-0 rounded-full"
+                :style="{ backgroundColor: gitSummaryColor, boxShadow: '0 0 0 1px var(--color-bg)' }"
+              />
+              <span>{{ gitSummaryText }}</span>
+            </span>
+          </button>
+        </Transition>
         <!-- How full this pane's filesystem is, left of the hide icon so the two
              state chips share the title's tail; the tooltip carries the exact
-             sizes and the mount point. -->
-        <DiskUsage
-          :usage="diskUsage"
-          :active="active"
-          :class="{ 'pane-view-usage': active }"
-          @mounts="emit('mounts', $event)"
-        />
+             sizes and the mount point. Quick cd's rows are bookmarks on this
+             machine and the pane's path does not move while the mode is on, so
+             the reading would be about a folder the list is not showing — the
+             chip stands down there, with the view switch. It still arrives and
+             leaves by growing, because it is also absent until the first
+             listing's reading lands. -->
+        <Transition name="title-slot">
+          <DiskUsage
+            v-if="diskUsage && !quickCdMode"
+            :usage="diskUsage"
+            :active="active"
+            :class="{ 'pane-view-usage': active }"
+            @mounts="emit('mounts', $event)"
+          />
+        </Transition>
         <!-- The wall's magnification, leftward of the view switch: the two ends
              of the tile-size ladder and the way into its list. It is the pointer
              half of Ctrl+= / Ctrl+- / Ctrl+0 — the same ladder and the same state
@@ -6607,57 +6631,67 @@ function onRenameBlur(): void {
              pieces moved and resized, so the mode morph can turn one drawing into
              the other — three bars travelling into three squares, and the fourth,
              already in its place, only fading in — instead of the two dissolving
-             into each other. -->
-        <button
-          type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
-          :title="VIEW_MODE_TOOLTIP"
-          aria-label="View mode"
-          @click.stop="toggleView()"
-          @wheel="onViewButtonWheel"
-        >
-          <span
-            class="view-icon relative h-3.5 w-3.5 shrink-0"
-            :class="{ 'pane-view-icon': active }"
-            :data-mode="controller.state.viewMode"
-            aria-hidden="true"
+             into each other.
+
+             Quick cd has no wall to switch to (its rows are paths, and the name
+             column is all there is), so the switch stands down with the occupancy
+             chip while the mode is on, leaving the star as the one control the
+             title still offers. -->
+        <Transition name="title-slot">
+          <button
+            v-if="!quickCdMode"
+            type="button"
+            class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
+            :title="VIEW_MODE_TOOLTIP"
+            aria-label="View mode"
+            @click.stop="toggleView()"
+            @wheel="onViewButtonWheel"
           >
-            <span class="view-icon-piece"></span>
-            <span class="view-icon-piece"></span>
-            <span class="view-icon-piece"></span>
-            <span class="view-icon-piece"></span>
-          </span>
-        </button>
+            <span
+              class="view-icon relative h-3.5 w-3.5 shrink-0"
+              :class="{ 'pane-view-icon': active }"
+              :data-mode="controller.state.viewMode"
+              aria-hidden="true"
+            >
+              <span class="view-icon-piece"></span>
+              <span class="view-icon-piece"></span>
+              <span class="view-icon-piece"></span>
+              <span class="view-icon-piece"></span>
+            </span>
+          </button>
+        </Transition>
         <!-- Quick cd is reached by Alt+C and by this button. Unlike the header's
              own controls, the title bar is still there while the mode is on, which
              is where the way *out* has to live. It is a state as much as a switch —
              a filled star for the mode on, an outline one for off — and it keeps
              the title's own color rather than the gold a mark takes, so nothing up
              here competes with a selection further down. -->
-        <button
-          v-if="!findMode && !commitMode"
-          type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
-          :class="quickCdMode ? 'text-fg-bright' : 'text-fg-dim hover:text-fg'"
-          :title="quickCdMode ? QUICK_CD_LEAVE_TOOLTIP : QUICK_CD_TOOLTIP"
-          aria-label="Quick cd"
-          @click.stop="controller.toggleQuickCd()"
-        >
-          <svg
-            viewBox="0 0 24 24"
-            class="h-3.5 w-3.5"
-            :fill="quickCdMode ? 'currentColor' : 'none'"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            stroke-linejoin="round"
-            aria-hidden="true"
+        <Transition name="title-slot">
+          <button
+            v-if="!findMode && !commitMode"
+            type="button"
+            class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
+            :class="quickCdMode ? 'text-fg-bright' : 'text-fg-dim hover:text-fg'"
+            :title="quickCdMode ? QUICK_CD_LEAVE_TOOLTIP : QUICK_CD_TOOLTIP"
+            aria-label="Quick cd"
+            @click.stop="controller.toggleQuickCd()"
           >
-            <path
-              d="M12 3.5l2.6 5.27 5.82.85-4.21 4.1 1 5.78L12 16.78 6.79 19.5l1-5.78-4.21-4.1 5.82-.85z"
-            />
-          </svg>
-        </button>
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3.5 w-3.5"
+              :fill="quickCdMode ? 'currentColor' : 'none'"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path
+                d="M12 3.5l2.6 5.27 5.82.85-4.21 4.1 1 5.78L12 16.78 6.79 19.5l1-5.78-4.21-4.1 5.82-.85z"
+              />
+            </svg>
+          </button>
+        </Transition>
         <!-- The mode is otherwise invisible: the rows it covers are simply not
              there, so nothing in the listing says they were left out on purpose.
              The icon is a state as much as a notice — the eye is crossed out while
@@ -6669,9 +6703,11 @@ function onRenameBlur(): void {
              quick cd's: clicking it toggles the same app-wide mode Alt+. does. A
              folder with no list draws no icon at all; the toggle still happens
              app-wide, so the icon is let in for a moment there instead
-             (`hideFlash`). -->
+             (`hideFlash`), which is the one arrival that holds before it leaves.
+             Every other arrival and departure is the title tail's own grow
+             (`pane-title.css`), like the chips beside it. -->
         <Transition
-          :name="hideFlash || hideFlashLeaving ? 'hide-badge' : 'hide-badge-instant'"
+          :name="hideFlash || hideFlashLeaving ? 'hide-badge' : 'title-slot'"
           @after-leave="hideFlashLeaving = false"
         >
           <button
@@ -7007,48 +7043,44 @@ function onRenameBlur(): void {
         <ColumnDropMarker v-if="dropMarkerX !== null" :x="dropMarkerX" />
       </div>
 
-      <!-- The bar opens the room it needs instead of appearing inside it: the
-           clipping window's own height animates, so the listing below is pushed
-           down and pulled back up with the bar rather than jumping when a row
-           lands. The bar itself is what the window clips as it grows. -->
-      <Transition name="search">
-        <div v-if="controller.state.searchActive" class="shrink-0 overflow-hidden">
-          <div
-            data-search
-            data-help="pane-search"
-            class="flex h-7 items-center gap-2 border-b border-border-subtle bg-bg-alt px-3"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              class="h-3.5 w-3.5 shrink-0 text-fg-dim"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              aria-hidden="true"
-            >
-              <circle cx="11" cy="11" r="7" />
-              <path d="m20 20-3.6-3.6" />
-            </svg>
-            <input
-              ref="searchInput"
-              type="text"
-              class="search-input min-w-0 flex-1 bg-transparent font-mono text-ui text-fg outline-none placeholder:text-fg-dim"
-              placeholder="incremental search"
-              spellcheck="false"
-              autocomplete="off"
-              :value="controller.state.searchQuery"
-              @input="onSearchInput"
-            />
-            <span
-              v-if="controller.state.searchQuery"
-              class="shrink-0 tabular-nums text-ui-sm text-fg-dim"
-            >
-              {{ controller.state.itemCount }} matches
-            </span>
-          </div>
-        </div>
-      </Transition>
+      <!-- The search bar is mounted at once with the mode, not grown into place:
+           it answers a keystroke, and the listing below moves down or up in that
+           same frame. -->
+      <div
+        v-if="controller.state.searchActive"
+        data-search
+        data-help="pane-search"
+        class="flex h-7 shrink-0 items-center gap-2 border-b border-border-subtle bg-bg-alt px-3"
+      >
+        <svg
+          viewBox="0 0 24 24"
+          class="h-3.5 w-3.5 shrink-0 text-fg-dim"
+          fill="none"
+          stroke="currentColor"
+          stroke-width="2"
+          stroke-linecap="round"
+          aria-hidden="true"
+        >
+          <circle cx="11" cy="11" r="7" />
+          <path d="m20 20-3.6-3.6" />
+        </svg>
+        <input
+          ref="searchInput"
+          type="text"
+          class="search-input min-w-0 flex-1 bg-transparent font-mono text-ui text-fg outline-none placeholder:text-fg-dim"
+          placeholder="incremental search"
+          spellcheck="false"
+          autocomplete="off"
+          :value="controller.state.searchQuery"
+          @input="onSearchInput"
+        />
+        <span
+          v-if="controller.state.searchQuery"
+          class="shrink-0 tabular-nums text-ui-sm text-fg-dim"
+        >
+          {{ controller.state.itemCount }} matches
+        </span>
+      </div>
 
       <!-- The window clips, and its own height is what changes: the row slides
            from `0fr` to `1fr` so the listing below is pushed down by the same

@@ -284,7 +284,8 @@ src/renderer/src/lib/paneMenu.ts      the context menu's model
 Styles are referenced inline below: `styles/mark.css`, `hold.css`, `notice.css`,
 `flash.css`, `help.css`, `hide.css`, `osd.css`, `swap.css`, `tooltip.css`,
 `transfer.css`, `view.css`, `viewer.css`, `diff.css`, `columns.css`,
-`markdown.css`, `find-progress.css`, all under `src/renderer/src/`.
+`markdown.css`, `find-progress.css`, `pane-title.css`, all under
+`src/renderer/src/`.
 
 ## Gotchas
 
@@ -750,12 +751,43 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   mode hides, so the way out would vanish with it. It is a state as much as a
   switch (filled for on, outline for off), keeps the title's own color rather than
   the gold a mark takes, and reads `QUICK_CD_TOOLTIP`/`QUICK_CD_LEAVE_TOOLTIP` from
-  `shared/quickCd.ts`. Building the list stays the row menu's alone.
+  `shared/quickCd.ts`. Building the list stays the row menu's alone. The occupancy
+  chip and the view switch stand down while the mode is on — the meter would read
+  `state.path`, which the mode leaves where it was, and a bookmark has no picture
+  to draw a wall of — so the star is the title's one control besides the name.
+  `Alt+T` is refused there too (`FilePanel.toggleView`), or it would set a view
+  that only appears once the list is left.
+
+### The pane title's controls
+
+- **A control that arrives in or leaves the title grows rather than blinks.**
+  Everything whose presence follows the pane's mode — find's stop and exit, the
+  commit list's exit, the git chip, the occupancy chip, the view switch, the quick
+  cd star, the hide eye, and the pane's host chip on the title's other side — is a
+  `<Transition name="title-slot">` around the one element that is `v-if`'d, and
+  `styles/pane-title.css` animates its `width` from nothing to its own box — and
+  its side padding and hairline with it, because a `border-box` width of zero
+  still draws those — swallowing the space beside it so the chips it stood between
+  keep their own; the chips beside it are pushed along rather than switched places
+  with it. The title bar carries `interpolate-size: allow-keywords` — inherited,
+  and the only place in the app — which is what lets a chip sized by its content
+  (the git and occupancy chips) travel as readily as a 20px button. The swallowed
+  space has three shapes: the row's gap on the left (`title-slot`), the git
+  chip's own `-mx-1` which is already that gap (`title-slot-flush`), and the host
+  chip's own `mr-2` in the text group, where there is no gap at all
+  (`title-slot-leading`). The wall's magnifier keeps its own `max-width` grow
+  (`view.css`) because the view morph names it, and the hide eye keeps
+  `hide-badge` for a flash visit, which holds a moment before it leaves
+  (`styles/hide.css`). The title's *words* are not animated: a mode's name
+  replaces the path with the mode.
 
 ### Disk occupancy
 
 - **A pane's title bar shows how full its filesystem is, left of the hide icon.**
-  `fs:disk-usage` reads `statfs` for the pane's path (`DiskUsage`: `total`, `used`
+  It is drawn outside quick cd only: that list is not the folder the meter reads
+  (`state.path` stays where it was), so the chip would describe something the
+  user is not looking at. `fs:disk-usage` reads `statfs` for the pane's path
+  (`DiskUsage`: `total`, `used`
   as `df` counts it, `free` as what the user may still write), answered for the
   archive file itself inside an archive and by the relay's `syscall.Statfs` on a
   remote. The pane re-reads it on every navigation and refresh, token-guarded so
@@ -1995,10 +2027,12 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   dash on a 7.2px cell, so a sub-pixel glyph origin makes adjacent `_` fuse into one
   line or a dash fall between pixels and read as a space; snapping the advance to
   whole pixels keeps the count readable.
-- **The search bar grows its own clipping window open and shut** (`styles/search.css`),
-  animating height rather than sliding inside a fixed window, so the listing below is
-  pushed down and pulled back up with the bar instead of jumping when a row lands.
-  120ms, quick, because it answers a keystroke.
+- **The search bar appears at once rather than growing into place**
+  (`styles/search.css`). It answers a keystroke and the filter it applies is
+  already re-listing the rows, so a clip-window ride that pushed the listing along
+  under it only competed with what the user was typing; the bar is mounted with
+  the mode and the listing moves in that one frame. Its refusal pulse is the
+  field's only motion.
 - **The renderer has a CSP** in `src/renderer/index.html`. `img-src data:` and
   `media-src mc-media:` are what let a footer show a preview the renderer has no
   URL for.

@@ -684,6 +684,49 @@ and the window expands to cover the whole listing: the very blow-up the spacer
 avoids, since a row-spanning item adds to the scroll height without touching the
 grid's own height.
 
+## The pane title bar
+
+### A control that arrives or leaves the title grows in and out
+
+The pane title bar is a run of controls on either side of its name, and which of
+them are there follows what the pane is showing: the working tree's chip while
+there is a repository to report, the occupancy chip outside quick cd, the view
+switch wherever a listing is drawn, find's stop and exit and the commit list's
+exit only in their modes, the quick cd star where the mode can be entered, and the
+hide eye where the folder has a `.mchide` list. The pane's host chip is on the
+title's other side, inside its text group, and follows the same rule: it is the
+chip the modes that name themselves in place of a place take away. Their arrival
+is not a decoration — the mode changed and the title has to say so — but a
+control switched into a flex row moves every chip beside it in one frame, which
+reads as the row flickering rather than as one thing arriving.
+
+So each is a `<Transition name="title-slot">` around the element that is
+`v-if`'d, and `width` is the animation: the control grows out of no width into
+its own box, and the chips beside it are pushed along for as long as it grows —
+the same rule the wall's magnifier follows (`view.css`). Its own frame closes with
+it: a border-box width of zero still draws the padding and the side hairlines, so
+a chip with `px-1.5` and a border would shrink to a 14px empty pill instead of to
+nothing, and those are given up in the same transition. The title bar carries
+`interpolate-size: allow-keywords`, inherited by the controls and set nowhere
+else, because two of them (the git chip, the occupancy chip) are sized by their
+content rather than by a fixed box; the 20px buttons travel to their own width,
+those two to `auto`. While a control is closed it swallows the gap on its left,
+which makes it layout-neutral: the gap it would have cost the row is the one it
+took, so its two neighbours keep exactly one ordinary gap, and a last control —
+which has no gap on its right — needs nothing more. The closed state has three
+shapes, because the space a control occupies is not always the row's gap. The git
+chip already pays its gaps itself (`-mx-1`), so its closed width takes no further
+margin (`title-slot-flush`); the host chip stands in the text group, where there
+is no gap at all and the room after it is its own `mr-2`, so its closed state
+gives that margin up (`title-slot-leading`) and its growth includes it. The hide
+eye is the one control whose arrival can also mean something else — a flash visit
+in a folder that lists nothing — and that visit keeps `hide-badge`'s hold
+(`styles/hide.css`).
+
+The title's *words* are not part of this: find, quick cd and the commit list each
+name themselves in place of the path, which is a mode replacing another mode's
+title rather than a chip arriving.
+
 ## Quick cd
 
 A quick cd directory is a folder the user has bookmarked, and `Alt+C` puts the
@@ -737,6 +780,16 @@ mode on, an outline one for off — and it keeps the title's own color rather th
 the gold a mark takes, so nothing up there competes with a selection further down.
 Building the list stays the row menu's, which the button does not duplicate: putting
 a folder on the list is a decision about that folder, not a mode to switch.
+
+The rest of the title's tail stands down in this mode, because it would describe
+something the list is not. The occupancy chip meters `state.path`, which quick cd
+deliberately leaves where it was, so its reading is about the folder behind the
+bookmarks rather than the list in front of the user; the view switch has no wall
+to reach, a bookmark being a path with no picture. The mode refuses that switch
+outright — the title bar does not draw it and `Alt+T` does nothing there — so the
+key cannot set a view that would only land on screen once the list is left. Both
+controls leave and come back by growing, like every other control in the tail,
+and the star is the one thing the title still offers beside the mode's name.
 
 ## The hide mode (`.mchide`)
 

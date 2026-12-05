@@ -46,16 +46,15 @@
  * Alt+. switches the app-wide mode regardless, and in such a folder there is no
  * icon to change, so the icon is let in for a visit instead: it slides in from the
  * title bar's right edge showing the mode's new state and, a moment after the last
- * press, slides back out (see FilePanel's `hideFlash`). The arrival and the
- * departure are the two halves of a `Transition`, and only a visit animates: an
- * icon that is there for good appears and leaves at once, so walking through
- * folders never makes it flit about.
+ * press, slides back out (see FilePanel's `hideFlash`). Only a visit gets this
+ * hold: an icon that belongs in the title grows and leaves with the rest of the
+ * tail (`pane-title.css`), so it moves as the chips beside it do.
  *
  * Width is the animation, because the icon's arrival is what moves the chips
  * beside it; the negative margin swallows the title bar's `gap-2` while the icon
- * is still nothing wide, so they travel the icon's own width rather than jumping
- * a gap and then sliding. The width is the button's box, not the glyph's, so the
- * hover chip it wears while it visits is whole.
+ * is still nothing wide — it is the tail's last control, so there is no gap on
+ * its right to pay. The width is the button's box, not the glyph's, so the hover
+ * chip it wears while it visits is whole.
  */
 .hide-badge-enter-active {
   animation: hide-badge-in 180ms ease-out both;

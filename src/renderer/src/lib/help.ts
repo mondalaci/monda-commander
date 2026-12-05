@@ -377,7 +377,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
   titleHints.push(
     key(ctx.findActive ? [QUICK_CD_KEY] : ['click', QUICK_CD_KEY], 'quick cd')
   )
-  if (ctx.hasDisk) {
+  if (ctx.hasDisk && !ctx.quickCd) {
     titleHints.push(key(['click', MOUNT_MENU_KEY], 'mounted filesystems'))
   }
   if (ctx.hideListed && !asking) {
