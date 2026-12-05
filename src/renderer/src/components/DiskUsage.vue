@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount } from 'vue'
 import { formatSize } from '@renderer/lib/format'
 import DiskMeter from '@renderer/components/DiskMeter.vue'
 import type { DiskUsage } from '@shared/types'
-import type { MountMenuAnchor, MountMenuRequest } from '@renderer/lib/mountMenu'
+import { mountAnchorOf, type MountMenuRequest } from '@renderer/lib/mountMenu'
 
 const props = defineProps<{
   usage: DiskUsage | null
@@ -42,24 +42,13 @@ function cancelHover(): void {
 
 onBeforeUnmount(cancelHover)
 
-function anchorOf(element: HTMLElement): MountMenuAnchor {
-  const box = element.getBoundingClientRect()
-  return {
-    left: box.left,
-    top: box.top,
-    right: box.right,
-    bottom: box.bottom,
-    center: box.left + box.width / 2
-  }
-}
-
 /**
  * A click engages the menu: it takes the keyboard, and the arrows and Enter pick
  * with it. The pane's own pointer handling has already made the pane active.
  */
 function clickMounts(event: MouseEvent): void {
   cancelHover()
-  emit('mounts', { anchor: anchorOf(event.currentTarget as HTMLElement), focus: true })
+  emit('mounts', { anchor: mountAnchorOf(event.currentTarget as HTMLElement), focus: true })
 }
 
 /**
@@ -72,7 +61,7 @@ function hoverMounts(event: MouseEvent): void {
   const element = event.currentTarget as HTMLElement
   hoverTimer = window.setTimeout(() => {
     hoverTimer = null
-    emit('mounts', { anchor: anchorOf(element), focus: false })
+    emit('mounts', { anchor: mountAnchorOf(element), focus: false })
   }, HOVER_OPEN_MS)
 }
 </script>

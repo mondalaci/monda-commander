@@ -2,7 +2,7 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usedPercent } from '@renderer/lib/diskUsage'
 import DiskMeter from '@renderer/components/DiskMeter.vue'
-import type { MountMenuAnchor } from '@renderer/lib/mountMenu'
+import { MOUNT_MENU_KEY, type MountMenuAnchor } from '@renderer/lib/mountMenu'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import type { MountUsage } from '@shared/types'
 
@@ -292,9 +292,19 @@ defineExpose({ ownsKey, focusPanel })
       @keydown="onKey"
       @contextmenu.prevent
     >
-      <p class="shrink-0 border-b border-border px-3 pb-1.5 pt-1 text-ui-sm text-fg-dim">
-        Mounted filesystems
-      </p>
+      <!-- The title says what the panel is; the chip in its top-right corner says
+           how it was asked for, so the keyboard's own door is on the surface the
+           key opens. -->
+      <div
+        class="flex shrink-0 items-center justify-between gap-2 border-b border-border px-3 pb-1.5 pt-1"
+      >
+        <p class="text-ui-sm text-fg-dim">Mounted filesystems</p>
+        <kbd
+          class="rounded border border-border px-1 py-0.5 font-mono text-2xs leading-none text-fg-dim"
+        >
+          {{ MOUNT_MENU_KEY }}
+        </kbd>
+      </div>
 
       <p v-if="mounts === null && failure === null" class="px-3 py-2 text-ui-sm text-fg-dim">
         Reading the mounted filesystems…

@@ -794,8 +794,13 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   under the pointer, follows the pointer out (with a grace across the gap, since
   the pointer has to cross from the chip to the panel), and leaves the keyboard on
   the shell. Escape dismisses either, and a pick navigates the asking pane there
-  and makes it the active one. The row marked `current` is the mount the chip is
-  showing, and each row carries what it is and where it comes from (`ext4 ·
+  and makes it the active one. `Alt+M` is the click without a pointer: it drops the
+  active pane's menu from the chip's own box, engaged, and a second press puts it
+  away — the same toggle a click is — while a pane whose chip is not drawn has
+  nothing to drop. The panel's header writes the key in its top-right corner, so
+  the menu itself names the gesture that opened it. The row marked `current` is
+  the mount the chip is showing, and each row carries what it is and where it comes
+  from (`ext4 ·
   /dev/nvme0n1p2`) in the tile itself rather than in a hover text — a menu is read
   at a glance, and a tooltip would cover the rows below it. The rows are divided by
   the panel's own outline colour, so the list reads as one table rather than as a

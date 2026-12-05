@@ -27,3 +27,28 @@ export interface MountMenuRequest {
   anchor: MountMenuAnchor
   focus: boolean
 }
+
+/**
+ * The keyboard's half of a click on the occupancy chip: the menu drops from the
+ * active pane's chip, engaged, so the arrows and Enter pick. Spelled here, beside
+ * the anchor the menu hangs from, so the handler, the help card and the
+ * documentation cannot drift apart — as the quick cd and view keys are.
+ */
+export const MOUNT_MENU_KEY = 'Alt+M'
+
+/**
+ * A widget's box as the menu's anchor: the corner places the panel — its right
+ * edge under the chip's — and the centre is what the panel's point aims at. One
+ * reader for both doors, so a click on the chip and `Alt+M` hang the menu from
+ * the same box.
+ */
+export function mountAnchorOf(element: Element): MountMenuAnchor {
+  const box = element.getBoundingClientRect()
+  return {
+    left: box.left,
+    top: box.top,
+    right: box.right,
+    bottom: box.bottom,
+    center: box.left + box.width / 2
+  }
+}

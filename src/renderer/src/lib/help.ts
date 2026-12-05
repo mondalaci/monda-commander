@@ -6,6 +6,7 @@ import { QUICK_CD_KEY } from '@shared/quickCd'
 import { TRANSFER_PILLS_LABEL } from '@shared/transfer'
 import { VIEW_MODE_KEY } from '@shared/viewMode'
 import type { PreviewKind } from '@renderer/lib/preview'
+import { MOUNT_MENU_KEY } from '@renderer/lib/mountMenu'
 
 /**
  * The F1 help is not a manual. It annotates the surface that is on screen:
@@ -57,6 +58,8 @@ export interface HelpContext {
   searchActive: boolean
   hideListed: boolean
   hasGit: boolean
+  /** Whether the pane title carries the filesystem occupancy chip. */
+  hasDisk: boolean
   previewKind: PreviewKind | null
   /** Whether a display is up at all, even on a row that has nothing to show. */
   displayActive: boolean
@@ -373,6 +376,9 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
   titleHints.push(
     key(ctx.findActive ? [QUICK_CD_KEY] : ['click', QUICK_CD_KEY], 'quick cd')
   )
+  if (ctx.hasDisk) {
+    titleHints.push(key(['click', MOUNT_MENU_KEY], 'mounted filesystems'))
+  }
   if (ctx.hideListed && !asking) {
     titleHints.push(key(['click', HIDE_MODE_KEY], 'show hidden names'))
   }

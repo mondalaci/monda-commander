@@ -37,7 +37,7 @@ import {
 } from '@renderer/lib/pdf'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import type { PaneMenuRequest } from '@renderer/lib/paneMenu'
-import type { MountMenuRequest } from '@renderer/lib/mountMenu'
+import { mountAnchorOf, type MountMenuAnchor, type MountMenuRequest } from '@renderer/lib/mountMenu'
 import type { TileScaleMenuRequest } from '@renderer/lib/tileScaleMenu'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import {
@@ -4358,6 +4358,17 @@ function hostAnchor(): DOMRect | null {
   return hostChip.value?.getBoundingClientRect() ?? null
 }
 
+/**
+ * The occupancy chip's box, in client coordinates, which the app's filesystems
+ * menu opens under — the keyboard's way in (`Alt+M`), anchored exactly where a
+ * click on the chip would have put it. Null when the chip is not drawn, which is
+ * the pane's own answer that there is no filesystem reading to drop a menu from.
+ */
+function mountAnchor(): MountMenuAnchor | null {
+  const chip = sectionEl.value?.querySelector('[data-mount-anchor]')
+  return chip ? mountAnchorOf(chip) : null
+}
+
 function previewRect(): DOMRect | null {
   // In the wall a display is revealed out of the cursor's own *tile* — the
   // picture the user is looking at — rather than the footer's little box, which
@@ -5065,6 +5076,7 @@ function editorSave(): void {
 defineExpose({
   contentEl,
   hostAnchor,
+  mountAnchor,
   previewRect,
   previewBarRect,
   previewPosition,

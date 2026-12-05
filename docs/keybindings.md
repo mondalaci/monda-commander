@@ -275,6 +275,15 @@ them as `Ctrl+-`.
 `Alt+E` in the wall brings the listing back and opens the column
 editor, since the columns it builds are the listing's,
 
+`Alt+M` drops the mounted filesystems from the active pane's occupancy chip —
+every mount a user can browse, with the same bar and reading the chip carries, the
+mount the pane is on marked `current`, and what each is and where it comes from
+under its path; picking one moves that pane there. It is the keyboard's half of a
+click on the chip: the menu opens under it engaged, the arrows and `Home`/`End`
+move, `Enter` goes, and `Escape` (or `Alt+M` again) puts it away. It is claimed
+with the panes' own keys, so a real terminal keeps its `Alt+M`; a pane whose chip
+is not drawn — no filesystem reading for where it is — has nothing to drop,
+
 `Alt+C` puts the quick cd directories in the pane in place of its listing — a list
 of bookmarked folders, one path per row, with an incremental search opened with it
 so the folders can be filtered by typing. The pane title bar's star button is the

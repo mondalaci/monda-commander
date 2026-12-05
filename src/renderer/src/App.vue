@@ -636,6 +636,7 @@ const helpContext = computed(() => {
     // A commit is a local write, and the relay has no commit op: the chip — and
     // so the key the help offers — exists only on a pane this app can write.
     hasGit: pane.state.git !== null && pane.api.target.kind === 'local',
+    hasDisk: pane.state.disk !== null,
     previewKind: preview?.kind ?? null,
     displayActive: stageSide.value !== null,
     displayKind: stageTarget.value?.kind ?? null,
@@ -2774,6 +2775,23 @@ function closeMountMenu(returnFocus = true): void {
 }
 
 /**
+ * Ask for the filesystems menu from the keyboard — Alt+M. It is the chip's click
+ * without a pointer: anchored to the active pane's own chip, and engaged, so the
+ * arrows and Enter pick as they do after a click and a second Alt+M puts it away.
+ * A pane whose chip is not drawn has no filesystem reading to drop a menu from,
+ * so the key does nothing there; a full-screen display covers the title bar the
+ * chip lives in, and offers nothing to point at either.
+ */
+function requestMountMenu(): void {
+  if (stageFullscreen.value) return
+  const side = activeSide.value
+  const host = side === 'left' ? leftPanel : rightPanel
+  const anchor = host.value?.mountAnchor() ?? null
+  if (anchor === null) return
+  openMountMenu(side, { anchor, focus: true })
+}
+
+/**
  * A pick is a place: the asking pane goes there. The menu goes first, so the
  * pane's own wait is not drawn under it, and the pick makes that pane the active
  * one — a hover peek can open on the pane that is not under the keyboard.
@@ -3321,6 +3339,21 @@ function isPlainCtrl(event: KeyboardEvent): boolean {
 
 function isCtrlShift(event: KeyboardEvent): boolean {
   return event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey
+}
+
+/**
+ * Alt+M — the keyboard's half of a click on the occupancy chip. Spelled as a
+ * predicate so the menu's own key handling (a second press puts an engaged menu
+ * away) and the panes' gestures cannot disagree about it.
+ */
+function isMountMenuKey(event: KeyboardEvent): boolean {
+  return (
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.code === 'KeyM'
+  )
 }
 
 /**
@@ -3963,6 +3996,13 @@ function onKeydown(event: KeyboardEvent): void {
       closeMountMenu()
       return
     }
+    // Alt+M again is the chip clicked a second time: an engaged menu goes. A
+    // peeked one is not in the way — the gesture below engages it in place.
+    if (mountMenu.value.focused && isMountMenuKey(event)) {
+      consume(event)
+      closeMountMenu()
+      return
+    }
     if (mountMenu.value.focused) {
       if (!mountMenuRef.value?.ownsKey(event.target)) consume(event)
       return
@@ -4460,6 +4500,17 @@ function onKeydown(event: KeyboardEvent): void {
   if (isColumnEditToggle) {
     consume(event)
     activePane.value.toggleColumnEdit()
+    return
+  }
+
+  // Alt+M drops the mounted filesystems from the active pane's occupancy chip —
+  // the keyboard's half of a click on that chip, anchored to the chip's own box.
+  // It is the panes' own gesture, for the pane's own filesystem, and claimed down
+  // here so a real terminal keeps its Alt+M, exactly as it keeps the other Alt
+  // keys above.
+  if (isMountMenuKey(event)) {
+    consume(event)
+    requestMountMenu()
     return
   }
 
