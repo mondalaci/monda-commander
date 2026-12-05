@@ -5544,6 +5544,12 @@ function onPointerDown(event: MouseEvent): void {
   if (element?.closest('[data-search]')) return
 
   emit('pointer-down')
+  // The pane is the keyboard's, and its title bar is pointer chrome: a control up
+  // there must not keep the focus a press would give it, or `focusPanes()` — the
+  // press's own answer, run just above — is overridden a moment later by the
+  // button's default focus, and the button then wears a focus ring the first time an
+  // arrow key makes it `:focus-visible`.
+  if (element?.closest('[data-help="pane-title"]')) event.preventDefault()
   // The notice's own action is a button, not a row: a click run carried from the
   // cursor's entry must not fire on the press that asks the connection again. The
   // pane still takes the keyboard, so the focus model is the same as anywhere else
@@ -6301,7 +6307,7 @@ function onRenameBlur(): void {
         <button
           v-if="findMode && controller.state.find?.scanning"
           type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-50"
+          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover disabled:cursor-default disabled:opacity-50"
           :disabled="controller.state.find?.stopping"
           title="Stop the search (Escape)"
           aria-label="Stop the search"
@@ -6317,7 +6323,7 @@ function onRenameBlur(): void {
         <button
           v-if="findMode"
           type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
+          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
           title="Back to the listing (Escape)"
           aria-label="Close find results"
           @click.stop="controller.leaveFind()"
@@ -6339,7 +6345,7 @@ function onRenameBlur(): void {
         <button
           v-if="commitMode"
           type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
+          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
           title="Back to the listing (Escape)"
           aria-label="Close the commit list"
           @click.stop="controller.leaveCommit()"
@@ -6439,7 +6445,7 @@ function onRenameBlur(): void {
           >
             <button
               type="button"
-              class="flex h-full w-5 shrink-0 items-center justify-center transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+              class="flex h-full w-5 shrink-0 items-center justify-center transition-[background-color] hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
               :disabled="thumbAtMin"
               :title="THUMB_ZOOM_OUT_TOOLTIP"
               aria-label="Smaller tiles"
@@ -6463,7 +6469,7 @@ function onRenameBlur(): void {
             <button
               type="button"
               data-tile-scale-anchor
-              class="flex h-full shrink-0 items-center justify-center px-1.5 tabular-nums leading-none transition-colors hover:bg-hover"
+              class="flex h-full shrink-0 items-center justify-center px-1.5 tabular-nums leading-none transition-[background-color] hover:bg-hover"
               :title="thumbScaleMenuTitle"
               aria-label="Tile size"
               aria-haspopup="menu"
@@ -6475,7 +6481,7 @@ function onRenameBlur(): void {
             </button>
             <button
               type="button"
-              class="flex h-full w-5 shrink-0 items-center justify-center transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+              class="flex h-full w-5 shrink-0 items-center justify-center transition-[background-color] hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
               :disabled="thumbAtMax"
               :title="THUMB_ZOOM_IN_TOOLTIP"
               aria-label="Larger tiles"
@@ -6516,7 +6522,7 @@ function onRenameBlur(): void {
         <button
           v-if="!commitMode"
           type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
+          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
           :title="VIEW_MODE_TOOLTIP"
           aria-label="View mode"
           @click.stop="toggleView()"
@@ -6543,7 +6549,7 @@ function onRenameBlur(): void {
         <button
           v-if="!findMode && !commitMode"
           type="button"
-          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
+          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
           :class="quickCdMode ? 'text-fg-bright' : 'text-fg-dim hover:text-fg'"
           :title="quickCdMode ? QUICK_CD_LEAVE_TOOLTIP : QUICK_CD_TOOLTIP"
           aria-label="Quick cd"
@@ -6583,7 +6589,7 @@ function onRenameBlur(): void {
           <button
             v-if="(hideListed || hideFlash) && !quickCdMode && !commitMode && !findMode"
             type="button"
-            class="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded transition-colors hover:bg-hover"
+            class="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded transition-[background-color] hover:bg-hover"
             :class="[
               hideMode && active ? 'text-fg-bright' : 'text-fg-dim hover:text-fg',
               hideFlash && !hideListed ? 'hide-badge-flash' : ''

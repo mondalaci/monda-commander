@@ -544,7 +544,10 @@ sizes a snapshot `width: 100%; height: auto`, which would shrink it vertically a
 box narrowed. The chip is named for the same flight (`view-usage`) and so slides
 from where it stood to where the opened box leaves it; the box's own transition
 pushes it the same way on the doors that are not a mode switch (quick cd, the commit
-list).
+list). The title bar's controls transition their *background* only, never their
+colour: that colour is the pane's own — the whole bar takes it when the pane becomes
+the active one — and a tab switch must not fade the magnifier's border or the view
+switch's drawing from one pane's colour to the other's.
 
 The flight is also why the panes hold their expensive work back while it runs
 (`morphing` in `lib/viewTransition.ts`). The content is not on screen for those

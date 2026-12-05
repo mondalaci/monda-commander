@@ -606,9 +606,11 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   flight otherwise, where the box is named (`view-magnifier`, only the active pane's)
   and faded in with it, its snapshots pinned to the box's height (`height: 100%`, or
   the browser's `height: auto` would shrink the group vertically as it narrowed), and
-  the chip named too (`view-usage`) so it slides instead of jumping. A view morph
-  is deliberately *not* used for the zoom, a snapshot being exactly what would freeze
-  them. A tile's
+  the chip named too (`view-usage`) so it slides instead of jumping. The title bar's
+  controls transition their background only (`transition-[background-color]`), never
+  their colour: that is the pane's own, and a tab switch must not fade the magnifier's
+  outline or the view switch's drawing. A view morph is deliberately *not* used for
+  the zoom, a snapshot being exactly what would freeze them. A tile's
   picture is read from main as a *tile* (`fs:thumbnail` decodes and shrinks with
   `nativeImage`; a clip is one ffmpeg frame), never as the whole file — the
   status-bar preview handing a ≤16 MiB file over whole would be ruinous sixty
@@ -1880,7 +1882,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   pulses the field red (`styles/search.css`), so the listing never blanks out.
 - **Focus model:** the command line holds focus whenever the terminal does not, so
   `focusPanes()` focuses the command line. The search box and the terminal are the
-  other two targets.
+  other two targets. A press anywhere in the pane's own title bar `preventDefault`s
+  too: that bar is pointer chrome, and without it the button a press landed on takes
+  the focus back a moment after `focusPanes()` gave it away — then wears the focus
+  ring the first time an arrow key makes it `:focus-visible`.
 
 ### Styling
 
