@@ -734,7 +734,9 @@ in the pane title bar is the mode's state — one eye, its slash drawing itself
 across while the mode is on and retracting while it is off (`styles/hide.css`),
 each state with its own tooltip naming the file and the key — and it appears
 wherever a folder has a list, so turning the mode off leaves a place to see and
-undo that. Where a folder has no list there is nothing to hang the
+undo that, and it is a button as well as a state — clicking it toggles the same
+app-wide mode Alt+. does, the way the star beside it toggles quick cd. Where a
+folder has no list there is nothing to hang the
 icon on, and Alt+. would switch the app-wide mode in silence — so a toggle lets
 the icon in for a visit there instead: it slides in from the title bar's right
 edge showing the mode's new state, stays a moment after the *last* press (each

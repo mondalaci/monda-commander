@@ -52,7 +52,8 @@
  * Width is the animation, because the icon's arrival is what moves the chips
  * beside it; the negative margin swallows the title bar's `gap-2` while the icon
  * is still nothing wide, so they travel the icon's own width rather than jumping
- * a gap and then sliding.
+ * a gap and then sliding. The width is the button's box, not the glyph's, so the
+ * hover chip it wears while it visits is whole.
  */
 .hide-badge-enter-active {
   animation: hide-badge-in 180ms ease-out both;
@@ -69,7 +70,7 @@
     opacity: 0;
   }
   to {
-    width: 0.875rem;
+    width: 1.25rem;
     margin-left: 0;
     opacity: 1;
   }
@@ -77,7 +78,7 @@
 
 @keyframes hide-badge-out {
   from {
-    width: 0.875rem;
+    width: 1.25rem;
     margin-left: 0;
     opacity: 1;
   }

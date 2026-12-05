@@ -57,7 +57,7 @@ import ColumnAddButton from '@renderer/components/ColumnAddButton.vue'
 import ColumnDropMarker from '@renderer/components/ColumnDropMarker.vue'
 import HoldRing from '@renderer/components/HoldRing.vue'
 import PlaybackOsd from '@renderer/components/PlaybackOsd.vue'
-import { hideMode, hideToggleTick } from '@renderer/composables/useHideMode'
+import { hideMode, hideToggleTick, toggleHideMode } from '@renderer/composables/useHideMode'
 import { pdfView, setPdfFit, setPdfZoom } from '@renderer/composables/usePdfView'
 import { archiveDisplay } from '@shared/archive'
 import { readableLocation, relativeLocation } from '@shared/find'
@@ -6286,22 +6286,27 @@ function onRenameBlur(): void {
              and back out (`styles/hide.css`) rather than the icon swapping glyphs
              — and it is the title's own color rather than the gold the marks and
              the cursor take, so nothing here competes with a selection further
-             down. A folder with no list draws no icon at all; the toggle still
-             happens app-wide, so the icon is let in for a moment there instead
+             down. It is the gesture's pointer door too, as the star beside it is
+             quick cd's: clicking it toggles the same app-wide mode Alt+. does. A
+             folder with no list draws no icon at all; the toggle still happens
+             app-wide, so the icon is let in for a moment there instead
              (`hideFlash`). -->
         <Transition
           :name="hideFlash || hideFlashLeaving ? 'hide-badge' : 'hide-badge-instant'"
           @after-leave="hideFlashLeaving = false"
         >
-          <span
+          <button
             v-if="(hideListed || hideFlash) && !quickCdMode && !commitMode && !findMode"
-            class="flex min-w-0 shrink-0 items-center overflow-hidden"
+            type="button"
+            class="flex h-5 w-5 shrink-0 items-center justify-center overflow-hidden rounded transition-colors hover:bg-hover"
             :class="[
-              hideMode && active ? 'text-fg-bright' : 'text-fg-dim',
+              hideMode && active ? 'text-fg-bright' : 'text-fg-dim hover:text-fg',
               hideFlash && !hideListed ? 'hide-badge-flash' : ''
             ]"
             :title="hideMode ? HIDE_MODE_TOOLTIP : HIDE_MODE_OFF_TOOLTIP"
-            aria-hidden="true"
+            aria-label="Hide mode"
+            :aria-pressed="hideMode"
+            @click.stop="toggleHideMode()"
           >
             <svg
               viewBox="0 0 24 24"
@@ -6328,7 +6333,7 @@ function onRenameBlur(): void {
                 y2="23"
               />
             </svg>
-          </span>
+          </button>
         </Transition>
       </div>
 

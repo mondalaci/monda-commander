@@ -374,7 +374,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
     key(ctx.findActive ? [QUICK_CD_KEY] : ['click', QUICK_CD_KEY], 'quick cd')
   )
   if (ctx.hideListed && !asking) {
-    titleHints.push(key([HIDE_MODE_KEY], 'show hidden names'))
+    titleHints.push(key(['click', HIDE_MODE_KEY], 'show hidden names'))
   }
 
   entries.push({
