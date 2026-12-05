@@ -209,29 +209,42 @@ const now = ref(Date.now())
 let ticker: number | null = null
 
 /**
- * The pace over the last few seconds, and the samples it is read from. A lifetime
+ * The pace the estimate is drawn from, and the samples it is read from. A lifetime
  * average is steady but stale: after a slow folder and a fast file it still
- * describes the start, and a clock drawn from it would just trace the byte bar. A
- * short window answers "at the speed it is going now", which is what a
- * remaining time is about; the average is the fallback for the first moments,
- * when the window is not yet wide enough to mean anything.
+ * describes the start. A short recent window answers "at the speed it is going
+ * now", but it jitters with every folder of small files, so the window grows with
+ * the job — five seconds at the start, then a third of the elapsed time, up to a
+ * minute. That is the compromise between an estimate that reacts to a real
+ * slowdown and one that does not chase every change of workload.
  */
-const RATE_WINDOW_MS = 8000
-const RATE_MIN_SPAN_MS = 1500
+const RATE_MIN_WINDOW_MS = 5_000
+const RATE_MAX_WINDOW_MS = 60_000
+const RATE_MIN_SPAN_MS = 1_500
 const recentRate = ref<number | null>(null)
 let samples: { at: number; copied: number }[] = []
+/** When the first byte went through, so the window does not count the weighing. */
+const copyStartedAt = ref<number | null>(null)
 
 function sampleRate(): void {
   const at = Date.now()
   const copied = props.task.copied
+  if (copied > 0 && copyStartedAt.value === null) {
+    // The weighing's idle samples are not part of the copy's pace.
+    copyStartedAt.value = at
+    samples = [{ at, copied }]
+  }
   const last = samples[samples.length - 1]
   if (!last || last.copied !== copied || at - last.at >= 1000) {
     samples.push({ at, copied })
   }
-  const cutoff = at - RATE_WINDOW_MS
+  // Keep a minute of history: the window is a view onto it, not its length.
+  const cutoff = at - RATE_MAX_WINDOW_MS
   while (samples.length > 2 && (samples[0]?.at ?? at) < cutoff) samples.shift()
 
-  const first = samples[0]
+  const elapsed = copyStartedAt.value === null ? 0 : at - copyStartedAt.value
+  const windowMs = Math.min(RATE_MAX_WINDOW_MS, Math.max(RATE_MIN_WINDOW_MS, elapsed / 3))
+  const from = at - windowMs
+  const first = samples.find((sample) => sample.at >= from) ?? samples[0]
   const newest = samples[samples.length - 1]
   if (!first || !newest || newest.at - first.at < RATE_MIN_SPAN_MS) {
     recentRate.value = null
@@ -329,9 +342,16 @@ const elapsedSeconds = computed(() => {
   return Math.max(0, (end - props.task.startedAt) / 1000)
 })
 
+/** How long the copying itself has run, leaving the weighing out of the average. */
+const copyElapsedSeconds = computed(() => {
+  const start = copyStartedAt.value ?? props.task.startedAt
+  const end = props.task.finishedAt ?? now.value
+  return Math.max(0, (end - start) / 1000)
+})
+
 /** The pace over the whole job, and the fallback while the window fills. */
 const averageRate = computed(() => {
-  const seconds = elapsedSeconds.value
+  const seconds = copyElapsedSeconds.value
   if (seconds < 0.5 || props.task.copied <= 0) return null
   return props.task.copied / seconds
 })
@@ -346,9 +366,20 @@ const etaSeconds = computed(() => {
   return Math.max(0, (task.total - task.copied) / bytesPerSecond.value)
 })
 
+/**
+ * The remaining time as a stable reading. An estimate carries second-level noise
+ * that means nothing, so the displayed value is quantized: 5 s steps under a
+ * minute, 15 s under ten, a whole minute above. The ETA then changes only when the
+ * job really has, instead of chasing every progress report.
+ */
+function formatEta(seconds: number): string {
+  const step = seconds >= 600 ? 60 : seconds >= 60 ? 15 : 5
+  return formatDuration(Math.max(step, Math.round(seconds / step) * step))
+}
+
 /** How long is left, folded into the Total bar beside its percentage. */
 const timeRemaining = computed(() =>
-  etaSeconds.value === null ? '' : formatDuration(etaSeconds.value)
+  etaSeconds.value === null ? '' : formatEta(etaSeconds.value)
 )
 
 /**

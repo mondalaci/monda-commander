@@ -1219,13 +1219,17 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   under its percent, **labelled** (`ETA 0:43`, not a bare number or a percentage:
   a share of an estimate says little, and an unlabelled duration is not
   self-evident), and below the bar one line carries the other two readings
-  (`Elapsed 0:12 · 4.2 MB/s`). The speed is a short window of the last few seconds
-  (`RATE_WINDOW_MS`, samples on every report and tick), not the lifetime average:
-  that is what "the pace it is going now" means, and a lifetime average would
-  simply trace the byte bar. The average is the fallback until the window is wide
-  enough (`RATE_MIN_SPAN_MS`) to mean anything. The tick is what keeps the clock
-  moving between progress reports, which arrive only when main has something new
-  to say.
+  (`Elapsed 0:12 · 4.2 MB/s`). The speed is read from a window that grows with the
+  job — five seconds at the start, then a third of the copy's elapsed time, capped
+  at a minute (`RATE_MIN_WINDOW_MS`/`RATE_MAX_WINDOW_MS`) — because a fixed short
+  window never settles on a tree of mixed files while a lifetime average would stop
+  noticing a real slowdown. The window starts at the first byte, so the weighing
+  does not dilute it, and the copy-only lifetime average is the fallback until the
+  window spans `RATE_MIN_SPAN_MS`. The ETA is then **quantized for reading**
+  (`formatEta`): 5 s steps under a minute, 15 s under ten, a whole minute above, so
+  second-level noise never shows as a jumping number. The tick is what keeps the
+  clock moving between progress reports, which arrive only when main has something
+  new to say.
 - **`Background` parks the dialog as a pill beside the window buttons**, and so
   does `Ctrl+B` (`TRANSFER_BACKGROUND_KEY`, `shared/transfer.ts` — the key is
   spelled once and shown as a chip on the button). `Escape` is the close of every

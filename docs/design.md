@@ -1464,13 +1464,16 @@ readings inside the total still show the real bytes.
 
 **The dialog is the job's clock too.** The estimate is a reading of the Total row,
 not a bar of its own: the time left sits under its percentage, and below the bar one
-line carries the other two readings (`Elapsed 0:12 · 4.2 MB/s`). The speed is a
-short window of the last few seconds rather than the lifetime average — that is
-what "the pace it is going now" means, and a lifetime average would make the clock
-trace the `Total` bar exactly. The average is the fallback until the window is wide
-enough to mean anything; the half-second tick in `TransferDialog` is what keeps the
-clock moving between progress reports, and `TransferTask.startedAt`/`finishedAt` is
-the span it reads.
+line carries the other two readings (`Elapsed 0:12 · 4.2 MB/s`). The rate is read
+over a window that grows with the job — five seconds at the start, then a third of
+the copy's elapsed time, capped at a minute — because a fixed short window never
+settles on a tree of mixed files while a lifetime average stops noticing a real
+slowdown. The window opens at the first byte, so the weighing does not dilute it, and
+the copy-only average is the fallback until the window spans 1.5 s. The displayed ETA
+is quantized (5 s steps under a minute, 15 s under ten, a whole minute above), so the
+second-level noise of an estimate is not shown as a jumping number; the half-second
+tick keeps the clock moving between progress reports, and
+`TransferTask.startedAt`/`finishedAt` is the span it reads.
 
 **A name collision is a question, not a failure.** The app never clobbered
 silently, and still does not — but where it once reported `EEXIST` into the pane's
