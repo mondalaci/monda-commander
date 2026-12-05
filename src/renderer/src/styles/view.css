@@ -221,12 +221,16 @@ html.view-switching .pane-view-icon > :nth-child(4) {
      that meets the view switch: as the box opens the three segments come out of that
      edge, and as it closes they go back into it. */
   max-width: 0;
+  opacity: 0;
   overflow: hidden;
-  transition: max-width 180ms cubic-bezier(0.22, 0.7, 0.24, 1);
+  transition:
+    max-width 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
+    opacity 180ms cubic-bezier(0.22, 0.7, 0.24, 1);
 }
 
 .view-tools-open {
   max-width: 10rem;
+  opacity: 1;
 }
 
 /*
@@ -255,11 +259,8 @@ html.view-switching .view-tools {
      in that dimension only. A snapshot is sized `width: 100%; height: auto` by the
      browser, which keeps its aspect: the group would shrink *vertically* as the box
      narrowed, then grow back up as it opened. Filling the box's height keeps the
-     segments exactly their own height the whole way.
-     The box's growth is the reveal, so the ink is simply there: a fade on top of it
-     would have the group opening half-transparent. */
+     segments exactly their own height the whole way. */
   height: 100%;
-  animation: none;
 }
 
 /*

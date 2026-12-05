@@ -604,9 +604,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   buttons are `inert` while closed, so the occupancy chip beside it is pushed along —
   by that box's own transition on the quick cd and commit doors, and by the mode's
   flight otherwise, where the box is named (`view-magnifier`, only the active pane's)
-  with its snapshots pinned to the box's height (`height: 100%`, or the browser's
-  `height: auto` would shrink the group vertically as it narrowed) and left unfaded,
-  and the chip named too (`view-usage`) so it slides instead of jumping. A view morph
+  and faded in with it, its snapshots pinned to the box's height (`height: 100%`, or
+  the browser's `height: auto` would shrink the group vertically as it narrowed), and
+  the chip named too (`view-usage`) so it slides instead of jumping. A view morph
   is deliberately *not* used for the zoom, a snapshot being exactly what would freeze
   them. A tile's
   picture is read from main as a *tile* (`fs:thumbnail` decodes and shrinks with
