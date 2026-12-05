@@ -5,11 +5,11 @@ import type { DirEntry, EntryKind } from '@shared/types'
 
 /**
  * One entry of a directory, read the way every listing in the app reads it: a
- * symlink follows its target for the kind, the size, the mode and the owner — the
- * row shows the file the link leads to — while the link itself stays marked. It
- * is here rather than in the listing handler because the Find file walk reads
- * entries too, and a second reader with a different idea of a symlink would make
- * a found row mean something else.
+ * symlink follows its target for the kind, the size, the mode, the owner and the
+ * timestamps — the row shows the file the link leads to — while the link itself
+ * stays marked. It is here rather than in the listing handler because the Find
+ * file walk reads entries too, and a second reader with a different idea of a
+ * symlink would make a found row mean something else.
  */
 export function kindFromStats(stats: Stats): EntryKind {
   if (stats.isDirectory()) return 'directory'
@@ -51,6 +51,9 @@ export async function readEntry(dir: string, name: string): Promise<DirEntry> {
     symlinkTarget,
     size: stats.size,
     mtimeMs: stats.mtimeMs,
+    atimeMs: stats.atimeMs,
+    ctimeMs: stats.ctimeMs,
+    links: stats.nlink,
     mode: stats.mode,
     // A symlink is followed above, exactly as its size and mode are, so the two
     // names are the target's — the file the row really shows.

@@ -626,10 +626,13 @@ const COLUMN_LABELS: Record<SortKey, string> = {
   name: 'Name',
   size: 'Size',
   modified: 'Modified',
+  accessed: 'Accessed',
+  changed: 'Changed',
   mode: 'Mode',
   modeNumeric: 'Mode (num)',
   owner: 'User',
-  group: 'Group'
+  group: 'Group',
+  links: 'Links'
 }
 
 /**
@@ -668,9 +671,9 @@ const canAddColumn = computed(() =>
 /**
  * How a column's header is laid out: the name takes the room left over and its
  * text leads, while the metadata columns keep their measured widths and align
- * their text, matching the cells below them. The owner and the group are names
- * rather than numbers, so they lead like the name does — inside a width of their
- * own, since they are still one narrow column and not the room-left-over one.
+ * their text, matching the cells below them. The owner and the group are names,
+ * so they lead like the name does, inside a width of their own; the numbers, the
+ * times and the modes run up against their column's right edge.
  */
 function headerClass(key: SortKey): string {
   switch (key) {
@@ -679,10 +682,14 @@ function headerClass(key: SortKey): string {
     case 'size':
       return 'w-16 shrink-0 justify-end gap-1'
     case 'modified':
+    case 'accessed':
+    case 'changed':
       return 'w-24 shrink-0 justify-end gap-1'
     case 'owner':
     case 'group':
       return 'w-24 shrink-0 justify-start gap-1'
+    case 'links':
+      return 'w-12 shrink-0 justify-end gap-1'
     default:
       return 'w-20 shrink-0 justify-end gap-1'
   }
@@ -1116,21 +1123,29 @@ function onColumnTypeChange(index: number, event: Event): void {
 }
 
 /**
- * How the mode column's own cell is laid out, matching the header above it so the
- * columns line up whichever of them are shown. It is set in the mono font, which
- * is what keeps the permission groups over one another. The owner and group
- * columns have a shape of their own (names, not digits), drawn where they are.
+ * How a column's own cell is laid out, matching the header above it so the
+ * columns line up whichever of them are shown. The mode columns are in the mono
+ * face — the permission groups stand over one another — and the link count runs
+ * up against its column's right edge. The owner and group columns have a shape of
+ * their own, drawn where they are, and the times do too.
  */
-function cellClass(): string {
-  return 'w-20 shrink-0 text-right font-mono text-fg'
+function cellClass(key: SortKey): string {
+  switch (key) {
+    case 'links':
+      return 'w-12 shrink-0 text-right tabular-nums text-fg'
+    default:
+      return 'w-20 shrink-0 text-right font-mono text-fg'
+  }
 }
 
 /**
  * The text a column gives a row. The mode columns are the permission bits, drawn
  * symbolically or in octal depending on which of the two this is; the owner and
  * group columns are the names the entry's ids were resolved to, blank inside an
- * archive where nothing names them. The ".." row carries none of it — it names the
- * folder above rather than an entry in this one — so it reads blank.
+ * archive where nothing names them; the link count is the entry's own answer,
+ * blank where the source keeps none. The times, the size and the name are drawn
+ * by spans of their own. The ".." row carries none of it — it names the folder
+ * above rather than an entry in this one — so it reads blank.
  */
 function cellText(entry: PaneEntry, key: SortKey): string {
   if (entry.isParent || entry.absent) return ''
@@ -1141,8 +1156,44 @@ function cellText(entry: PaneEntry, key: SortKey): string {
       return entry.group ?? ''
     case 'modeNumeric':
       return formatModeNumeric(entry.mode)
-    default:
+    case 'mode':
       return formatMode(entry.mode)
+    case 'links':
+      return entry.links == null ? '' : String(entry.links)
+    default:
+      return ''
+  }
+}
+
+/**
+ * A time column's text: how long ago, as the modified column has always drawn it,
+ * and blank where the source keeps no such time — an archive's access or change
+ * time, a bookmark's. The ".." row carries none.
+ */
+function dateText(entry: PaneEntry, key: SortKey): string {
+  if (entry.isParent || entry.absent) return ''
+  const ms = timeOf(entry, key)
+  return ms == null ? '' : formatRelativeDate(ms)
+}
+
+/** The exact instant behind a time column's relative date. */
+function dateTitle(entry: PaneEntry, key: SortKey): string | undefined {
+  if (entry.isParent || entry.absent) return undefined
+  const ms = timeOf(entry, key)
+  return ms == null ? undefined : formatExactDate(ms)
+}
+
+/** The millisecond timestamp a time column draws, or null for any other column. */
+function timeOf(entry: PaneEntry, key: SortKey): number | null {
+  switch (key) {
+    case 'modified':
+      return entry.mtimeMs
+    case 'accessed':
+      return entry.atimeMs
+    case 'changed':
+      return entry.ctimeMs
+    default:
+      return null
   }
 }
 
@@ -7217,11 +7268,11 @@ function onRenameBlur(): void {
               {{ sizeText(row.entry) }}
             </span>
             <span
-              v-else-if="col === 'modified'"
+              v-else-if="col === 'modified' || col === 'accessed' || col === 'changed'"
               class="w-24 shrink-0 text-right tabular-nums text-fg"
-              :title="row.entry.isParent || row.entry.absent ? undefined : formatExactDate(row.entry.mtimeMs)"
+              :title="dateTitle(row.entry, col)"
             >
-              {{ row.entry.isParent || row.entry.absent ? '' : formatRelativeDate(row.entry.mtimeMs) }}
+              {{ dateText(row.entry, col) }}
             </span>
 
             <!-- The owner and the group are names, so they lead in their column
@@ -7236,10 +7287,9 @@ function onRenameBlur(): void {
               {{ cellText(row.entry, col) }}
             </span>
 
-            <!-- The mode columns, the headers left that are not the name, size,
-                 date or an owner. The ".." row carries none of it and stays
-                 blank. -->
-            <span v-else :class="cellClass()">
+            <!-- The rest of the columns: the mode bits and the link count. The
+                 ".." row carries none of it and stays blank. -->
+            <span v-else :class="cellClass(col)">
               {{ cellText(row.entry, col) }}
             </span>
           </template>

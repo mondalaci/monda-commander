@@ -34,9 +34,16 @@ type DirEntry struct {
 	SymlinkTarget *string `json:"symlinkTarget"`
 	Size          int64   `json:"size"`
 	MtimeMs       float64 `json:"mtimeMs"`
-	Mode          uint32  `json:"mode"`
-	Owner         string  `json:"owner"`
-	Group         string  `json:"group"`
+	// The entry's access and change times, and its link count — the numbers
+	// `ls -lu`, `ls -lc` and `ls -li` show beside the size and the modification
+	// time. The row's columns read them; a zero means the platform's stat was not
+	// read here, which the app draws as blank.
+	AtimeMs float64 `json:"atimeMs"`
+	CtimeMs float64 `json:"ctimeMs"`
+	Links   uint64  `json:"links"`
+	Mode    uint32  `json:"mode"`
+	Owner   string  `json:"owner"`
+	Group   string  `json:"group"`
 }
 
 type DirListing struct {
@@ -244,6 +251,7 @@ func readEntry(dir, name string) (DirEntry, error) {
 		}
 	}
 	owner, group := identityOf(targetInfo)
+	atimeMs, ctimeMs, links := statExtra(targetInfo)
 	return DirEntry{
 		Name:          name,
 		Path:          full,
@@ -252,6 +260,9 @@ func readEntry(dir, name string) (DirEntry, error) {
 		SymlinkTarget: symlinkTarget,
 		Size:          targetInfo.Size(),
 		MtimeMs:       float64(targetInfo.ModTime().UnixNano()) / 1e6,
+		AtimeMs:       atimeMs,
+		CtimeMs:       ctimeMs,
+		Links:         links,
 		Mode:          rawMode(targetInfo),
 		// The target's, as the size and the mode above are: a row shows the file
 		// the link leads to.

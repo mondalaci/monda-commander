@@ -17,6 +17,17 @@ export interface DirEntry {
   symlinkTarget: string | null
   size: number
   mtimeMs: number
+  /**
+   * When the entry was last read and when its inode last changed, in
+   * milliseconds — the two timestamps `ls -lu` and `ls -lc` show beside the
+   * modified one. Null where the source keeps none: an archive's entries are not
+   * files of any filesystem, and a quick cd bookmark is a path rather than an
+   * entry.
+   */
+  atimeMs: number | null
+  ctimeMs: number | null
+  /** Hard links to the entry; null where the source keeps no count. */
+  links: number | null
   mode: number
   /**
    * The names the entry's uid and gid are spelled with, for the status bar. Null

@@ -467,6 +467,11 @@ export async function listArchive(
     symlinkTarget: child.symlinkTarget,
     size: child.size,
     mtimeMs: child.mtimeMs,
+    // 7z reports a modification time and nothing else: no access or change time,
+    // no link count. An archive is not a filesystem.
+    atimeMs: null,
+    ctimeMs: null,
+    links: null,
     mode: child.isDir ? 0o040755 : child.symlinkTarget !== null ? 0o120777 : 0o100644,
     // An archive's entries are not files of any filesystem, so an owner is not
     // something the archive can say — the same reason there is no real mode.

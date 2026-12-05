@@ -129,26 +129,46 @@ export interface CommitState {
  * is ordered by. A column that is not the sort still shows, and a column that is
  * the sort still shows its own value — sorting and showing are the same list of
  * questions a listing already answers.
+ *
+ * The set is the one an orthodox file manager offers: the name, the size, the
+ * three times a listing is read for (`modified`, `accessed` and `changed`), the
+ * mode drawn two ways, the owner and the group, and the link count `stat`
+ * answers.
  */
-export type SortKey = 'name' | 'size' | 'modified' | 'mode' | 'modeNumeric' | 'owner' | 'group'
+export type SortKey =
+  | 'name'
+  | 'size'
+  | 'modified'
+  | 'accessed'
+  | 'changed'
+  | 'mode'
+  | 'modeNumeric'
+  | 'owner'
+  | 'group'
+  | 'links'
 
 /**
  * Every column a pane can show, in the order the column editor's pickers offer
- * them. `columnOrder` is a subset of this, one entry per shown column. The two
- * mode columns are the same bits drawn two ways — symbolic (`rw-r--r--`) and
- * numeric (`644`) — so a pane can show one, the other, or both; the owner and the
- * group are two columns rather than one `user:group`, since which of the two a
- * listing is read for is the question being asked (who wrote it, or what a group
- * of people shares).
+ * them: the name first, then the size and the times, then the permissions and
+ * identities, and the raw link count last.
+ * `columnOrder` is a subset of this, one entry per shown column. The two mode
+ * columns are the same bits drawn two ways — symbolic (`rw-r--r--`) and numeric
+ * (`644`) — so a pane can show one, the other, or both; the owner and the group
+ * are two columns rather than one `user:group`, since which of the two a listing
+ * is read for is the question being asked (who wrote it, or what a group of
+ * people shares).
  */
 export const COLUMN_TYPES: readonly SortKey[] = [
   'name',
   'size',
   'modified',
+  'accessed',
+  'changed',
   'mode',
   'modeNumeric',
   'owner',
-  'group'
+  'group',
+  'links'
 ]
 
 /** Whether the chosen column runs smallest-to-largest or the other way. */
@@ -568,6 +588,11 @@ const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'bas
  * collator, so `alice` comes before `bob` rather than wherever their ids happen to
  * fall. A row with no name to offer — an entry inside an archive — orders as the
  * empty string and collects at the top, as its column draws it.
+ *
+ * The times and the numbers — the access and change times, the link count — sort
+ * as numbers. A row the source cannot answer for (an archive's access time, a
+ * bookmark's link count) sorts as zero, which is what its column draws as
+ * nothing: the oldest instant, the smallest count.
  */
 function compareByKey(a: DirEntry, b: DirEntry, key: SortKey, sizes: Map<string, number>): number {
   switch (key) {
@@ -575,6 +600,10 @@ function compareByKey(a: DirEntry, b: DirEntry, key: SortKey, sizes: Map<string,
       return sizeFor(a, sizes) - sizeFor(b, sizes)
     case 'modified':
       return a.mtimeMs - b.mtimeMs
+    case 'accessed':
+      return (a.atimeMs ?? 0) - (b.atimeMs ?? 0)
+    case 'changed':
+      return (a.ctimeMs ?? 0) - (b.ctimeMs ?? 0)
     case 'owner':
       return collator.compare(a.owner ?? '', b.owner ?? '')
     case 'group':
@@ -582,6 +611,8 @@ function compareByKey(a: DirEntry, b: DirEntry, key: SortKey, sizes: Map<string,
     case 'mode':
     case 'modeNumeric':
       return a.mode - b.mode
+    case 'links':
+      return (a.links ?? 0) - (b.links ?? 0)
     default:
       return collator.compare(a.name, b.name)
   }
@@ -653,6 +684,9 @@ function toRows(
     symlinkTarget: null,
     size: 0,
     mtimeMs: 0,
+    atimeMs: null,
+    ctimeMs: null,
+    links: null,
     mode: 0,
     owner: null,
     group: null,
@@ -1953,6 +1987,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       symlinkTarget: null,
       size: 0,
       mtimeMs: 0,
+      atimeMs: null,
+      ctimeMs: null,
+      links: null,
       mode: 0,
       owner: null,
       group: null
@@ -2308,6 +2345,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       symlinkTarget: null,
       size: 0,
       mtimeMs: 0,
+      atimeMs: null,
+      ctimeMs: null,
+      links: null,
       mode: 0,
       owner: null,
       group: null,
