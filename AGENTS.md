@@ -1139,8 +1139,12 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   `1 Measure` and `2 Copy` (the mode's own verb: Move, Extract, Compress, Delete) —
   the active one tinted in its phase's colour, orange for measuring and blue for
   writing, the other dimmed. The two are separate chips with a neutral arrow between
-  them, and each chip's border, fill and text transition (300 ms), so the highlight
-  fades across as the phase changes. The step is read
+  them, and one highlight pill hugs the active chip — measured from the chip itself,
+  so it resizes as it travels — sliding beneath the arrow from the measuring chip to
+  the writing one while its colour turns from the measuring orange to the copy blue
+  (its left, width and fill share a 400 ms ease-out transition), the chips' borders
+  and text brightening with it. The
+  step is read
   from whether the total is known, so an error during measuring leaves step 1
   current. The rows below are an accumulating log of the
   files found — `MeasureProgress.found` carries those since the last report

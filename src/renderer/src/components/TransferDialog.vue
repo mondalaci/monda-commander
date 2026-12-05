@@ -82,6 +82,27 @@ const stageVerb = computed(() => {
   }
 })
 
+/**
+ * The highlight hugs the active chip: measured from the chip itself rather than a
+ * fixed width, because the two labels differ ("Measure" against "Compress") and the
+ * pill has to resize as it travels. Its left, width and colour are transitioned, so
+ * the move is one animation.
+ */
+const measureChip = ref<HTMLElement | null>(null)
+const stageChip = ref<HTMLElement | null>(null)
+const pillGeom = ref({ left: 0, width: 0 })
+
+function placePill(): void {
+  const chip = step.value === 1 ? measureChip.value : stageChip.value
+  if (!chip) return
+  pillGeom.value = { left: chip.offsetLeft, width: chip.offsetWidth }
+}
+
+watch(step, async () => {
+  await nextTick()
+  placePill()
+})
+
 /** A stop that has been asked for but not yet confirmed by main. */
 const cancelling = computed(() => props.task.status === 'running' && props.task.stopRequested)
 
@@ -398,6 +419,7 @@ onMounted(async () => {
   if (box) box.scrollTop = box.scrollHeight
   const measureBox = measureLog.value
   if (measureBox) measureBox.scrollTop = measureBox.scrollHeight
+  placePill()
 })
 
 /** What was left alone or failed, so neither hides behind the backdrop. */
@@ -459,12 +481,18 @@ const notes = computed(() => {
         <span class="min-w-0 flex-1 truncate text-ui-lg text-fg-bright" :title="phrase">
           {{ phrase }}
         </span>
-        <div class="flex shrink-0 items-center gap-1.5 text-2xs" aria-hidden="true">
+        <div class="relative flex shrink-0 items-center gap-1.5 text-2xs" aria-hidden="true">
           <span
-            class="flex h-[18px] items-center gap-1 rounded-full border px-2 transition-colors duration-300 ease-out"
+            class="absolute inset-y-0 rounded-full transition-[left,width,background-color] duration-[400ms] ease-out"
+            :class="step === 2 ? 'bg-accent-strong/15' : 'bg-warning/15'"
+            :style="{ left: `${pillGeom.left}px`, width: `${pillGeom.width}px` }"
+          ></span>
+          <span
+            ref="measureChip"
+            class="relative z-10 flex h-[18px] items-center gap-1 rounded-full border px-2 transition-colors duration-[400ms] ease-out"
             :class="
               step === 1
-                ? 'border-warning/30 bg-warning/15 text-warning'
+                ? 'border-warning/30 text-warning'
                 : 'border-border-subtle text-fg-dim'
             "
           >
@@ -473,7 +501,7 @@ const notes = computed(() => {
           </span>
           <svg
             viewBox="0 0 24 24"
-            class="h-3 w-3 shrink-0 text-fg-dim"
+            class="relative z-10 h-3 w-3 shrink-0 text-fg-dim"
             fill="none"
             stroke="currentColor"
             stroke-width="1.9"
@@ -484,10 +512,11 @@ const notes = computed(() => {
             <path d="M5 12h13M12 6l6 6-6 6" />
           </svg>
           <span
-            class="flex h-[18px] items-center gap-1 rounded-full border px-2 transition-colors duration-300 ease-out"
+            ref="stageChip"
+            class="relative z-10 flex h-[18px] items-center gap-1 rounded-full border px-2 transition-colors duration-[400ms] ease-out"
             :class="
               step === 2
-                ? 'border-accent-strong/30 bg-accent-strong/15 text-accent-strong'
+                ? 'border-accent-strong/30 text-accent-strong'
                 : 'border-border-subtle text-fg-dim'
             "
           >
