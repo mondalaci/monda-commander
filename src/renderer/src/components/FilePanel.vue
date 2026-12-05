@@ -1031,6 +1031,9 @@ function endQuickCdDrag(): void {
  * mode is on. They are the pane's own chrome like the headers are, so they hand
  * the keyboard back once used and leave the list itself untouched: a column is
  * added, dropped or re-typed in place, and the rows go on showing what they did.
+ * Three doors open and close the mode — the pencil pinned to the header's right
+ * edge, `Alt+E`, and a right-click anywhere on the header bar — and all of them
+ * come through here.
  */
 function onToggleColumnEdit(): void {
   props.controller.toggleColumnEdit()
@@ -6778,6 +6781,7 @@ function onRenameBlur(): void {
         :class="columnEdit ? 'bg-surface-2' : 'bg-bg'"
         @dragover.prevent="onHeaderDragOver"
         @drop.prevent="onHeaderDrop"
+        @contextmenu.prevent.stop="onToggleColumnEdit"
       >
         <template v-for="(col, i) in columnOrder" :key="col">
           <!-- The gap before this column: a column of the first unused type is
@@ -6825,7 +6829,7 @@ function onRenameBlur(): void {
                 </svg>
               </span>
               <select
-                class="column-select h-5 min-w-0 max-w-full cursor-pointer bg-transparent text-ui-sm text-fg outline-none transition-colors hover:bg-hover focus:bg-hover"
+                class="column-select h-5 min-w-0 max-w-full cursor-pointer text-ui-sm text-fg outline-none transition-colors hover:bg-hover focus:bg-hover"
                 :value="col"
                 :title="`Show ${COLUMN_LABELS[col]} in this column`"
                 @mousedown.stop="onColumnFocusMouse(i)"

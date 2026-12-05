@@ -538,13 +538,14 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   and the header gives DOM focus back on the way out — dragging must not
   `preventDefault` its `mousedown`. Reasoning in
   [`docs/design.md`](docs/design.md).
-- **The columns can also be built, not only rearranged.** `Alt+E` (or the icon
-  pinned to the right edge of the header, shown on hover) puts the pane's
+- **The columns can also be built, not only rearranged.** `Alt+E`, the icon
+  pinned to the right edge of the header (shown on hover), or a right-click
+  anywhere on the header bar puts the pane's
   `columnEdit` mode on: each header becomes one bordered, rounded capsule holding
   a grip, a `<select>` of column types — Name, Size, Modified, Mode, Mode (num),
   User, Group — and a remove button (hairline dividers between the three), with an
   add button *outside* the capsule in every gap (before each column and after the
-  last). The name
+  last), outlined like the capsule it stands beside. The name
   column cannot be removed. Adding opens the new column's picker (a `showPicker`
   on the next tick, the add being a real click). The grip is what drags a column
   to a new place while editing — a picker and buttons cannot be the drag, or the

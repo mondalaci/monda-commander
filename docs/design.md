@@ -383,9 +383,12 @@ Dragging moves the columns a pane starts with; it cannot add one, drop one, or
 change what one shows. That is what the column editor is for, and it is a mode of
 the *pane* (`columnEdit` in `useDirectory`) rather than of the app, because the
 columns it edits are the pane's own: the icon that opens it is pinned to the right
-edge of the header and appears on hover, and `Alt+E` toggles the active pane's
-mode from the keyboard. `Escape` leaves it, ahead of the background work it would
-otherwise take back, because it is the visible state the key just made.
+edge of the header and appears on hover, `Alt+E` toggles the active pane's mode
+from the keyboard, and a right-click anywhere on the header bar is the pointer's
+other door — the bar is the editor's own surface, so a press on it is asking for
+what it edits, wherever on the bar it lands. `Escape` leaves it, ahead of the
+background work it would otherwise take back, because it is the visible state the
+key just made.
 
 The icon is pinned rather than left in the columns' row on purpose. A pane's
 header keeps the gutter the rows keep for the scrollbar (`pane-header-gutter`), so

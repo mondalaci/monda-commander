@@ -15,11 +15,19 @@
    here because `appearance: none` takes the platform's arrow away with the rest of
    its chrome; the SVG is inlined as a data URL, which the renderer CSP allows for
    images. `color-scheme: dark` is what keeps the open list on the pane's dark
-   surface rather than a light system menu. */
+   surface rather than a light system menu.
+
+   The background must be a solid colour, never transparent. The open list is drawn
+   by the browser's own popup rather than into the page's paint, so it takes its
+   ground from the select's own `background-color`: transparent leaves it on the
+   system's white base, and the list flashes white as it opens even though every
+   option in it is dark. The capsule behind the picker is `surface`, so a solid
+   `surface` here changes nothing on screen. */
 select.column-select {
   color-scheme: dark;
   appearance: none;
   -webkit-appearance: none;
+  background-color: var(--color-surface);
   padding-left: 6px;
   padding-right: 14px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");

@@ -16,7 +16,7 @@ defineEmits<{ (event: 'add'): void }>()
 <template>
   <button
     type="button"
-    class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-transparent text-fg-dim transition-colors hover:border-border hover:bg-hover hover:text-fg disabled:cursor-default disabled:opacity-25 disabled:hover:border-transparent disabled:hover:bg-transparent"
+    class="flex h-5 w-5 shrink-0 items-center justify-center rounded border border-border bg-surface text-fg-dim transition-colors hover:border-fg-dim hover:bg-hover hover:text-fg disabled:cursor-default disabled:opacity-25 disabled:hover:border-border disabled:hover:bg-surface"
     :disabled="disabled"
     :title="disabled ? 'Every column is already shown' : 'Add a column here'"
     aria-label="Add a column here"
