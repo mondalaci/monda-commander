@@ -6488,19 +6488,16 @@ function onRenameBlur(): void {
           </button>
         </div>
         <!-- How the pane draws its own rows: the detail listing, or a wall of
-             thumbnails. It is the same kind of state as the star beside it — a
-             filled grid when the wall is up, an outline list when the rows are —
-             and keeps the title's color, so nothing up here competes with a
-             selection below. Alt+T is the key. -->
+             thumbnails. Both are a place to be, not a switch that is on or off, so
+             the icon neither takes the bright of a state that is on nor the dim of
+             one that is off — it inherits the title's own color and lets the
+             drawing say which mode is up: a filled grid for the wall, an outline
+             list for the rows. A dim list beside a bright grid would read as the
+             listing being the button's disabled state. Alt+T is the key. -->
         <button
           v-if="!commitMode"
           type="button"
           class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
-          :class="
-            controller.state.viewMode === 'thumbnails'
-              ? 'text-fg-bright'
-              : 'text-fg-dim hover:text-fg'
-          "
           :title="VIEW_MODE_TOOLTIP"
           aria-label="View mode"
           @click.stop="toggleView()"
