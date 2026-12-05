@@ -554,7 +554,18 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   pickers grey out the ones already shown and an add inserts the first unused
   type; changing the sorted column's type hands it the sort, dropping it falls
   back to the first column left. The picker stops its own `mousedown` so
-  `focusPanes` cannot steal focus before the native dropdown opens. The mode is
+  `focusPanes` cannot steal focus before the list opens, and the list is the
+  platform's *customizable* select — `appearance: base-select`, the list drawn in
+  the page as `::picker(select)` — rather than a stock `<select>`'s popup: a popup
+  is a window of its own, whose first frame is the platform's white before its own
+  paint, so it flashed light for a moment as it opened. Because the list is in the
+  page its keys reach the app, so `onKeydown` in App.vue steps out for a key aimed
+  at an `:open` `.column-select` and the arrows, Enter, Escape and type-ahead stay
+  the platform's listbox's. The list reserves no scrollbar (`scrollbar-width:
+  none`): the platform's own 15px bar was drawn while the picker first opened and
+  dropped once the pointer entered it, narrowing the whole list under the pointer.
+  The seven column types are all there is, so no bar is wanted — the wheel still
+  scrolls a list in a window too short for it. The mode is
   the keyboard's too: the pane holds a `columnFocus` (the column the keys act on,
   moved by the arrows and set by a click), and while `columnEdit` is on App.vue
   claims the arrows/Home/End to move it, Enter to open its picker, Insert to add

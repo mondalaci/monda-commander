@@ -431,12 +431,34 @@ held.
 The editor's controls are the header's chrome, so they hand the keyboard back the
 way the headers do (`releaseHeaderFocus`). The picker stops its own `mousedown`
 from reaching the pane, though: the pane's handler runs `focusPanes`, whose
-command-line focus would steal the event before the native dropdown could open,
-and the whole point of the picker is the list it puts on screen. An editor is
-sized by its own controls (`editorClass`) rather than to the cells below it, since
-a grip, a picker and a button need room a `w-16` cell does not have — the rows'
-cells keep their widths throughout, so the listing itself never moves while the
-columns are being edited.
+command-line focus would steal the event before the list could open, and the whole
+point of the picker is the list it puts on screen.
+
+That list is the platform's *customizable* select — `appearance: base-select`, its
+picker styled as `::picker(select)` — rather than the popup a stock `<select>`
+opens. A popup is a window of its own, and its first frame is the platform's white
+before its own paint arrives: it flashed light for a moment as it opened under a
+dark page, and nothing in the page could style it or time that frame. With
+`base-select` the list is part of the page — the app's menu in surface, hairline,
+the tooltip's lift and 24px rows, the current type carrying the platform's
+checkmark, a type another column already shows greyed — and it is still a real
+`<select>`, so the keyboard, a screen reader and type-ahead remain the platform's.
+The one thing it asks of the app is its keys: because the list is in the page they
+reach the app's capture handlers, so `onKeydown` in App.vue steps aside for a key
+aimed at an `:open` `.column-select` — the editor's arrows would otherwise move
+between columns behind an open list, and Enter would open the picker it is already
+in. An editor is sized by its own controls (`editorClass`) rather than to the
+cells below it, since a grip, a picker and a button need room a `w-16` cell does
+not have — the rows' cells keep their widths throughout, so the listing itself
+never moves while the columns are being edited.
+
+The picker's list keeps its width while the pointer is on it, which costs one
+rule: the platform reserves its own 15px scrollbar while the picker is first open
+and drops it when the pointer enters the list, so the whole list narrowed by a
+scrollbar's width the moment the pointer arrived. The list is the seven column
+types, at most `7 × 24px + 6px`, which fits every window the app opens in, so
+`scrollbar-width: none` takes the bar and its gutter away; a window too short for
+the list still scrolls it with the wheel.
 
 The mode is the keyboard's as much as the mouse's, and that is what the pane's
 `columnFocus` is for: it is the column the keys act on, drawn as a highlighted

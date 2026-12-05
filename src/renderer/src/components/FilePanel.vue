@@ -634,16 +634,19 @@ const COLUMN_LABELS: Record<SortKey, string> = {
 
 /**
  * What a header's hover text says: a label naming the column and its click, and
- * the two gestures it answers to as a list — a click sorts and flips the
- * direction, a drag moves the column (the header's own arrow already shows which
- * way the order runs). The chip draws its first line as the label of the rest
- * and a bulleted line as a list item, so the shape is the text's alone.
+ * the gestures it answers to as a list — a click sorts and flips the direction, a
+ * drag moves the column (the header's own arrow already shows which way the order
+ * runs), and a right-click opens the column editor, the header's other door
+ * (`Alt+E` and the pinned pencil are the editor's own tooltip). The chip draws its
+ * first line as the label of the rest and a bulleted line as a list item, so the
+ * shape is the text's alone.
  */
 function headerTip(col: SortKey): string {
   return [
     `Sort by ${COLUMN_LABELS[col]}`,
     '• Click toggles ascending/descending',
-    '• Drag to move the column'
+    '• Drag to move the column',
+    '• Right-click edits the columns'
   ].join('\n')
 }
 

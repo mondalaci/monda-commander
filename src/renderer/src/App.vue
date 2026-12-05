@@ -3872,6 +3872,19 @@ function onKeydown(event: KeyboardEvent): void {
   // capture listener here would otherwise see as a second key and hand on again.
   if (forwardingToShell) return
 
+  // A column's type picker is a list of its own while it is open. It is drawn in
+  // the page — the platform's customizable select — so its keys arrive here, and
+  // the arrows, Enter, Escape and type-ahead are the list's: it drives itself from
+  // them and the platform's own picker behaviour comes after this listener. Every
+  // claim below would otherwise take them, with the editor's arrows moving between
+  // columns behind an open list and Enter opening the picker it is already in.
+  if (
+    event.target instanceof Element &&
+    event.target.closest('select.column-select')?.matches(':open') === true
+  ) {
+    return
+  }
+
   // F1 annotates the interface rather than opening a manual: it is a mode of its
   // own, and while it is up it holds every key so the surface cannot move under
   // the callouts. It is claimed above the dialogs because it has to be able to

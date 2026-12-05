@@ -8,35 +8,102 @@
  * down (e.g. through an Alt+Tab). The picker is the `<select>`; the terminal is
  * not.
  *
- * A native `<select>` is what the pane uses: it is keyboard- and screen-reader-
-   friendly for free, and `appearance: none` lets it sit borderless inside the
-   column's capsule — the border and rounding are the capsule's, so the picker is
-   one segment of a control rather than a control of its own. The chevron is drawn
-   here because `appearance: none` takes the platform's arrow away with the rest of
-   its chrome; the SVG is inlined as a data URL, which the renderer CSP allows for
-   images. `color-scheme: dark` is what keeps the open list on the pane's dark
-   surface rather than a light system menu.
-
-   The background must be a solid colour, never transparent. The open list is drawn
-   by the browser's own popup rather than into the page's paint, so it takes its
-   ground from the select's own `background-color`: transparent leaves it on the
-   system's white base, and the list flashes white as it opens even though every
-   option in it is dark. The capsule behind the picker is `surface`, so a solid
-   `surface` here changes nothing on screen. */
+ * The picker is the platform's *customizable* select: `appearance: base-select`
+ * keeps it a real `<select>` — the keyboard, a screen reader and type-ahead are
+ * the platform's, for free — while the list it opens is drawn in the page instead
+ * of in a popup window of its own. That is what the mode is for: a popup is a
+ * separate window, and its first frame is the platform's white before its own
+ * paint arrives, so the list flashed light for a moment as it opened under a dark
+ * page. An in-page list has no such frame, and it can be styled here like the
+ * app's other menus. `::picker(select)` is that list.
+ *
+ * The closed control sits inside the column's capsule, whose border and rounding
+ * are the capsule's, so the picker is one segment of a control rather than a
+ * control of its own — `base-select` brings a 24px minimum of its own, and that
+ * is taken back to keep the segment 20px like the rest of the header. Its label
+ * is drawn by the platform at the top of the content box rather than centred in
+ * it, so the block padding is two pixels a side: the label's line box is 15.95px
+ * (the UI's 11px at the body's 1.45) and two pixels leave it 16px, which puts it
+ * on the segment's middle. The chevron is drawn here because the platform's
+ * `picker-icon` is hidden; the SVG is inlined as a data URL, which the renderer
+ * CSP allows for images. `color-scheme: dark` is what keeps the platform's own
+ * pieces of the picker — its checkmark, its focus — on the pane's dark surface. */
 select.column-select {
   color-scheme: dark;
-  appearance: none;
-  -webkit-appearance: none;
+  appearance: base-select;
+  min-height: 0;
+  padding: 2px 14px 2px 6px;
   background-color: var(--color-surface);
-  padding-left: 6px;
-  padding-right: 14px;
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%238a8a8a' stroke-width='2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m6 9 6 6 6-6'/%3E%3C/svg%3E");
   background-repeat: no-repeat;
   background-position: right 2px center;
   background-size: 10px 10px;
 }
 
-select.column-select option {
-  background-color: var(--color-surface-2);
+/* The platform's own arrow is the chevron above. */
+select.column-select::picker-icon {
+  display: none;
+}
+
+/* The list: the app's menu — surface, hairline, the tooltip's lift — hung just
+   below the column. Its width is the platform's, but never narrower than the
+   widest type it offers (the current type is one of them), so it keeps its box
+   while the pointer moves over the rows.
+
+   A scrollbar is never wanted here: the list is the seven column types, at most
+   `7 × 24px + 6px` tall, which fits every window the app opens in. Left to
+   itself, the platform reserves its own 15px scrollbar while the picker is first
+   open and drops it once the pointer enters the list, so the whole list narrowed
+   by a scrollbar's width under the pointer. `scrollbar-width: none` takes the bar
+   and its gutter away, and the wheel still scrolls the list in a window too short
+   to hold it. */
+select.column-select::picker(select) {
+  appearance: base-select;
+  margin-top: 3px;
+  padding: 3px 0;
+  border: 1px solid var(--color-border);
+  border-radius: 6px;
+  background: var(--color-surface);
   color: var(--color-fg);
+  min-width: max-content;
+  scrollbar-width: none;
+  box-shadow:
+    0 10px 28px -8px rgb(0 0 0 / 0.65),
+    0 2px 6px rgb(0 0 0 / 0.35);
+}
+
+/* A row: the app's 24px menu row, with the platform's checkmark — kept and drawn
+   bright — standing for the column's current type. The line box is as tall as the
+   row, so the label sits on the row's middle whether the platform lays the option
+   out as the flex row written here or as a block of its own. `:checked` is the
+   current type and `:hover` the pointer; the hover wins where the two are on one
+   row. */
+select.column-select option {
+  display: flex;
+  align-items: center;
+  min-height: 24px;
+  padding: 0 12px 0 6px;
+  font: inherit;
+  line-height: 24px;
+  background: var(--color-surface);
+  color: var(--color-fg);
+}
+
+select.column-select option:checked {
+  background: color-mix(in srgb, var(--color-accent) 25%, transparent);
+  color: var(--color-fg-bright);
+}
+
+select.column-select option:hover {
+  background: var(--color-hover);
+}
+
+select.column-select option:disabled {
+  color: var(--color-fg-dim);
+  opacity: 0.4;
+}
+
+select.column-select option::checkmark {
+  color: var(--color-fg-bright);
+  font-size: 10px;
 }
