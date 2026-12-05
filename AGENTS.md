@@ -601,12 +601,18 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   wheel anywhere on the group stepping it too. It arrives and leaves by *growing*:
   the group is always in the title bar, a box opening from no width (`max-width: 0`
   → `10rem`, `overflow: hidden`, its segments hung on the view-switch edge) whose
-  buttons are `inert` while closed, so the occupancy chip beside it is pushed along —
-  by that box's own transition on the quick cd and commit doors, and by the mode's
+  buttons are `inert` while closed, and its own `gap-2` is swallowed by a negative
+  margin while closed so the occupancy chip sits one ordinary gap from the view
+  switch rather than two around nothing. The chip beside it is pushed along —
+  by that box's own transition on the doors that are not a mode switch (quick cd, or
+  a column edit bringing the listing back), and by the mode's
   flight otherwise, where the box is named (`view-magnifier`, only the active pane's)
   and faded in with it, its snapshots pinned to the box's height (`height: 100%`, or
   the browser's `height: auto` would shrink the group vertically as it narrowed), and
-  the chip named too (`view-usage`) so it slides instead of jumping. The title bar's
+  everything the growth pushes is named for the same flight — the occupancy chip
+  (`view-usage`), the git chip, the commit list's exit and find's stop and close —
+  so each slides from where it stood to where the opened box leaves it instead of
+  jumping. The title bar's
   controls transition their background only (`transition-[background-color]`), never
   their colour: that is the pane's own, and a tab switch must not fade the magnifier's
   outline or the view switch's drawing. A view morph is deliberately *not* used for
@@ -855,7 +861,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   rather than acting on it, and the row menu offers Commit/Mark/View instead. The
   pane's preview strip stays functional in the list (`previewTarget` only stands
   down for a row whose path is gone), so a changed image, clip, PDF or model still
-  previews while the selection is made.
+  previews while the selection is made. The list keeps the pane's **view mode**
+  too: `Alt+T` draws it as the thumbnail wall like any other rows — a changed
+  picture from its own file, a deletion as its icon (`isTileReadable` refuses an
+  `absent` entry) — and turns it back.
 - **The message field starts with a derived default from the *marked paths*, never
   the calendar** (`defaultCommitMessage` in `lib/commit.ts`): a lone added entry is
   *named* — a directory as its contents glob (`2026-11/* added`), a file as itself

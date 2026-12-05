@@ -240,10 +240,12 @@ let epoch = 0
 /**
  * Whether a tile could draw the entry at all. Only a regular file is media, the
  * same rule the footer's preview follows: a folder that happens to be named
- * `holiday.jpg` is a folder, and a broken symlink has nothing behind it.
+ * `holiday.jpg` is a folder, and a broken symlink has nothing behind it. A commit
+ * list's deletion is `absent` — there is no file to read — so its tile settles as
+ * its icon rather than asking for a picture of something that is gone.
  */
 function isTileReadable(entry: PaneEntry): boolean {
-  return entry.kind === 'file'
+  return entry.kind === 'file' && !entry.absent
 }
 
 function tileKey(entry: PaneEntry): string {

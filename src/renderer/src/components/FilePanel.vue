@@ -418,12 +418,13 @@ const commitMode = computed(() => props.controller.state.commit !== null)
 
 /**
  * Whether the pane is drawing its rows as a wall of thumbnails. The name-only
- * quick cd list and the commit list force the detail listing — a tile for a
- * changed path could be a file that no longer exists — so the wall stands aside
- * while one is up.
+ * quick cd list forces the detail listing — a bookmark has no picture and no
+ * metadata to draw — so the wall stands aside while it is up. The commit list
+ * keeps the pane's view mode like any other set of rows: a changed image, clip
+ * or PDF shows its picture, and a deletion, which has nothing to read, an icon.
  */
 const thumbnails = computed(
-  () => props.controller.state.viewMode === 'thumbnails' && !quickCdMode.value && !commitMode.value
+  () => props.controller.state.viewMode === 'thumbnails' && !quickCdMode.value
 )
 
 /** The rung the wall is on, and the two ends of the ladder beside it. */
@@ -6308,6 +6309,7 @@ function onRenameBlur(): void {
           v-if="findMode && controller.state.find?.scanning"
           type="button"
           class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover disabled:cursor-default disabled:opacity-50"
+          :class="{ 'pane-view-find-stop': active }"
           :disabled="controller.state.find?.stopping"
           title="Stop the search (Escape)"
           aria-label="Stop the search"
@@ -6324,6 +6326,7 @@ function onRenameBlur(): void {
           v-if="findMode"
           type="button"
           class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
+          :class="{ 'pane-view-find-exit': active }"
           title="Back to the listing (Escape)"
           aria-label="Close find results"
           @click.stop="controller.leaveFind()"
@@ -6346,6 +6349,7 @@ function onRenameBlur(): void {
           v-if="commitMode"
           type="button"
           class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
+          :class="{ 'pane-view-commit-exit': active }"
           title="Back to the listing (Escape)"
           aria-label="Close the commit list"
           @click.stop="controller.leaveCommit()"
@@ -6377,6 +6381,7 @@ function onRenameBlur(): void {
           v-if="gitView && !quickCdMode && !findMode"
           type="button"
           class="-mx-1 flex min-w-0 shrink-0 items-center gap-1 rounded px-1 text-ui-sm transition-[background-color] hover:bg-hover"
+          :class="{ 'pane-view-git': active }"
           :title="`${gitTitle}\n\n${COMMIT_TOOLTIP}`"
           aria-label="Commit changes"
           @click.stop="emit('commit')"
@@ -6520,7 +6525,6 @@ function onRenameBlur(): void {
              already in its place, only fading in — instead of the two dissolving
              into each other. -->
         <button
-          v-if="!commitMode"
           type="button"
           class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-[background-color] hover:bg-hover"
           :title="VIEW_MODE_TOOLTIP"

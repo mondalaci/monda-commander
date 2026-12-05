@@ -367,7 +367,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
   } else if (ctx.hasGit && !asking) {
     titleHints.push(key(['click', COMMIT_KEY], 'commit the work tree'))
   }
-  if (!ctx.commitList) {
+  if (!ctx.quickCd) {
     titleHints.push(key(['click', VIEW_MODE_KEY], 'listing / thumbnails'))
   }
   titleHints.push(
@@ -464,7 +464,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
   } else if (ctx.commitList) {
     entries.push({
       id: 'pane-list',
-      selector: at('pane-list'),
+      selector: at(ctx.thumbnails ? 'pane-wall' : 'pane-list'),
       title: 'Commit list',
       placement: 'inside',
       wide: true,
@@ -476,6 +476,13 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
         key([COMMIT_KEY], 'commit the marked entries'),
         key(['Enter', 'double-click'], 'reveal the row'),
         key(['F3'], 'view'),
+        ...(ctx.thumbnails
+          ? [
+              key(['Ctrl+=', 'Ctrl+-', 'Ctrl+0'], 'tile size'),
+              key(['wheel'], 'grow / shrink tiles'),
+              key([VIEW_MODE_KEY], 'back to the listing')
+            ]
+          : []),
         key(['Esc'], 'back to the listing')
       ]
     })

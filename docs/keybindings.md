@@ -137,8 +137,11 @@ removes it (the same key a quick cd row's own menu writes for the removal),
 `Ctrl+G` is the commit gesture, in two steps. On a listing it puts the work tree's
 changed entries on the active pane as a commit list — every one of them marked —
 where `Insert`, right-click, `*` and `+`/`-` choose what will go in and the footer
-counts the marked set. A mark set already on the pane narrows the list to the
-changes it holds (a marked folder carries everything changed under it); a selection
+counts the marked set. `Alt+T` draws the list as the thumbnail wall as it does any
+listing — a changed picture from its own file, a deleted path as its icon — and
+`Alt+T` again gives the rows back. A mark set already on the pane narrows the
+list to the changes it holds (a marked folder carries everything changed under
+it); a selection
 with no changed entry says so in the pane's notice instead of opening an empty
 list. `Ctrl+G` again (or a click on the title bar's git chip) asks
 for the message of what is still marked and commits exactly those paths, pushing

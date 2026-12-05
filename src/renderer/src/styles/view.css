@@ -223,13 +223,21 @@ html.view-switching .pane-view-icon > :nth-child(4) {
   max-width: 0;
   opacity: 0;
   overflow: hidden;
+  /* The title bar's own `gap-2` is paid on both sides of this column, and while the
+     column is closed that is two gaps around nothing — a wider space between the
+     occupancy chip and the view switch than the open group leaves. The negative
+     margin swallows the left gap while the column is closed, so the two neighbours
+     keep the ordinary single gap, and it closes as the column opens. */
+  margin-left: -0.5rem;
   transition:
     max-width 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
+    margin-left 180ms cubic-bezier(0.22, 0.7, 0.24, 1),
     opacity 180ms cubic-bezier(0.22, 0.7, 0.24, 1);
 }
 
 .view-tools-open {
   max-width: 10rem;
+  margin-left: 0;
   opacity: 1;
 }
 
@@ -271,4 +279,27 @@ html.view-switching .view-tools {
  */
 html.view-switching .pane-view-usage {
   view-transition-name: view-usage;
+}
+
+/*
+ * Everything else the growth pushes travels too. The magnifier takes ten rem out
+ * of the title's width, so the buttons and chips between the title and it slide
+ * left by that much — the commit list's exit, the git chip, find's stop and close.
+ * They are named one by one, a view-transition-name having to be unique, and only
+ * the active pane's carry the classes: the other pane is not in the flight.
+ */
+html.view-switching .pane-view-git {
+  view-transition-name: view-git;
+}
+
+html.view-switching .pane-view-commit-exit {
+  view-transition-name: view-commit-exit;
+}
+
+html.view-switching .pane-view-find-stop {
+  view-transition-name: view-find-stop;
+}
+
+html.view-switching .pane-view-find-exit {
+  view-transition-name: view-find-exit;
 }

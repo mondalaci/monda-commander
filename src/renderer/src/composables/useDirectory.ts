@@ -1861,11 +1861,14 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * shows the pane exactly as it was; only the drawing changes. Leaving the
    * column editor is part of it, since a thumbnail wall has no header for it to
    * draw on.
+   *
+   * The commit list is a mode about *which* rows they are, not how they are
+   * drawn, so it takes both drawings: its entries are paths, and a path that
+   * still exists has a picture like any other (an image, a clip's frame, a PDF's
+   * first page), while a deletion — which has nothing to read — stands as its
+   * icon.
    */
   function setViewMode(mode: ViewMode): void {
-    // The commit list is rows of changed paths, not a folder of pictures: a wall
-    // of thumbnails would draw icons for paths that may not even exist any more.
-    if (state.commit !== null) return
     if (state.viewMode === mode) return
     state.viewMode = mode
     state.columnEdit = false

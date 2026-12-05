@@ -534,17 +534,21 @@ them, the names having to be unique and the other pane's icon not changing at al
 The wall's magnifier arrives and leaves with the wall, and it does so by *growing*:
 the group stands in the title bar always — a box that opens from no width
 (`max-width: 0` → `10rem`, `overflow: hidden`, its segments hung on the edge that
-meets the view switch) whose buttons are `inert` while it is closed — so the
-occupancy chip beside it is pushed along rather than switched places with it. Because
+meets the view switch) whose buttons are `inert` while it is closed, and whose own
+`gap-2` is swallowed by a negative margin while closed — the listing's title leaves
+the occupancy chip one ordinary gap from the view switch, not two around nothing — so
+the occupancy chip beside it is pushed along rather than switched places with it. Because
 it exists on both sides of the transition, the mode's own flight can animate that
 box too: named for the flight (`view-magnifier`, only the active pane's, so the name
 is unique), it is grown by the browser and faded in with it, its snapshots pinned to
 the box's height (`height: 100%`) so the group changes in width only — the browser
 sizes a snapshot `width: 100%; height: auto`, which would shrink it vertically as the
-box narrowed. The chip is named for the same flight (`view-usage`) and so slides
-from where it stood to where the opened box leaves it; the box's own transition
-pushes it the same way on the doors that are not a mode switch (quick cd, the commit
-list). The title bar's controls transition their *background* only, never their
+box narrowed. Everything the growth pushes is named for the same flight, so each
+slides from where it stood to where the opened box leaves it rather than jumping:
+the occupancy chip (`view-usage`), the git chip, the commit list's exit and find's
+stop and close. The box's own transition pushes them the same way on the doors that
+are not a mode switch (quick cd, or a column edit bringing the listing back). The
+title bar's controls transition their *background* only, never their
 colour: that colour is the pane's own — the whole bar takes it when the pane becomes
 the active one — and a tab switch must not fade the magnifier's border or the view
 switch's drawing from one pane's colour to the other's.
@@ -1792,6 +1796,10 @@ as it was. The list keeps
 on entry through the listing's own reader (`fs:stat-entries`), in batches, so the
 size, date, mode and owner columns mean what they mean everywhere — a path git
 reports as deleted has none and its columns stay blank rather than showing zeros.
+It keeps the pane's **view mode** as well: `Alt+T` turns the list into the wall of
+thumbnails like any other set of rows, a changed image, clip or PDF drawn from its
+own file where one can be read and a path that is gone drawn as its icon, and
+`Alt+T` again gives the rows back.
 Above the header sits an instruction bar saying *step 1 of 2*, that every entry is
 marked and that unmarking is how to leave one out, with the commit and back doors
 beside it as buttons carrying their keys: the mode is a selection rather than a
