@@ -728,9 +728,11 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   and makes it the active one. The row marked `current` is the mount the chip is
   showing, and each row carries what it is and where it comes from (`ext4 ·
   /dev/nvme0n1p2`) in the tile itself rather than in a hover text — a menu is read
-  at a glance, and a tooltip would cover the rows below it. It hangs under the chip
-  with a point aimed at it, as the host picker's does. The chip keeps the plain
-  meter, with no arrow and no hover text: its menu is the hover text.
+  at a glance, and a tooltip would cover the rows below it. The rows are divided by
+  the panel's own outline colour, so the list reads as one table rather than as a
+  run of tiles. It hangs under the chip with a point aimed at it, as the host
+  picker's does. The chip keeps the plain meter, with no arrow and no hover text:
+  its menu is the hover text.
 
 ### Git status
 

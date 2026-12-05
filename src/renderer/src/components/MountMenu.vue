@@ -292,7 +292,7 @@ defineExpose({ ownsKey, focusPanel })
       @keydown="onKey"
       @contextmenu.prevent
     >
-      <p class="shrink-0 border-b border-border-subtle px-3 pb-1.5 pt-1 text-ui-sm text-fg-dim">
+      <p class="shrink-0 border-b border-border px-3 pb-1.5 pt-1 text-ui-sm text-fg-dim">
         Mounted filesystems
       </p>
 
@@ -311,7 +311,10 @@ defineExpose({ ownsKey, focusPanel })
           type="button"
           role="menuitem"
           class="flex w-full flex-col gap-1 px-3 py-1.5 text-left"
-          :class="index === active ? 'bg-accent/25 text-fg-bright' : 'text-fg hover:bg-hover'"
+          :class="[
+            index > 0 ? 'border-t border-border' : '',
+            index === active ? 'bg-accent/25 text-fg-bright' : 'text-fg hover:bg-hover'
+          ]"
           @mouseenter="active = index"
           @click="choose(index)"
         >
