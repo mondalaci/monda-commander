@@ -67,12 +67,34 @@ export function whenNotMorphing(): Promise<void> {
 /**
  * Run a view change as a morph where there is one to run, and plainly where there
  * is not — an older engine simply switches, as it did before.
+ *
+ * `flightClass` names a class the document element wears for the length of the
+ * flight and not a frame longer. An element takes part in *every* morph by its
+ * `view-transition-name` alone, which is exactly right for a pane's entries — it is
+ * one pane's switch either way — but wrong for a piece of chrome that should move
+ * only with its own change: the view switch's drawing is one (`styles/view.css`),
+ * and a transfer parked as a pill must not carry its pieces. The class is added
+ * before the old state is captured, so the names can be hung on it
+ * (`html.<class> .pane-view-icon` → `view-transition-name`), and taken off when the
+ * flight lands.
  */
-export function withViewTransition(update: () => void | Promise<void>): void {
+export function withViewTransition(
+  update: () => void | Promise<void>,
+  flightClass?: string
+): void {
   const doc = document as ViewTransitionDocument
   if (typeof doc.startViewTransition !== 'function') {
     void update()
     return
+  }
+
+  const root = document.documentElement
+  if (flightClass) root.classList.add(flightClass)
+
+  /** The flight is over, however it ended. */
+  const land = (): void => {
+    morphing.value = false
+    if (flightClass) root.classList.remove(flightClass)
   }
 
   morphing.value = true
@@ -81,17 +103,10 @@ export function withViewTransition(update: () => void | Promise<void>): void {
     // The flight is over when the *animation* is, not when the DOM changed: the
     // flag is what keeps the panes' expensive work back until nothing is moving.
     // A transition the browser skips settles here at once, which is right too.
-    transition.finished.then(
-      () => {
-        morphing.value = false
-      },
-      () => {
-        morphing.value = false
-      }
-    )
+    transition.finished.then(land, land)
   } catch {
     // A transition that could not start must not leave the panes holding back.
-    morphing.value = false
+    land()
     void update()
   }
 }

@@ -30,12 +30,126 @@
 }
 
 /*
+ * The view switch's drawing. It is four pieces rather than two drawings, because
+ * the point of the switch's animation is that the drawing *is* its pieces: in the
+ * listing they are the three bars the icon has always drawn, in the wall the four
+ * squares a 2×2 grid is made of, so the mode morph can carry each bar to the
+ * square it becomes — moved and resized — while the wall's fourth, already in its
+ * place, only fades in, instead of dissolving one icon into the other.
+ *
+ * The geometry is the SVG's own, in percentages of the 14px icon: the bars are the
+ * 4..20 lines 2 units thick of a 24-unit box (their centres at y 6/12/18, and the
+ * round caps of a stroke take each end out to 3 and 21), and the squares are
+ * 3..10.5 and 13.5..21. The four pieces are the wall's squares in reading order —
+ * top-left, top-right, bottom-left, bottom-right — which is also where the
+ * listing's three bars go: the top bar to the top-left square, the middle one to the
+ * top-right, the bottom one to the bottom-left.
+ *
+ * The wrapper wears `view-icon` always, because the geometry below *is* the
+ * drawing — an inactive pane's icon is a drawing like any other — and it wears
+ * `pane-view-icon` only while its pane is active, which is the gate the names hang
+ * on further down.
+ */
+.view-icon-piece {
+  position: absolute;
+  border-radius: 1px;
+  background-color: currentColor;
+}
+
+.view-icon[data-mode='details'] > .view-icon-piece {
+  left: 12.5%;
+  width: 75%;
+  height: 8.333%;
+  border-radius: 999px;
+}
+
+.view-icon[data-mode='details'] > :nth-child(1) {
+  top: 20.833%;
+}
+
+.view-icon[data-mode='details'] > :nth-child(2) {
+  top: 45.833%;
+}
+
+.view-icon[data-mode='details'] > :nth-child(3) {
+  top: 70.833%;
+}
+
+/* The fourth piece is not drawn in the listing, but it is already where it
+   belongs: its box is the square's own, so the morph neither moves nor scales
+   it — the wall's fourth square simply fades in at its place. Growing it out of a
+   point, or shrinking it away into one, reads as an object being conjured or
+   destroyed, which is more than a piece of an icon should say. */
+.view-icon[data-mode='details'] > :nth-child(4) {
+  left: 56.25%;
+  top: 56.25%;
+  width: 31.25%;
+  height: 31.25%;
+  border-radius: 1px;
+  background-color: transparent;
+}
+
+.view-icon[data-mode='thumbnails'] > .view-icon-piece {
+  width: 31.25%;
+  height: 31.25%;
+}
+
+.view-icon[data-mode='thumbnails'] > :nth-child(1) {
+  left: 12.5%;
+  top: 12.5%;
+}
+
+.view-icon[data-mode='thumbnails'] > :nth-child(2) {
+  left: 56.25%;
+  top: 12.5%;
+}
+
+.view-icon[data-mode='thumbnails'] > :nth-child(3) {
+  left: 12.5%;
+  top: 56.25%;
+}
+
+.view-icon[data-mode='thumbnails'] > :nth-child(4) {
+  left: 56.25%;
+  top: 56.25%;
+}
+
+/*
+ * Each piece is its own group for the length of the mode's own flight, so the
+ * browser moves and resizes it from the bar's box to the square's — the default
+ * group animation carries the box, and the pieces being one solid colour the
+ * cross-fade inside it is not what is seen. The names must be unique in the
+ * document, which is why only the active pane's icon answers these (`.pane-view-
+ * icon`), and they hang on the flight class so a transfer parked as a title-bar
+ * pill leaves the icon still. Where the browser cannot morph there is nothing to
+ * run and the icon simply swaps, as the listing itself plainly switches there.
+ */
+html.view-switching .pane-view-icon > :nth-child(1) {
+  view-transition-name: view-icon-0;
+}
+
+html.view-switching .pane-view-icon > :nth-child(2) {
+  view-transition-name: view-icon-1;
+}
+
+html.view-switching .pane-view-icon > :nth-child(3) {
+  view-transition-name: view-icon-2;
+}
+
+html.view-switching .pane-view-icon > :nth-child(4) {
+  view-transition-name: view-icon-3;
+}
+
+
+/*
  * The morph a mode switch makes where the browser can make one (see
  * `lib/viewTransition.ts`): every visible entry carries a `view-transition-name`,
  * and the View Transitions API animates each from the box it had to the box it now
- * has — the entries travelling and resizing into their place while the unnamed
- * chrome cross-fades. These give that flight the app's own pace and weight; the
- * root's part is a quick swap underneath it rather than a long dissolve.
+ * has — the entries travelling and resizing into their place while the chrome
+ * around them cross-fades, the switch's own drawing excepted (its pieces travel
+ * too, `view-icon-0`..`view-icon-3` below). These give that flight the app's own
+ * pace and weight; the root's part is a quick swap underneath it rather than a
+ * long dissolve.
  */
 ::view-transition-group(*) {
   animation-duration: 240ms;
@@ -45,4 +159,43 @@
 ::view-transition-old(root),
 ::view-transition-new(root) {
   animation-duration: 150ms;
+}
+
+/*
+ * The pieces' own pace, and the reason this block sits at the end of the file: a
+ * `::view-transition-group(name)` rule is no more specific than the `(*)` one
+ * above, so the general rule would win on source order alone — written above it,
+ * these pieces would cross-fade in place instead of travelling. The app's curve is
+ * also deliberately front-loaded — a travel is read from where it ends up, so most
+ * of it is spent arriving — but these pieces are moving a couple of pixels and
+ * changing shape, not crossing the window, and that curve would put the whole turn
+ * in a few frames at the start; easing in and out keeps the shapes legible for the
+ * length of the flight, which is the same 240ms the pane's entries fly for.
+ */
+::view-transition-group(view-icon-0),
+::view-transition-group(view-icon-1),
+::view-transition-group(view-icon-2),
+::view-transition-group(view-icon-3) {
+  animation-duration: 240ms;
+  animation-timing-function: cubic-bezier(0.4, 0, 0.2, 1);
+}
+
+/*
+ * A piece's two snapshots are stretched to the box its group is animating. The
+ * browser sizes them `width: 100%; height: auto`, which keeps each image's own
+ * aspect: a bar would stay a bar while its box became a square, the old and new
+ * ink would cross-fade instead of turning, and — worse — an image is as wide as
+ * the box, so the square's ink is stretched to a bar's width at the start of the
+ * flight and shrinks into itself. Filling the box makes the ink follow the box
+ * exactly, so the bar *becomes* the square as the box turns into one.
+ */
+::view-transition-old(view-icon-0),
+::view-transition-old(view-icon-1),
+::view-transition-old(view-icon-2),
+::view-transition-old(view-icon-3),
+::view-transition-new(view-icon-0),
+::view-transition-new(view-icon-1),
+::view-transition-new(view-icon-2),
+::view-transition-new(view-icon-3) {
+  height: 100%;
 }

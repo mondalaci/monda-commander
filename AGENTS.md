@@ -576,16 +576,22 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   the change runs in a View Transitions `startViewTransition`
   (`lib/viewTransition.ts`), so the entries fly and resize from the row they were
   to the tile they become; the staggered rise in `styles/view.css` is the fallback
-  for an engine without one. Nothing expensive runs during the flight: the tile
-  reads and the model wall (its WebGL context, its parses — and, on the way out,
-  its teardown) are held back until `morphing` is false, so the wall appears once
-  the entries have settled. Leaving the wall also hides its canvas before the old
-  state is captured (`ThumbnailGrid.hideModels`): the canvas is not part of any
-  named tile, so a live one is copied whole into the morph and left floating in
-  the root while the boxes fly out from under it. The tiles are sized with `Ctrl+=`
-  / `Ctrl+-` / `Ctrl+0` (`THUMB_SCALE_STEPS`, per pane as `thumbStep`): the grid
-  animates its own scale a frame at a time and re-measures, so the model wall —
-  which measures each tile's box every frame — grows the models inside their boxes.
+  for an engine without one. The switch's own icon travels with that morph and no
+  other (`view-icon-0`..`view-icon-3`; `withViewTransition`'s `flightClass`): the
+  drawing is four pieces, so the listing's three bars move and resize into three of
+  the wall's squares and the fourth, already in its place, fades in where it stands
+  — not grown out of a point, which reads as an object being conjured — where a
+  transfer's morph leaves the icon still. Nothing expensive runs during the
+  flight: the tile reads and the model wall (its WebGL context, its parses — and,
+  on the way out, its teardown) are held back until `morphing` is false, so the
+  wall appears once the entries have settled. Leaving the wall also hides its
+  canvas before the old state is captured (`ThumbnailGrid.hideModels`): the canvas
+  is not part of any named tile, so a live one is copied whole into the morph and
+  left floating in the root while the boxes fly out from under it. The tiles are
+  sized with `Ctrl+=` / `Ctrl+-` / `Ctrl+0` (`THUMB_SCALE_STEPS`, per pane as
+  `thumbStep`): the grid animates its own scale a frame at a time and re-measures,
+  so the model wall — which measures each tile's box every frame — grows the models
+  inside their boxes.
   A title-bar magnifier group, shown only while the wall is up and leftward of the
   view switch, is the same ladder by pointer: `−`, the magnifier's tile-size list
   (`TileScaleMenu`, the app's menu like the filesystems one) and `+`, with the

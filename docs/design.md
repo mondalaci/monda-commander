@@ -511,6 +511,26 @@ be captured, and flown to, at the wrong shape), and the hide mode's row copies
 drop the name (`lib/hideAnimation.ts`) so a copy and its live row cannot share one
 and have the transition skipped.
 
+The switch's own button takes part too, and not by dissolving two drawings into
+each other at one spot: the icon is drawn as four pieces, the pieces are exactly the
+listing's three bars and the wall's four squares (`view-icon-0`..`view-icon-3` in
+`styles/view.css`), and the morph carries each bar to the square it becomes — moved
+and resized — while the wall's fourth, already in its place and only unpainted in the
+listing, fades in where it stands: growing it out of a point, or shrinking it away
+into one, reads as an object being conjured or destroyed, which is more than a piece
+of an icon should say. Each piece's two snapshots are stretched to the box its group
+is animating (`height: 100%` in `view.css`), because the browser sizes them
+`width: 100%; height: auto` — an image keeps its own aspect and is as wide as the
+box, so a bar would stay a bar while its box became a square and only a cross-fade
+would be seen. Those groups ease in and out rather than taking the app's
+front-loaded curve: the pieces are moving a couple of pixels and changing shape, not
+crossing the window, and at that distance the usual curve would be over in a few
+frames. An element with a `view-transition-name` joins *every* transition, though,
+and a transfer parked as a title-bar pill must leave the icon alone — so the names
+hang on a class the document element wears for the length of the mode's own flight
+(`withViewTransition`'s `flightClass`), and only the active pane's icon answers
+them, the names having to be unique and the other pane's icon not changing at all.
+
 The flight is also why the panes hold their expensive work back while it runs
 (`morphing` in `lib/viewTransition.ts`). The content is not on screen for those
 frames — a view transition shows snapshots — so a thumbnail decoded or a model

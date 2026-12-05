@@ -553,12 +553,18 @@ function toggleView(): void {
   // models costs the flight nothing.
   if (thumbnails.value) gridEl.value?.hideModels()
 
-  withViewTransition(async () => {
-    props.controller.toggleViewMode()
-    // The API waits for this promise, so the tick that lets Vue build the new
-    // layout has to be inside it — the "after" snapshot must be of that layout.
-    await nextTick()
-  })
+  withViewTransition(
+    async () => {
+      props.controller.toggleViewMode()
+      // The API waits for this promise, so the tick that lets Vue build the new
+      // layout has to be inside it — the "after" snapshot must be of that layout.
+      await nextTick()
+    },
+    // This is the mode's own flight, so the switch's drawing takes part in it:
+    // the names hang on the class (`styles/view.css`), and wearing it only here is
+    // what keeps a transfer's own morph from carrying the icon's pieces.
+    'view-switching'
+  )
 }
 
 /**
@@ -6493,7 +6499,14 @@ function onRenameBlur(): void {
              one that is off — it inherits the title's own color and lets the
              drawing say which mode is up: a filled grid for the wall, an outline
              list for the rows. A dim list beside a bright grid would read as the
-             listing being the button's disabled state. Alt+T is the key. -->
+             listing being the button's disabled state. Alt+T is the key.
+
+             The drawing is four pieces rather than two icons (`styles/view.css`):
+             the bars the listing shows and the squares the wall does are the same
+             pieces moved and resized, so the mode morph can turn one drawing into
+             the other — three bars travelling into three squares, and the fourth,
+             already in its place, only fading in — instead of the two dissolving
+             into each other. -->
         <button
           v-if="!commitMode"
           type="button"
@@ -6503,30 +6516,17 @@ function onRenameBlur(): void {
           @click.stop="toggleView()"
           @wheel="onViewButtonWheel"
         >
-          <svg
-            v-if="controller.state.viewMode === 'thumbnails'"
-            viewBox="0 0 24 24"
-            class="h-3.5 w-3.5"
-            fill="currentColor"
+          <span
+            class="view-icon relative h-3.5 w-3.5 shrink-0"
+            :class="{ 'pane-view-icon': active }"
+            :data-mode="controller.state.viewMode"
             aria-hidden="true"
           >
-            <rect x="3" y="3" width="7.5" height="7.5" rx="1.5" />
-            <rect x="13.5" y="3" width="7.5" height="7.5" rx="1.5" />
-            <rect x="3" y="13.5" width="7.5" height="7.5" rx="1.5" />
-            <rect x="13.5" y="13.5" width="7.5" height="7.5" rx="1.5" />
-          </svg>
-          <svg
-            v-else
-            viewBox="0 0 24 24"
-            class="h-3.5 w-3.5"
-            fill="none"
-            stroke="currentColor"
-            stroke-width="2"
-            stroke-linecap="round"
-            aria-hidden="true"
-          >
-            <path d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
+            <span class="view-icon-piece"></span>
+            <span class="view-icon-piece"></span>
+            <span class="view-icon-piece"></span>
+            <span class="view-icon-piece"></span>
+          </span>
         </button>
         <!-- Quick cd is reached by Alt+C and by this button. Unlike the header's
              own controls, the title bar is still there while the mode is on, which
