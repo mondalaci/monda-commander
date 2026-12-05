@@ -41,7 +41,8 @@ import {
   type PaneMenuItem,
   type PaneMenuRequest
 } from '@renderer/lib/paneMenu'
-import { commitBranchLabel, commitEntries, defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
+import { defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
+import { COMMIT_KEY } from '@shared/git'
 import {
   archiveDisplay,
   defaultArchiveName,
@@ -623,6 +624,7 @@ const helpContext = computed(() => {
     quickCd: pane.state.quickCd,
     findActive: pane.state.find !== null,
     findScanning: pane.state.find?.scanning ?? false,
+    commitList: pane.state.commit !== null,
     thumbnails: pane.state.viewMode === 'thumbnails',
     columnEdit: pane.state.columnEdit,
     searchActive: pane.state.searchActive,
@@ -757,7 +759,9 @@ function activateRow(side: PanelSide, again: boolean, force = false): void {
   // A find result is not a preview: Enter (or a double-click) reveals the folder
   // the entry is in, the way mc's results panel does, rather than opening media
   // in the other pane. `activate` is the reveal, and navigating leaves the mode.
-  if (pane.state.find !== null) {
+  // A commit-list row is the same kind of thing — a path in the work tree, not a
+  // row of the folder on screen — so it reveals rather than enlarging.
+  if (pane.state.find !== null || pane.state.commit !== null) {
     void pane.activate(force)
     return
   }
@@ -1991,7 +1995,19 @@ function confirmDiscard(): void {
   else dismissViewer()
 }
 
+/**
+ * The commit list's marks are the staging set, not a transfer's: refusing the
+ * file operations there is what keeps one gesture from meaning two things while
+ * the list is up. The pane's notice says where to go first.
+ */
+function inCommitList(pane: PaneController): boolean {
+  if (pane.state.commit === null) return false
+  pane.state.error = 'Leave the commit list to copy, move or delete'
+  return true
+}
+
 function requestDelete(): void {
+  if (inCommitList(activePane.value)) return
   // Capture the targets now: the pane can refresh under the dialog, but what is
   // shown (and what is deleted on confirm) must be what was highlighted.
   const targets = activePane.value.deletionTargets()
@@ -2042,6 +2058,7 @@ async function confirmDelete(): Promise<void> {
  * the panes can still refresh under it.
  */
 function requestCopy(): void {
+  if (inCommitList(activePane.value)) return
   const targets = activePane.value.selectionTargets()
   const destination = inactivePane.value.state.path
   if (targets.length === 0 || !destination) return
@@ -2122,6 +2139,7 @@ async function confirmCopy(destination: string): Promise<void> {
  * modal but the panes can still refresh under it.
  */
 function requestMove(): void {
+  if (inCommitList(activePane.value)) return
   const targets = activePane.value.selectionTargets()
   const destination = inactivePane.value.state.path
   if (targets.length === 0 || !destination) return
@@ -2413,6 +2431,12 @@ function requestMkdir(): void {
     activePane.value.state.error = 'Leave the find results to create a directory'
     return
   }
+  // The commit list is the work tree's changed entries, held still while the
+  // selection is made: a folder made now would not be on it.
+  if (activePane.value.state.commit !== null) {
+    activePane.value.state.error = 'Leave the commit list to create a directory'
+    return
+  }
   mkdirOpen.value = true
 }
 
@@ -2484,10 +2508,9 @@ async function confirmMkdir(name: string): Promise<void> {
 
 /**
  * The commit dialog's subject: the pane that asked, the work tree it belongs to,
- * and everything the dialog draws — all captured when it opens, because the
- * pane's git view is replaced whole on every status read and the list has to say
- * what was true when the user asked. `api` is captured with it, so the commit
- * and the push go to the same host the status came from.
+ * and the entries the pane's marks picked — captured when the dialog opens, so
+ * nothing under it moving can change what is committed. `api` is captured with
+ * it, so the commit and the push go to the same host the status came from.
  */
 const commitJob = ref<{
   pane: PaneController
@@ -2496,6 +2519,7 @@ const commitJob = ref<{
   branch: string
   detached: boolean
   upstream: string | null
+  /** The marked entries of the pane's commit list, in its own order. */
   entries: CommitEntry[]
   /** The generated starting message, selected on open. */
   defaultMessage: string
@@ -2507,39 +2531,51 @@ const commitRunning = ref(false)
 const commitError = ref<string | null>(null)
 
 /**
- * Ctrl+G — and the pane title bar's git chip — ask to commit the work tree the
- * active pane is in. It is offered only where there is something to write to: a
- * work tree the pane has a git view of (not outside a repository, and not inside
- * an archive, where there is no work tree at all) on the local machine, because a
- * remote repository is the relay's and the relay has no commit op.
+ * Ctrl+G — and the pane title bar's git chip — is the commit gesture, in two
+ * steps: it first puts the work tree's changed entries on the pane as a commit
+ * list, where they are selected with the listing's own marks (every one of them
+ * marked to begin with), and the same key again asks for the message of what is
+ * still marked. That is what makes a partial commit a matter of unmarking rows
+ * rather than of staging paths behind a dialog.
+ *
+ * The first step is offered only where there is something to write to: a work
+ * tree on the local machine, because a remote repository is the relay's and the
+ * relay has no commit op. The controller says a clean tree, or a pane outside a
+ * repository, in the pane's own notice.
  */
 function requestCommit(): void {
   if (commitJob.value !== null || commitRunning.value) return
 
   const pane = activePane.value
-  const view = pane.state.git
-  if (!view) {
-    pane.state.error = 'Not a git repository'
-    return
-  }
   if (pane.api.target.kind !== 'local') {
     pane.state.error = 'Committing is done on the local machine only'
     return
   }
 
-  const git = pane.api.git
-  commitError.value = null
-  commitJob.value = {
-    pane,
-    api: git,
-    root: view.root,
-    branch: commitBranchLabel(view),
-    detached: view.detached,
-    upstream: view.upstream,
-    entries: commitEntries(view),
-    defaultMessage: defaultCommitMessage(view),
-    conflicted: view.summary.conflicted
+  // The second half of the gesture: the message dialog is about what is marked.
+  if (pane.state.commit !== null) {
+    const entries = pane.commitTargets() ?? []
+    if (entries.length === 0) {
+      pane.state.error = 'Mark the changed entries to commit'
+      return
+    }
+    commitError.value = null
+    commitJob.value = {
+      pane,
+      api: pane.api.git,
+      root: pane.state.commit.root,
+      branch: pane.state.commit.branch,
+      detached: pane.state.commit.detached,
+      upstream: pane.state.commit.upstream,
+      entries,
+      defaultMessage: defaultCommitMessage(pane.state.commit.root, entries),
+      conflicted: entries.filter((entry) => entry.letter === 'U').length
+    }
+    return
   }
+
+  // The first half: the changed entries take the pane's rows, every one marked.
+  pane.beginCommit()
 }
 
 /**
@@ -2574,12 +2610,21 @@ async function confirmCommit(message: string, push: boolean): Promise<void> {
   commitRunning.value = true
   commitError.value = null
 
-  const committed = await job.api.commit(job.root, message)
+  const committed = await job.api.commit(
+    job.root,
+    message,
+    job.entries.map((entry) => entry.path)
+  )
   if (!committed.ok) {
     commitError.value = `${committed.error.code}: ${committed.error.message}`
     commitRunning.value = false
     return
   }
+
+  // The commit landed, so the list of changed entries it was built from is spent:
+  // the pane goes back to its listing, where the git dots refresh from the
+  // watcher's own read. A partial commit leaves the rest there to ask for again.
+  job.pane.leaveCommit()
 
   if (push) {
     const pushed = await job.api.push(job.root)
@@ -2852,6 +2897,42 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
       key: 'R',
       run: () => void changeQuickCd(pane, () => removeQuickCd(entry.path))
     })
+    return items
+  }
+
+  // The commit list's rows are changed paths and its marks are the staging set,
+  // so the menu is the commit's own: asking for the message, and marking the row
+  // it was opened on (Insert's gesture). The file operations are deliberately
+  // absent — an F8 over a list that starts with the whole tree marked is exactly
+  // the accident this menu is here to avoid.
+  if (pane.state.commit !== null) {
+    const marked = pane.selectedCount()
+    const items: PaneMenuItem[] = [
+      {
+        kind: 'action',
+        label:
+          marked === 0
+            ? 'Commit…'
+            : `Commit ${marked === 1 ? '1 entry' : `${marked} entries`}…`,
+        key: COMMIT_KEY,
+        run: () => requestCommitFrom(menu.side)
+      },
+      { kind: 'separator' },
+      {
+        kind: 'action',
+        label: pane.isSelected(entry) ? 'Unmark this entry' : 'Mark this entry',
+        key: 'Insert',
+        run: () => pane.setSelected(entry.path, !pane.isSelected(entry))
+      }
+    ]
+    if (entry.kind !== 'directory') {
+      items.push({
+        kind: 'action',
+        label: 'View',
+        key: 'F3',
+        run: () => void openViewer(pane, entry.path, 'view')
+      })
+    }
     return items
   }
 
@@ -3482,6 +3563,13 @@ function handlePaneKey(event: KeyboardEvent): void {
       else pane.leaveFind()
       return
     }
+    // The commit list gives the listing back the same way, unless the dialog it
+    // asked for is the thing in front — then the dialog's own Escape answers
+    // first, above this handler.
+    if (pane.state.commit !== null) {
+      pane.leaveCommit()
+      return
+    }
     // The pane's notice is the last thing Escape has to leave: a refused F3/F4
     // (a binary file), a failed copy or a directory that would not list. It
     // stays until dismissed or replaced, and this is the way to put it away.
@@ -4061,13 +4149,14 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
-  // Ctrl+G commits the work tree the pane is in — stage everything, commit it,
-  // and push if the dialog is told to. It is the panes' own gesture (the work
-  // tree is the pane's own location) and is claimed here, below the expanded
-  // terminal, so a real terminal keeps its Ctrl+G (readline's abort), exactly as
-  // it keeps Ctrl+R below. It is a chord rather than a function key because F9 is
-  // the menu bar in every orthodox file manager and the file-operation keys stop
-  // at F8.
+  // Ctrl+G is the commit gesture: on a listing it puts the work tree's changed
+  // entries on the pane as a commit list (all of them marked), and on that list it
+  // asks for the message of what is still marked, stages exactly those paths and
+  // commits them. It is the panes' own gesture (the work tree is the pane's own
+  // location) and is claimed here, below the expanded terminal, so a real terminal
+  // keeps its Ctrl+G (readline's abort), exactly as it keeps Ctrl+R below. It is a
+  // chord rather than a function key because F9 is the menu bar in every orthodox
+  // file manager and the file-operation keys stop at F8.
   if (isPlainCtrl(event) && event.code === 'KeyG') {
     consume(event)
     requestCommit()
@@ -4766,7 +4855,7 @@ onBeforeUnmount(() => {
       :branch="commitJob.branch"
       :detached="commitJob.detached"
       :upstream="commitJob.upstream"
-      :entries="commitJob.entries"
+      :count="commitJob.entries.length"
       :default-message="commitJob.defaultMessage"
       :conflicted="commitJob.conflicted"
       :running="commitRunning"

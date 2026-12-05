@@ -16,6 +16,7 @@ import type {
   FindProgress,
   FsChangeEvent,
   GitChangeEvent,
+  GitCommitResult,
   GitFileBase,
   GitStatus,
   HideOutcome,
@@ -86,6 +87,12 @@ function remoteFs(target: Target): McFsApi {
         return response.ok ? String(response.data ?? '') : ''
       }),
     list: async (dir) => toResult<DirListing>(await request(id, 'fs:list', { path: dir })),
+    // The commit list is local-only, and a relay has no op for reading a set of
+    // known paths: a remote pane never asks, and answering ENOTSUP keeps it so.
+    statEntries: async () => ({
+      ok: false,
+      error: { code: 'ENOTSUP', message: 'The commit list is local only' }
+    }),
     find: async (findId: string, options: FindOptions) =>
       toResult<FindOutcome>(
         await request(id, 'find:run', {
@@ -365,7 +372,11 @@ function remoteGit(target: Target): McGitApi {
     // Committing and pushing run on the machine the work tree is on, and the
     // relay has no such ops to ask for. A remote repository is browsed and
     // marked like a local one; it is written to in the terminal the relay runs.
-    commit: async () => ({
+    commit: async (
+      _root: string,
+      _message: string,
+      _paths: string[]
+    ): Promise<Result<GitCommitResult>> => ({
       ok: false,
       error: { code: 'ENOTSUP', message: 'Committing is done on the local machine only' }
     }),

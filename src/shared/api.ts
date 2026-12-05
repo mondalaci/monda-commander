@@ -4,6 +4,7 @@ import type {
   ConflictChoice,
   CopyOutcome,
   DeleteOutcome,
+  DirEntry,
   DirListing,
   DirSize,
   DirSizeProgress,
@@ -41,6 +42,15 @@ import type {
 export interface McFsApi {
   home(): Promise<string>
   list(dir: string): Promise<Result<DirListing>>
+  /**
+   * Read the metadata of a set of paths the caller already knows — the commit
+   * list's changed entries — through the same reader a listing uses (lstat, a
+   * symlink followed for kind/size/mode, owner and group). A path that is not on
+   * disk any more (a deletion git reported) is simply absent from the answer, so
+   * the caller can blank the columns it has nothing to fill rather than showing
+   * zeros. Only the local machine answers: the commit gesture is local-only.
+   */
+  statEntries(paths: string[]): Promise<Result<DirEntry[]>>
   /**
    * Read a regular text file for the viewer. Non-regular files and binary
    * content come back as an error rather than a lossy decode.
@@ -442,13 +452,15 @@ export interface McGitApi {
    */
   fileBase(path: string): Promise<Result<GitFileBase>>
   /**
-   * Stage every change in the work tree and commit it. `root` is the
-   * `GitStatus.root`. The message's first line is the subject and the rest the
-   * body; the answer carries the new commit's oid. This is the only write the
-   * app makes to a repository's *history*, so it is deliberately all-or-nothing:
-   * `git add -A` and one commit, no partial staging the user did not ask for.
+   * Stage the entries the user picked and commit them. `root` is the
+   * `GitStatus.root`, and every path in `paths` is absolute, inside that work
+   * tree. The message's first line is the subject and the rest the body; the
+   * answer carries the new commit's oid. This is the only write the app makes to
+   * a repository's *history*: the selected entries are staged (`git add -A`) and
+   * the index is then committed, so nothing the user did not select is staged by
+   * this gesture.
    */
-  commit(root: string, message: string): Promise<Result<GitCommitResult>>
+  commit(root: string, message: string, paths: string[]): Promise<Result<GitCommitResult>>
   /**
    * Push the current branch to the one it already tracks. Not offered with no
    * upstream and on a detached HEAD; a failure — no upstream, a rejected

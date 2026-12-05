@@ -51,6 +51,7 @@ export interface HelpContext {
   quickCd: boolean
   findActive: boolean
   findScanning: boolean
+  commitList: boolean
   thumbnails: boolean
   columnEdit: boolean
   searchActive: boolean
@@ -354,14 +355,21 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
     })
   }
 
-  // A mode whose title is a question (find, quick cd) hides some of the title's
-  // own controls, so only the keys that still work are offered there.
-  const asking = ctx.quickCd || ctx.findActive
+  // A mode whose title is a question (find, quick cd, the commit list) hides
+  // some of the title's own controls, so only the keys that still work are
+  // offered there.
+  const asking = ctx.quickCd || ctx.findActive || ctx.commitList
   const titleHints: HelpHint[] = [
     key(asking ? ['Alt+H'] : ['click', 'Alt+H'], 'change this pane’s host')
   ]
-  if (ctx.hasGit && !asking) titleHints.push(key(['click', COMMIT_KEY], 'commit the work tree'))
-  titleHints.push(key(['click', VIEW_MODE_KEY], 'listing / thumbnails'))
+  if (ctx.commitList) {
+    titleHints.push(key(['click', COMMIT_KEY], 'commit the marked entries'))
+  } else if (ctx.hasGit && !asking) {
+    titleHints.push(key(['click', COMMIT_KEY], 'commit the work tree'))
+  }
+  if (!ctx.commitList) {
+    titleHints.push(key(['click', VIEW_MODE_KEY], 'listing / thumbnails'))
+  }
   titleHints.push(
     key(ctx.findActive ? [QUICK_CD_KEY] : ['click', QUICK_CD_KEY], 'quick cd')
   )
@@ -378,7 +386,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
     hints: titleHints
   })
 
-  if (!ctx.quickCd && !ctx.thumbnails) {
+  if (!ctx.quickCd && !ctx.commitList && !ctx.thumbnails) {
     entries.push({
       id: 'pane-header',
       selector: at('pane-header'),
@@ -452,6 +460,24 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
         key(['F3', 'F4', 'F5', 'F6', 'F8'], 'work as on a listing')
       ]
     })
+  } else if (ctx.commitList) {
+    entries.push({
+      id: 'pane-list',
+      selector: at('pane-list'),
+      title: 'Commit list',
+      placement: 'inside',
+      wide: true,
+      hints: [
+        key(['↑', '↓', 'PgUp', 'PgDn', 'Home', 'End'], 'move'),
+        key(['Insert'], 'mark & down'),
+        key(['*', '+', '-'], 'mark groups'),
+        key(['right-click'], 'mark'),
+        key([COMMIT_KEY], 'commit the marked entries'),
+        key(['Enter', 'double-click'], 'reveal the row'),
+        key(['F3'], 'view'),
+        key(['Esc'], 'back to the listing')
+      ]
+    })
   } else if (ctx.thumbnails) {
     entries.push({
       id: 'pane-wall',
@@ -517,7 +543,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
     })
   }
 
-  if (!ctx.quickCd) {
+  if (!ctx.quickCd && !ctx.commitList) {
     entries.push(
       ctx.archiveMode
         ? {
@@ -552,7 +578,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
   // While the media is being displayed, the footer box is empty behind the
   // display (`transferred`), so telling the reader how to enlarge it would be
   // stating a gesture that has already happened.
-  if (!ctx.quickCd && !ctx.findActive && !ctx.displayActive) {
+  if (!ctx.quickCd && !ctx.findActive && !ctx.commitList && !ctx.displayActive) {
     if (ctx.previewKind === 'audio') {
       entries.push({
         id: 'pane-audio',

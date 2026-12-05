@@ -1706,40 +1706,71 @@ keeps the two panes honest about each other's edits.
 ### Committing and pushing is a chord, not a function key
 
 The app reads git state everywhere but wrote none of it until the commit gesture:
-`Ctrl+G`, or a click on the pane title bar's git chip, opens a dialog that stages
-the whole work tree, commits it, and pushes it when the branch has an upstream. The
-key is a chord rather than an F-key on purpose. F5–F8 are the orthodox file-operation
-canon (copy, move, rename, mkdir, delete) and **F9 is the menu bar** in every file
-manager of that family — Norton Commander, Midnight Commander, FAR, Double Commander
-all put `PullDn` there and `Quit` on F10. Committing a repository is a *command*, not
-a file operation, so the orthodox home for it is a menu; until this app has one, the
-gesture takes a chord of its own (`Ctrl+G`, claimed below the expanded-terminal check
-like `Ctrl+R`, so a real terminal keeps readline's own `Ctrl+G`). F9 stays clean for
-the menu bar a later pass can build.
+`Ctrl+G`, or a click on the pane title bar's git chip, stages the changed entries
+the user marked on the pane, commits them, and pushes when the branch has an
+upstream. The key is a chord rather than an F-key on purpose. F5–F8 are the orthodox
+file-operation canon (copy, move, rename, mkdir, delete) and **F9 is the menu bar** in
+every file manager of that family — Norton Commander, Midnight Commander, FAR, Double
+Commander all put `PullDn` there and `Quit` on F10. Committing a repository is a
+*command*, not a file operation, so the orthodox home for it is a menu; until this app
+has one, the gesture takes a chord of its own (`Ctrl+G`, claimed below the
+expanded-terminal check like `Ctrl+R`, so a real terminal keeps readline's own
+`Ctrl+G`). F9 stays clean for the menu bar a later pass can build.
 
-The write is deliberately all-or-nothing. The pane's *marks* are the transfer
-gesture's — they answer "which files am I about to copy" — and reusing them as a
-staging set would give one gesture two meanings; so the dialog commits the whole work
-tree (`git add -A` plus one commit) and says so, listing every changed path it saw.
-The list is built from the pane's own `GitView`, through `lib/commit.ts`, so it and
-the row dots cannot disagree about what changed — and it draws on both halves of the
-view, `files` *and* `untracked`, because git reports a wholly untracked directory as
-one `/`-suffixed record that the listing's roll-up keeps out of `files`; a tree
-whose only change is a new folder still counts as a change in the chip, so the list
-has to name that folder or the dialog would call it clean. The message field itself
-starts with a derived default (`defaultCommitMessage`) built from the *paths*, never
-the calendar — a lone added entry is named, a directory as its contents glob
-(`2026-11/* added`, since a bare `2026-11 added` could as well be a file) and a file
-as itself, while anything mixed is counted by kind with zero kinds left out and led
-by the folder all the changes share when there is one (`2026-11/ 3 added, 1 modified`)
-— and it opens *selected*, so typing replaces the guess whole while a click or an
-arrow keeps it to edit. Enter starts a line and Shift+Enter commits — a plain
-textarea's keys with the commit on the chord, since composing is the usual intent
-and firing is deliberate; a bare Enter while the whole prefilled message is still
-selected appends *after* it rather than wiping it, and Enter on a focused button is
-left to that button, so Enter on Cancel still cancels. The message travels as a
-single `git commit -m` argument rather than on stdin: a multi-line string is one
-argv element, git takes its first line as the subject, and nothing has to be quoted.
+The gesture has two steps, both on the same key, because a commit needs something
+to commit *and* a message, and the question "which changes?" is a selection rather
+than a form. On a listing `Ctrl+G` puts the work tree's changed entries on the
+active pane as a **commit list** — a mode of the pane like quick cd and find,
+built from the pane's own `GitView` through `lib/commit.ts`, so it and the row dots
+cannot disagree about what changed, and drawing on both halves of the view, `files`
+*and* `untracked`, because git reports a wholly untracked directory as one
+`/`-suffixed record that the listing's roll-up keeps out of `files`: a tree whose
+only change is a new folder still counts as a change in the chip, so the list has to
+name that folder or it would call the tree clean. Every entry arrives **marked**, so
+the common case ("commit what changed") is one more keystroke while a partial commit
+is a matter of unmarking rows with the listing's own marks (`Insert`, right-click,
+`*`, `+`/`-`). The pane's path, watcher and shell sync go on meaning the directory
+behind the list; `Esc` gives that listing back exactly as it was. The list keeps
+**the pane's own columns** and sorts by them: each changed path's metadata is read
+on entry through the listing's own reader (`fs:stat-entries`), in batches, so the
+size, date, mode and owner columns mean what they mean everywhere — a path git
+reports as deleted has none and its columns stay blank rather than showing zeros.
+Above the header sits an instruction bar saying *step 1 of 2*, that every entry is
+marked and that unmarking is how to leave one out, with the commit and back doors
+beside it as buttons carrying their keys: the mode is a selection rather than a
+form, so what the next step is has to be on the pane, not in a tooltip.
+
+The same key on the list (or a click on the title bar's git chip) asks for the
+message of what is still marked. That dialog lists nothing: the entries are on the
+pane behind it, where they were marked, and the form says only how many paths it
+will take. Confirming stages exactly those paths (`git add -A -- <paths>`, so a
+selected deletion and a selected new folder go the same way as a modification) and
+commits the index. The marks are a staging set only *while the list is up*, which is
+what keeps the old objection to reusing them intact: on a listing a mark still means
+"this is what F5/F6/F8 acts on", and in the commit list the file operations are
+refused rather than given that second meaning — the row menu offers Commit, Mark and
+View there instead. The pane's preview strip keeps working in the list too — only a
+row whose path is gone (a deletion) has nothing to show — so a changed image, clip,
+PDF or model previews while the selection is made, exactly as it does on a listing.
+A path outside the work tree is refused rather than dropped, and a list with no
+entry marked asks for no commit rather than silently taking the cursor row.
+
+The message field itself starts with a derived default (`defaultCommitMessage`)
+built from the *marked paths*, never the calendar — a lone added entry is named, a
+directory as its contents glob (`2026-11/* added`, since a bare `2026-11 added`
+could as well be a file) and a file as itself, while anything mixed is counted by
+kind with zero kinds left out and led by the folder all the changes share when there
+is one (`2026-11/ 3 added, 1 modified`) — and it opens *selected*, so typing replaces
+the guess whole while a click or an arrow keeps it to edit. Enter starts a line and
+Shift+Enter commits — a plain textarea's keys with the commit on the chord, since
+composing is the usual intent and firing is deliberate; a bare Enter while the whole
+prefilled message is still selected appends *after* it rather than wiping it, and
+Enter on a focused button is left to that button, so Enter on Cancel still cancels.
+The message travels as a single `git commit -m` argument rather than on stdin: a
+multi-line string is one argv element, git takes its first line as the subject, and
+nothing has to be quoted. A commit that landed closes the list with the dialog, and
+a partial one leaves the rest of the work tree for a second `Ctrl+G`; a failed
+commit keeps the dialog open with the message intact.
 
 It is a *local* write. The relay carries `git:status` and `git:fileBase` so a remote
 repository is browsed and marked like a local one, but it has no commit or push op,

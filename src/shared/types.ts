@@ -243,10 +243,10 @@ export interface GitStatus {
 }
 
 /**
- * A commit the app made on the user's behalf — the stage-all-and-commit the
- * commit dialog runs. `oid` is the new commit's full object name, which the
- * dialog does not need to show but which makes the answer a real receipt rather
- * than a bare success.
+ * A commit the app made on the user's behalf — the stage-the-marked-paths-and-
+ * commit the commit dialog runs. `oid` is the new commit's full object name,
+ * which the dialog does not need to show but which makes the answer a real
+ * receipt rather than a bare success.
  */
 export interface GitCommitResult {
   oid: string

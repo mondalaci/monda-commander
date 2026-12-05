@@ -63,7 +63,7 @@ import { readableLocation, relativeLocation } from '@shared/find'
 import { docFormatFor, type DocFormat } from '@shared/doc'
 import { HIDE_MODE_OFF_TOOLTIP, HIDE_MODE_TOOLTIP } from '@shared/hide'
 import { targetHostLabel, targetLabel, type Target } from '@shared/target'
-import { COMMIT_TOOLTIP } from '@shared/git'
+import { COMMIT_KEY, COMMIT_TOOLTIP } from '@shared/git'
 import { QUICK_CD_LEAVE_TOOLTIP, QUICK_CD_TOOLTIP } from '@shared/quickCd'
 import {
   VIEW_ENTER_MAX,
@@ -392,13 +392,17 @@ const columnOrder = computed(() => props.controller.state.columnOrder)
 /** Whether the pane is showing the quick cd list instead of its directory. */
 const quickCdMode = computed(() => props.controller.state.quickCd)
 
+/** Whether the pane is showing the work tree's changed entries instead of its folder. */
+const commitMode = computed(() => props.controller.state.commit !== null)
+
 /**
- * Whether the pane is drawing its rows as a wall of thumbnails. The quick cd
- * list forces the detail listing (its rows are paths and nothing else), so the
- * mode stands aside while it is up.
+ * Whether the pane is drawing its rows as a wall of thumbnails. The name-only
+ * quick cd list and the commit list force the detail listing — a tile for a
+ * changed path could be a file that no longer exists — so the wall stands aside
+ * while one is up.
  */
 const thumbnails = computed(
-  () => props.controller.state.viewMode === 'thumbnails' && !quickCdMode.value
+  () => props.controller.state.viewMode === 'thumbnails' && !quickCdMode.value && !commitMode.value
 )
 
 /**
@@ -427,9 +431,9 @@ const hideFlashLeaving = ref(false)
 let hideFlashTimer = 0
 
 watch(hideToggleTick, () => {
-  // Nothing to show it on in quick cd mode, where the title bar carries the
-  // mode's own name instead of the folder's chips.
-  if (hideListed.value || quickCdMode.value) return
+  // Nothing to show it on in a mode whose title bar carries its own name instead
+  // of the folder's chips.
+  if (hideListed.value || quickCdMode.value || commitMode.value) return
   hideFlash.value = true
   hideFlashLeaving.value = false
   window.clearTimeout(hideFlashTimer)
@@ -444,7 +448,7 @@ watch(hideToggleTick, () => {
 // over, or the folder's own list turning up ends it — the icon is then either
 // gone with the listing it answered for, or there for good.
 watch(
-  () => [props.controller.state.path, quickCdMode.value, hideListed.value] as const,
+  () => [props.controller.state.path, quickCdMode.value, commitMode.value, hideListed.value] as const,
   () => {
     window.clearTimeout(hideFlashTimer)
     hideFlash.value = false
@@ -903,7 +907,7 @@ function cellClass(): string {
  * folder above rather than an entry in this one — so it reads blank.
  */
 function cellText(entry: PaneEntry, key: SortKey): string {
-  if (entry.isParent) return ''
+  if (entry.isParent || entry.absent) return ''
   switch (key) {
     case 'owner':
       return entry.owner ?? ''
@@ -921,6 +925,10 @@ function cellText(entry: PaneEntry, key: SortKey): string {
  * the renderer can show — an image, or a video.
  */
 const previewTarget = computed(() => {
+  // A commit-list row whose path is gone — a deletion — has nothing to preview;
+  // every other changed path previews exactly as a listed one does, so the strip
+  // keeps working while the selection is made.
+  if (entry.value?.absent) return null
   const target = previewTargetFor(entry.value)
   // A clip that needs an encode is streamed by ffmpeg from a local file, so a
   // remote one is not a footer preview: Enter fetches it and opens it here
@@ -5784,7 +5792,9 @@ function rowStale(entry: PaneEntry): boolean {
  * Both the text and its heat are read from this one answer.
  */
 function sizeBytes(entry: PaneEntry): number | undefined {
-  if (entry.isParent) return undefined
+  // A commit-list row whose path is gone — a deletion — has no size to show and
+  // a folder no walked total: its metadata columns are blank, not zero.
+  if (entry.isParent || entry.absent) return undefined
   if (entry.kind === 'directory') return props.controller.state.dirSizes.get(entry.path)
   return entry.size
 }
@@ -5917,7 +5927,7 @@ function onRenameBlur(): void {
         <span class="flex min-w-0 flex-1 items-center text-ui-sm">
           <!-- The pane's own host. It is the chip the pane is re-pointed by, and
                the one mark that says a pane is on another machine than the tab:
-               the tab can only speak for its shell. Hidden in the two modes whose
+               the tab can only speak for its shell. Hidden in the modes whose
                title is a question rather than a place. -->
           <!-- The frame is never faded with the label on an inactive title: the
                title is already `text-fg-dim`, and the chip's own opacity on top
@@ -5925,7 +5935,7 @@ function onRenameBlur(): void {
                contents and keeps a translucent frame; the active title, whose
                background is the accent, keeps the dark hairline it always had. -->
           <button
-            v-if="!findMode && !quickCdMode"
+            v-if="!findMode && !quickCdMode && !commitMode"
             ref="hostChip"
             data-host-anchor="pane"
             type="button"
@@ -6011,6 +6021,40 @@ function onRenameBlur(): void {
                it. A folder merely *named* `foo.zip` keeps the plain title colour,
                which is how the two are told apart in the title. The segments
                carry no space between them, so the title stays one path. -->
+          <!-- The commit list is about the work tree, not the folder the pane is
+               in, so the title names the tree, with its branch, and counts what
+               the list holds. The hover text carries the whole path. -->
+          <span
+            v-else-if="commitMode && controller.state.commit"
+            class="flex min-w-0 flex-1 items-center gap-2 overflow-hidden"
+            :title="controller.state.commit.root"
+          >
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3 w-3 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <line x1="6" y1="3" x2="6" y2="15" />
+              <circle cx="18" cy="6" r="3" />
+              <circle cx="6" y="18" r="3" />
+              <path d="M18 9a9 9 0 0 1-9 9" />
+            </svg>
+            <span class="shrink-0 font-medium text-fg-bright">Commit:</span>
+            <span class="min-w-0 truncate" :title="controller.state.commit.root">{{
+              controller.state.commit.root
+            }}</span>
+            <span class="shrink-0 font-mono text-ui-sm opacity-80">{{
+              controller.state.commit.branch
+            }}</span>
+            <span class="shrink-0 text-ui-sm opacity-80">{{
+              controller.state.itemCount === 1 ? '1 changed' : `${controller.state.itemCount} changed`
+            }}</span>
+          </span>
           <span v-else-if="quickCdMode" class="min-w-0 flex-1 truncate font-medium text-fg-bright">
             Quick cd
           </span>
@@ -6058,6 +6102,28 @@ function onRenameBlur(): void {
           title="Back to the listing (Escape)"
           aria-label="Close find results"
           @click.stop="controller.leaveFind()"
+        >
+          <svg
+            viewBox="0 0 24 24"
+            class="h-3.5 w-3.5"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            aria-hidden="true"
+          >
+            <path d="M6 6l12 12M18 6 6 18" />
+          </svg>
+        </button>
+        <!-- The commit list is a mode with no other way out on screen, exactly as
+             the find results are: Escape is the same gesture. -->
+        <button
+          v-if="commitMode"
+          type="button"
+          class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
+          title="Back to the listing (Escape)"
+          aria-label="Close the commit list"
+          @click.stop="controller.leaveCommit()"
         >
           <svg
             viewBox="0 0 24 24"
@@ -6133,6 +6199,7 @@ function onRenameBlur(): void {
              and keeps the title's color, so nothing up here competes with a
              selection below. Alt+T is the key. -->
         <button
+          v-if="!commitMode"
           type="button"
           class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
           :class="
@@ -6177,7 +6244,7 @@ function onRenameBlur(): void {
              the title's own color rather than the gold a mark takes, so nothing up
              here competes with a selection further down. -->
         <button
-          v-if="!findMode"
+          v-if="!findMode && !commitMode"
           type="button"
           class="flex h-5 w-5 shrink-0 items-center justify-center rounded transition-colors hover:bg-hover"
           :class="quickCdMode ? 'text-fg-bright' : 'text-fg-dim hover:text-fg'"
@@ -6215,7 +6282,7 @@ function onRenameBlur(): void {
           @after-leave="hideFlashLeaving = false"
         >
           <span
-            v-if="(hideListed || hideFlash) && !quickCdMode && !findMode"
+            v-if="(hideListed || hideFlash) && !quickCdMode && !commitMode && !findMode"
             class="flex min-w-0 shrink-0 items-center overflow-hidden"
             :class="[
               hideMode && active ? 'text-fg-bright' : 'text-fg-dim',
@@ -6297,6 +6364,73 @@ function onRenameBlur(): void {
         <div class="find-scan-line" aria-hidden="true">
           <span class="find-scan-band" />
         </div>
+      </div>
+
+      <!-- What the commit list is for, and what the next step is. The list is a
+           selection rather than a form, so the pane itself has to say that the
+           entries are marked, that unmarking is how to leave one out, and that
+           the message comes next — with both halves of the gesture on screen, so
+           neither has to be remembered from a tooltip. -->
+      <div
+        v-if="commitMode"
+        data-help="pane-commit"
+        class="flex shrink-0 flex-wrap items-center gap-x-3 gap-y-1 border-b border-border-subtle bg-bg-alt px-3 py-1 text-ui-sm"
+      >
+        <span class="flex shrink-0 items-center gap-1.5 font-medium text-fg-bright">
+          <svg
+            viewBox="0 0 24 24"
+            class="h-3 w-3"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <line x1="6" y1="3" x2="6" y2="15" />
+            <circle cx="18" cy="6" r="3" />
+            <circle cx="6" y="18" r="3" />
+            <path d="M18 9a9 9 0 0 1-9 9" />
+          </svg>
+          Commit · step 1 of 2
+        </span>
+        <span
+          class="min-w-0 flex-1 truncate text-fg-dim"
+          title="Every changed entry is marked. Unmark the ones that should not go in, then press Ctrl+G to write the message and commit the rest."
+        >
+          Every changed entry is marked — unmark what should not go in, then press Ctrl+G to
+          write the message.
+        </span>
+        <span class="flex shrink-0 items-center gap-2">
+          <button
+            type="button"
+            class="flex h-6 items-center gap-1.5 rounded border border-accent-strong bg-accent-strong/15 px-2 text-ui-sm text-accent-strong transition-colors hover:bg-accent-strong/25 disabled:cursor-not-allowed disabled:border-border disabled:bg-transparent disabled:text-fg-dim"
+            :disabled="selectedCount === 0"
+            :title="
+              selectedCount === 0
+                ? 'Mark at least one changed entry'
+                : 'Write the message and commit the marked entries'
+            "
+            @click.stop="emit('commit')"
+          >
+            <span>Commit {{ selectedCount }} marked…</span>
+            <kbd
+              class="rounded border border-current px-1 py-0.5 font-mono text-2xs leading-none opacity-80"
+              >{{ COMMIT_KEY }}</kbd
+            >
+          </button>
+          <button
+            type="button"
+            class="flex h-6 items-center gap-1.5 rounded border border-border bg-surface px-2 text-ui-sm text-fg transition-colors hover:bg-hover"
+            title="Back to the listing"
+            @click.stop="controller.leaveCommit()"
+          >
+            <span>Back</span>
+            <kbd class="rounded border border-border bg-bg-alt px-1 py-0.5 font-mono text-2xs leading-none"
+              >Esc</kbd
+            >
+          </button>
+        </span>
       </div>
 
       <div
@@ -6721,9 +6855,9 @@ function onRenameBlur(): void {
             <span
               v-else-if="col === 'modified'"
               class="w-24 shrink-0 text-right tabular-nums text-fg"
-              :title="row.entry.isParent ? undefined : formatExactDate(row.entry.mtimeMs)"
+              :title="row.entry.isParent || row.entry.absent ? undefined : formatExactDate(row.entry.mtimeMs)"
             >
-              {{ row.entry.isParent ? '' : formatRelativeDate(row.entry.mtimeMs) }}
+              {{ row.entry.isParent || row.entry.absent ? '' : formatRelativeDate(row.entry.mtimeMs) }}
             </span>
 
             <!-- The owner and the group are names, so they lead in their column
@@ -6982,6 +7116,9 @@ function onRenameBlur(): void {
             <span v-if="quickCdMode" class="shrink-0 tabular-nums">
               {{ controller.state.itemCount }} directories
             </span>
+            <span v-else-if="commitMode" class="shrink-0 tabular-nums">
+              {{ controller.state.itemCount }} changed
+            </span>
             <span v-else class="shrink-0 tabular-nums">{{ controller.state.itemCount }} items</span>
           </div>
 
@@ -7005,7 +7142,7 @@ function onRenameBlur(): void {
               }}</span>
             </span>
 
-            <template v-if="entry && !entry.isParent && !quickCdMode">
+            <template v-if="entry && !entry.isParent && !quickCdMode && !entry.absent">
               <span class="tabular-nums">{{ formatMode(entry.mode) }}</span>
               <!-- Whose the row is, beside what may be done with it — `ls -l`'s own
                    order. A row with no identity to show (an archive's entry) takes
@@ -7021,6 +7158,7 @@ function onRenameBlur(): void {
               }}</span>
             </template>
 
+            <!-- The marked set, which in the commit list is the staging set. -->
             <span v-if="selectedCount > 0" class="tabular-nums text-selected">
               {{ selectedCount }} selected · {{ selectedSizeText }}
             </span>

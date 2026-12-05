@@ -134,16 +134,22 @@ removes it (the same key a quick cd row's own menu writes for the removal),
 
 `Ctrl+O` toggles the terminal, `Ctrl+R` re-lists the active pane,
 
-`Ctrl+G` opens the commit dialog for the work tree the active pane is in: it stages
-every change, commits it with the message typed there, and pushes the branch to its
-upstream when the dialog's box is ticked — a branch with no upstream, or a detached
-HEAD, has nothing to push to and says so. The pane title bar's git chip is the same
-gesture by pointer. The commit is all-or-nothing (the whole work tree, stated in the
-dialog) and it is a *local* one: a pane on a remote target is browsed and marked but
-not written to from here. A commit that failed keeps the dialog open with git's own
-message in it, so the message can be fixed; a push that failed *after* the commit
-landed says so in the pane's notice. It is a chord rather than a function key because
-F5–F8 are the file operations and F9 is the menu bar in every orthodox file manager,
+`Ctrl+G` is the commit gesture, in two steps. On a listing it puts the work tree's
+changed entries on the active pane as a commit list — every one of them marked —
+where `Insert`, right-click, `*` and `+`/`-` choose what will go in and the footer
+counts the marked set. `Ctrl+G` again (or a click on the title bar's git chip) asks
+for the message of what is still marked and commits exactly those paths, pushing
+the branch to its upstream when the dialog's box is ticked — a branch with no
+upstream, or a detached HEAD, has nothing to push to and says so. `Esc` gives the
+listing back. The commit list's marks are the staging set, so the file operations
+(`F5`/`F6`/`F8`) and the row menu's copy/move/delete are refused there; the row
+menu offers Commit, Mark and View instead, and the pane's preview strip keeps
+previewing the row under the cursor. It is a *local* gesture: a pane on a remote
+target is browsed and marked but not written to from here. A commit that failed
+keeps the dialog open with git's own message in it, so the message can be fixed; a
+push that failed *after* the commit landed says so in the pane's notice.
+It is a chord rather than a function key because F5–F8 are the file operations and
+F9 is the menu bar in every orthodox file manager,
 
 `Ctrl+T` opens a new terminal — a fresh workspace (two panes at home plus a new
 shell) at the right of the tab strip, focused — `Ctrl+W` closes the active one

@@ -33,11 +33,11 @@ for when it is wanted are in [`docs/verifying.md`](docs/verifying.md).
 ```
 src/main/index.ts        window lifecycle, single-instance lock
 src/main/windowState.ts  remembered window size/position/maximized flag
-src/main/ipc/fs.ts       IPC: fs:home, fs:list, fs:dir-size, fs:dir-size-cancel,
-                         fs:read, fs:write, fs:read-image, fs:image-size, fs:open,
-                         fs:open-external, fs:reveal, fs:hide-add, fs:hide-remove,
-                         fs:mkdir, fs:extract, fs:compress, fs:cross-copy,
-                         fs:cross-move
+src/main/ipc/fs.ts       IPC: fs:home, fs:list, fs:stat-entries, fs:dir-size,
+                         fs:dir-size-cancel, fs:read, fs:write, fs:read-image,
+                         fs:image-size, fs:open, fs:open-external, fs:reveal,
+                         fs:hide-add, fs:hide-remove, fs:mkdir, fs:extract,
+                         fs:compress, fs:cross-copy, fs:cross-move
 src/main/crossTransfer.ts  a copy between two targets, run by the app: each end as
                          a TransferEndpoint (this machine's fs, or the relay's
                          chunk ops), measure, tree copy/move, collisions, stop,
@@ -77,8 +77,8 @@ src/main/ipc/watch.ts    IPC: fs:watch, fs:unwatch; pushes fs:changed
 src/main/ipc/git.ts      IPC: git:status, git:file-base, git:watch, git:unwatch,
                          git:commit, git:push; pushes git:changed (one watcher per
                          work tree). The two writes are local-only (ENOTSUP from
-                         the relay); commit stages all (add -A) and pushes with
-                         GIT_TERMINAL_PROMPT=0
+                         the relay); commit stages the paths it is handed
+                         (add -A -- <paths>) and pushes with GIT_TERMINAL_PROMPT=0
 src/main/gitStatus.ts    the `status --porcelain=v2` reader (pure: no Electron)
 src/main/ipc/pty.ts      IPC: pty:create/write/resize/kill/state; pushes pty:data,
                          pty:exit, pty:state (the local path; a remote shell's pty
@@ -255,8 +255,8 @@ src/renderer/src/lib/fileIcon.ts      per-entry icon: name/extension -> 24x24 sv
                                       (FILENAME_ICONS, EXTENSION_ICONS, fallback text)
 src/renderer/src/lib/gitMark.ts       git status -> per-row marks, folder roll-ups,
                                       and the palette they are drawn in
-src/renderer/src/lib/commit.ts        a pane's git view -> the commit dialog's list
-                                      of changed paths and the branch it names
+src/renderer/src/lib/commit.ts        a pane's git view -> the commit list's changed
+                                      paths and the branch it names
 src/renderer/src/lib/diff.ts          the viewer's changed-line view: a line diff
                                       against a HEAD baseline, the changed stretch
                                       within a modified pair trimmed to what differs
@@ -754,21 +754,34 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **Commit and push are `Ctrl+G`, not a function key.** F5–F8 are the orthodox
   file-operation canon and **F9 is the menu bar** in every file manager of that
   family, so committing — a command, not a file operation — takes a chord
-  (`shared/git.ts`). The gesture is all-or-nothing (`git add -A` + one commit; the
-  pane's *marks* are the transfer gesture's and are not a staging set) and
-  **local-only**: the relay has no commit/push op, so `remoteGit` answers
-  `ENOTSUP` and the write is offered only for a local pane. The message rides one
-  `-m` argv element (multi-line is fine); push runs with `GIT_TERMINAL_PROMPT=0`
-  so an uncached credential fails fast with git's own words. Both writes go
-  through `noteRepoWritten` (drop the cached status, notify watchers) so the chip
-  and rows refresh. The dialog's list comes from `lib/commit.ts` off the pane's
-  own `GitView`, so it cannot disagree with the dots — and it must include
-  `GitView.untracked` as well as `GitView.files`, because git reports a *wholly
-  untracked directory* as one record that the row collapse keeps out of `files`:
-  the chip counts it, so a tree whose only change is a new directory would
-  otherwise read as "nothing to commit".
-- **The message field starts with a derived default from the *paths*, never the
-  calendar** (`defaultCommitMessage` in `lib/commit.ts`): a lone added entry is
+  (`shared/git.ts`). The gesture has two steps, both on the same key: on a
+  listing it puts the work tree's changed entries on the active pane as a *commit
+  list* (`CommitState`, a mode like quick cd and find), every one of them marked;
+  on that list `Ctrl+G` asks for the message of what is still marked and commits
+  exactly those paths (`git add -A -- <paths>` + one commit; the pane's marks
+  *are* the staging set while the list is up). Escape gives the listing back. It
+  keeps the pane's columns — each changed path's metadata is read on entry through
+  the listing's own reader (`fs:stat-entries`), and a deletion has none, so its
+  columns stay blank — and, above the header, a *step 1 of 2* instruction bar with
+  the commit/back buttons and their keys, so the next step is on the pane. It
+  is **local-only**: the relay has no commit/push op, so `remoteGit` answers
+  `ENOTSUP` and the gesture is offered only for a local pane. The message rides
+  one `-m` argv element (multi-line is fine); push runs with
+  `GIT_TERMINAL_PROMPT=0` so an uncached credential fails fast with git's own
+  words. Both writes go through `noteRepoWritten` (drop the cached status, notify
+  watchers) so the chip and rows refresh. The list comes from `lib/commit.ts` off
+  the pane's own `GitView`, so it cannot disagree with the dots — and it must
+  include `GitView.untracked` as well as `GitView.files`, because git reports a
+  *wholly untracked directory* as one record that the row collapse keeps out of
+  `files`: the chip counts it, so a tree whose only change is a new directory
+  would otherwise read as "nothing to commit". The list's marks are the staging
+  set, so `F5`/`F6`/`F8` and the row menu's copy/move/delete are refused there
+  rather than acting on it, and the row menu offers Commit/Mark/View instead. The
+  pane's preview strip stays functional in the list (`previewTarget` only stands
+  down for a row whose path is gone), so a changed image, clip, PDF or model still
+  previews while the selection is made.
+- **The message field starts with a derived default from the *marked paths*, never
+  the calendar** (`defaultCommitMessage` in `lib/commit.ts`): a lone added entry is
   *named* — a directory as its contents glob (`2026-11/* added`), a file as itself
   (`notes.md added`) — and anything else is *counted* by kind with zero kinds left
   out, led by the folder the changes share when there is one (`2026-11/ 3 added, 1
@@ -777,7 +790,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   chord, since composing is the common case and firing is deliberate. A bare Enter
   while the whole prefilled message is still selected appends *after* it rather than
   wiping it, and Enter on a focused button stays the button's, so Enter on Cancel
-  still cancels. Added is `A`/`?`, deleted `D`, everything else modified.
+  still cancels. Added is `A`/`?`, deleted `D`, everything else modified. The
+  dialog lists nothing: the entries are on the pane behind it, where they were
+  marked.
 
 ### Marks, the right button, and the context menu
 

@@ -1,7 +1,7 @@
 import { execFile } from 'node:child_process'
 import { watch as watchPath, type FSWatcher } from 'node:fs'
 import { lstat } from 'node:fs/promises'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative, sep } from 'node:path'
 import { promisify } from 'node:util'
 import { ipcMain, webContents } from 'electron'
 import type {
@@ -498,9 +498,25 @@ function noteRepoWritten(root: string): void {
 }
 
 /**
- * Stage every change in the work tree and commit it, in one gesture. This is
- * the commit dialog's exact promise — it says it commits everything — so it
- * runs `add -A` rather than guessing which of git's two sides the user meant.
+ * How many pathspecs one `git add` call takes. A whole work tree's first commit
+ * can mark tens of thousands of entries, and an argv of that many paths would run
+ * into the system's argument limit — so the selection is staged in batches. Each
+ * call is a few milliseconds, and the entries are independent, so a batch is
+ * just as faithful as one call over all of them.
+ */
+const ADD_BATCH = 1000
+
+/**
+ * Stage the entries the user picked and commit them, in one gesture. The commit
+ * list on the pane is what picks them: every path handed here was a changed
+ * entry the user left marked, so `add -A` is run against exactly those paths
+ * rather than the whole tree. `-A` is what lets a selected deletion and a
+ * selected new folder be staged by the same call as an ordinary modification.
+ *
+ * The paths are turned into work-tree-relative ones because that is what git
+ * prints and what its pathspec is written in on every platform; a path outside
+ * the work tree is refused rather than silently dropped, since committing less
+ * than the user marked would be worse than a refusal.
  *
  * The message is passed as a single `-m` argument rather than on stdin: a
  * multi-line string is one argv element, git takes its first line as the
@@ -508,11 +524,38 @@ function noteRepoWritten(root: string): void {
  * new commit's oid is read back rather than parsed out of the commit's own
  * output, which is meant for a human.
  */
-async function commitAll(root: string, message: string): Promise<Result<GitCommitResult>> {
+async function commitPaths(
+  root: string,
+  message: string,
+  paths: string[]
+): Promise<Result<GitCommitResult>> {
   if (!(await gitAvailable())) return notARepo<GitCommitResult>()
 
+  const specs: string[] = []
+  for (const path of paths) {
+    const rel = relative(root, path)
+    if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`)) {
+      return {
+        ok: false,
+        error: { code: 'EINVAL', message: `${path} is outside the work tree` }
+      }
+    }
+    specs.push(rel)
+  }
+  if (specs.length === 0) {
+    return {
+      ok: false,
+      error: { code: 'EINVAL', message: 'Select at least one changed entry to commit' }
+    }
+  }
+
   try {
-    await gitWith(['-C', root, 'add', '-A'], COMMIT_TIMEOUT_MS)
+    for (let at = 0; at < specs.length; at += ADD_BATCH) {
+      await gitWith(
+        ['-C', root, 'add', '-A', '--', ...specs.slice(at, at + ADD_BATCH)],
+        COMMIT_TIMEOUT_MS
+      )
+    }
     await gitWith(['-C', root, 'commit', '-m', message], COMMIT_TIMEOUT_MS)
     const oid = (await gitWith(['-C', root, 'rev-parse', 'HEAD'], TIMEOUT_MS)).trim()
     noteRepoWritten(root)
@@ -585,7 +628,12 @@ export function registerGitHandlers(): void {
   // view carries and what every cache and watcher here is keyed by.
   ipcMain.handle(
     'git:commit',
-    (_event, root: string, message: string): Promise<Result<GitCommitResult>> => {
+    (
+      _event,
+      root: string,
+      message: string,
+      paths: string[]
+    ): Promise<Result<GitCommitResult>> => {
       if (typeof root !== 'string' || root.length === 0) return Promise.resolve(notARepo<GitCommitResult>())
       const text = typeof message === 'string' ? message.trim() : ''
       if (text.length === 0) {
@@ -594,7 +642,16 @@ export function registerGitHandlers(): void {
           error: { code: 'EINVAL', message: 'A commit message is required' }
         })
       }
-      return commitAll(root, text)
+      if (
+        !Array.isArray(paths) ||
+        paths.some((path) => typeof path !== 'string' || path.length === 0)
+      ) {
+        return Promise.resolve({
+          ok: false,
+          error: { code: 'EINVAL', message: 'Select at least one changed entry to commit' }
+        })
+      }
+      return commitPaths(root, text, paths)
     }
   )
 

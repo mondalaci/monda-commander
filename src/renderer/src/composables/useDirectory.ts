@@ -9,6 +9,12 @@ import { archiveSupported } from '@renderer/lib/archive'
 import { hideMode } from '@renderer/composables/useHideMode'
 import { quickCdDirs, homeDir, quickCdLabel } from '@renderer/composables/useQuickCd'
 import { buildGitView, type GitView } from '@renderer/lib/gitMark'
+import {
+  commitBranchLabel,
+  commitEntries,
+  commitRelPath,
+  type CommitEntry
+} from '@renderer/lib/commit'
 import { compileMask } from '@shared/selectMask'
 import { relativeLocation } from '@shared/find'
 import { nextViewMode, stepThumbScale, THUMB_SCALE_DEFAULT_STEP, type ViewMode } from '@shared/viewMode'
@@ -35,6 +41,13 @@ export type PaneEntry = DirEntry & {
   findParent?: string
   /** For a find result: where it sits relative to the search's root. */
   findDir?: string
+  /**
+   * For a commit-list row: the path git reported has no metadata on disk — it was
+   * deleted, or it left between the status read and the commit list. The row keeps
+   * its name and status, but the columns a file would fill are blank rather than
+   * showing zeros.
+   */
+  absent?: boolean
 }
 
 /**
@@ -78,6 +91,24 @@ export interface FindState {
 }
 
 export type ScrollAlign = 'nearest' | 'start' | 'end'
+
+/**
+ * The commit list the pane is showing: the work tree's changed entries as the
+ * pane's rows, so the commit gesture's selection is made with the listing's own
+ * marks — the cursor, Insert, right-click, the masks and the footer all work on
+ * them unchanged. It is a mode of the pane like quick cd and find: the pane's
+ * path, watcher and shell sync go on meaning the directory behind it, and a
+ * navigation leaves it. The rows carry no listing beside them — this is the work
+ * tree's status, not the folder's entries — so they all come from `GitView`.
+ */
+export interface CommitState {
+  root: string
+  branch: string
+  detached: boolean
+  upstream: string | null
+  /** Every changed entry the list was built from, by absolute path. */
+  entries: Map<string, CommitEntry>
+}
 
 /**
  * Which column the listing is ordered by, and which kinds of column a pane can
@@ -167,6 +198,13 @@ export interface PaneState {
    * listing back exactly as it was.
    */
   find: FindState | null
+  /**
+   * The commit list the pane is showing in place of its listing, or null. Like
+   * the other two modes it replaces `allRows`/`entries`/`cursor` while the pane's
+   * path and watcher go on meaning the directory behind them; the rows are the
+   * work tree's changed entries and the marks are the set to be committed.
+   */
+  commit: CommitState | null
   /**
    * The left-to-right order of the listing's columns, kept per pane. It is not
    * the sort: that says *which* column orders the rows, this says where each
@@ -394,6 +432,22 @@ export interface PaneController {
   leaveFind(): void
   /** Re-run the search the results came from, from its own start directory. */
   restartFind(): void
+  /**
+   * Replace the pane's rows with the work tree's changed entries, every one of
+   * them marked: the commit gesture's selection is made there, with the listing's
+   * own marks, before the message dialog is asked for. A clean work tree, or a
+   * pane outside one, is said in the pane's notice rather than entering an empty
+   * list.
+   */
+  beginCommit(): void
+  /** Leave the commit list and give the listing back exactly as it was. */
+  leaveCommit(): void
+  /**
+   * The commit list's marked entries, by absolute path, or null while the mode is
+   * off. Marks only — the list is a staging set, not a cursor selection, so an
+   * unmarked list asks for no commit rather than silently taking the cursor row.
+   */
+  commitTargets(): CommitEntry[] | null
   /** Swap one column's type, rebuilding the listing when it was the sorted one. */
   setColumnType(index: number, key: SortKey): void
   /**
@@ -815,6 +869,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     sortDir: 'asc',
     quickCd: false,
     find: null,
+    commit: null,
     columnOrder: ['name', 'size', 'modified'],
     columnEdit: false,
     columnFocus: 0,
@@ -921,6 +976,13 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * rebuild by.
    */
   function rebuildRows(): void {
+    // The commit list is the work tree's status rather than the directory's
+    // entries — there is no listing behind it to rebuild from — but its rows are
+    // in hand like find results, so a header click orders them directly.
+    if (state.commit !== null) {
+      state.allRows = sortEntries(state.allRows, state.sortKey, state.sortDir, state.dirSizes)
+      return
+    }
     if (state.find !== null) {
       if (state.find.ordered) {
         state.allRows = sortEntries(state.allRows, state.sortKey, state.sortDir, state.dirSizes)
@@ -950,9 +1012,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * too, keeping the cursor on the entry it was on wherever that entry survives.
    */
   watch(hideMode, () => {
-    // The rows on screen are the quick cd list or find results; the hide mode is
-    // about a directory listing, which is not the one being shown.
-    if (state.quickCd || state.find !== null) return
+    // The rows on screen are a mode's — quick cd, find results or the commit
+    // list — and the hide mode is about a directory listing, which is not the
+    // one being shown.
+    if (state.quickCd || state.find !== null || state.commit !== null) return
     const previous = current()
     state.allRows = buildRows()
     pruneSelection()
@@ -1051,6 +1114,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    */
   function beginRename(): void {
     if (state.quickCd) return
+    if (state.commit !== null) {
+      state.error = 'Leave the commit list to rename'
+      return
+    }
     if (state.find !== null) {
       state.error = 'Leave the find results to rename in place'
       return
@@ -1469,7 +1536,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   let sizeSortBurst: number | null = null
 
   function scheduleSizeSort(): void {
-    if (state.quickCd) return
+    if (state.quickCd || state.commit !== null) return
     if (state.sortKey !== 'size') return
 
     const now = performance.now()
@@ -1499,7 +1566,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
 
   /** Re-list the rows in size order, keeping the cursor on the entry it was on. */
   function sortBySizeNow(): void {
-    if (state.quickCd) return
+    if (state.quickCd || state.commit !== null) return
     if (!state.path || state.sortKey !== 'size') return
     const previous = current()
     rebuildRows()
@@ -1515,6 +1582,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // leaves the pane whole if the read fails.
     if (state.find !== null) leaveFind()
     if (state.quickCd) toggleQuickCd()
+    if (state.commit !== null) leaveCommit()
     state.loading = true
     state.error = null
     // A pending size re-order belongs to the listing being left; the new one is
@@ -1583,10 +1651,11 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * far as the row closest before it (`resolveAnchor`), never to the top.
    */
   async function refresh(focusPath?: string): Promise<void> {
-    // A watcher event is about the directory behind the quick cd list or the
-    // find results; re-listing it would replace the rows on screen with its
-    // entries. Ctrl+R over find results re-runs the search instead (App.vue).
-    if (state.quickCd || state.find !== null) return
+    // A watcher event is about the directory behind the quick cd list, the find
+    // results or the commit list; re-listing it would replace the rows on screen
+    // with its entries. Ctrl+R over find results re-runs the search instead
+    // (App.vue).
+    if (state.quickCd || state.find !== null || state.commit !== null) return
     if (state.loading) return
 
     // Asking for a fresh listing is asking the connection again, which is what a
@@ -1771,6 +1840,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * draw on.
    */
   function setViewMode(mode: ViewMode): void {
+    // The commit list is rows of changed paths, not a folder of pictures: a wall
+    // of thumbnails would draw icons for paths that may not even exist any more.
+    if (state.commit !== null) return
     if (state.viewMode === mode) return
     state.viewMode = mode
     state.columnEdit = false
@@ -1823,13 +1895,14 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
 
   /**
    * The listing the pane was showing when a mode that replaces the rows took its
-   * place — the quick cd list, or Find file's results — so leaving the mode gives
-   * it back exactly as it was. Only one such mode is on at a time, so one stash
-   * serves both. It is held here and not in `state` because it is the *previous*
-   * listing, never something the view draws. The marks are stashed as a copy
-   * because find results carry marks of their own. The sort is stashed too: quick
-   * cd never touches it, but a header click over find results gives *the results*
-   * an order, and the listing behind them must come back in the order it had.
+   * place — the quick cd list, Find file's results, or the commit list — so
+   * leaving the mode gives it back exactly as it was. Only one such mode is on at
+   * a time, so one stash serves all three. It is held here and not in `state`
+   * because it is the *previous* listing, never something the view draws. The
+   * marks are stashed as a copy because every mode carries marks of its own. The
+   * sort is stashed too: quick cd never touches it, but a header click over find
+   * results gives *the results* an order, and the listing behind them must come
+   * back in the order it had.
    */
   let browseListing: {
     allRows: PaneEntry[]
@@ -1843,6 +1916,41 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     searchQuery: string
     selected: Set<string>
   } | null = null
+
+  /** Keep the listing a mode is about to replace, so leaving the mode restores it. */
+  function holdListing(): void {
+    browseListing = {
+      allRows: state.allRows,
+      entries: state.entries,
+      itemCount: state.itemCount,
+      cursor: state.cursor,
+      parent: state.parent,
+      sortKey: state.sortKey,
+      sortDir: state.sortDir,
+      searchActive: state.searchActive,
+      searchQuery: state.searchQuery,
+      selected: new Set(state.selected)
+    }
+  }
+
+  /** Give back the listing `holdListing` kept, exactly as it was. */
+  function restoreListing(): void {
+    const held = browseListing
+    browseListing = null
+    if (held === null) return
+    state.allRows = held.allRows
+    state.entries = held.entries
+    state.itemCount = held.itemCount
+    state.cursor = held.cursor
+    state.parent = held.parent
+    state.sortKey = held.sortKey
+    state.sortDir = held.sortDir
+    state.searchActive = held.searchActive
+    state.searchQuery = held.searchQuery
+    state.selected = held.selected
+    state.scrollAlign = 'nearest'
+    state.animateScroll = false
+  }
 
   /**
    * Rebuild the pane's rows from the current quick cd list. `focusPath` keeps the
@@ -1868,43 +1976,18 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * archive as it can anywhere else.
    */
   function toggleQuickCd(): void {
-    // The two modes replace the same held listing, so the results give it back
-    // before the quick cd list takes its place.
+    // The modes replace the same held listing, so the results and the commit list
+    // give it back before the quick cd list takes its place.
     if (state.find !== null) leaveFind()
+    if (state.commit !== null) leaveCommit()
 
     if (state.quickCd) {
       state.quickCd = false
-      const held = browseListing
-      browseListing = null
-      if (held) {
-        state.allRows = held.allRows
-        state.entries = held.entries
-        state.itemCount = held.itemCount
-        state.cursor = held.cursor
-        state.parent = held.parent
-        state.sortKey = held.sortKey
-        state.sortDir = held.sortDir
-        state.searchActive = held.searchActive
-        state.searchQuery = held.searchQuery
-        state.selected = held.selected
-        state.scrollAlign = 'nearest'
-        state.animateScroll = false
-      }
+      restoreListing()
       return
     }
 
-    browseListing = {
-      allRows: state.allRows,
-      entries: state.entries,
-      itemCount: state.itemCount,
-      cursor: state.cursor,
-      parent: state.parent,
-      sortKey: state.sortKey,
-      sortDir: state.sortDir,
-      searchActive: state.searchActive,
-      searchQuery: state.searchQuery,
-      selected: new Set(state.selected)
-    }
+    holdListing()
     state.quickCd = true
     // The list is meant to be typed into: the incremental search is opened with
     // it, so the folders can be filtered from the moment the mode comes on. The
@@ -1978,23 +2061,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     if (find === null) return
     api.fs.cancelFind(find.id)
     state.find = null
-
-    const held = browseListing
-    browseListing = null
-    if (held) {
-      state.allRows = held.allRows
-      state.entries = held.entries
-      state.itemCount = held.itemCount
-      state.cursor = held.cursor
-      state.parent = held.parent
-      state.sortKey = held.sortKey
-      state.sortDir = held.sortDir
-      state.searchActive = held.searchActive
-      state.searchQuery = held.searchQuery
-      state.selected = held.selected
-    }
-    state.scrollAlign = 'nearest'
-    state.animateScroll = false
+    restoreListing()
   }
 
   /**
@@ -2044,19 +2111,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     }
     if (state.find !== null) leaveFind()
     if (state.quickCd) toggleQuickCd()
+    if (state.commit !== null) leaveCommit()
 
-    browseListing = {
-      allRows: state.allRows,
-      entries: state.entries,
-      itemCount: state.itemCount,
-      cursor: state.cursor,
-      parent: state.parent,
-      sortKey: state.sortKey,
-      sortDir: state.sortDir,
-      searchActive: state.searchActive,
-      searchQuery: state.searchQuery,
-      selected: new Set(state.selected)
-    }
+    holdListing()
 
     // A search's id is its own across the whole app: two panes can start one in
     // the same millisecond, and a batch must never land in the other's rows.
@@ -2120,6 +2177,145 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     }
     leaveFind()
     startFind(options)
+  }
+
+  /**
+   * A counter for the commit list's metadata reads: bumping it abandons whatever
+   * read is still out, so an answer for a list that was left cannot fill rows the
+   * pane is showing now.
+   */
+  let commitRun = 0
+
+  /**
+   * The commit list, as the pane's rows: one row per changed path, named by its
+   * work-tree-relative path so two files of one name are told apart, with the
+   * status carried by the git dot the row already reads from the pane's view. The
+   * metadata is asked for separately (`hydrateCommitRows`) because it is not part
+   * of a git status: until it lands — and for a deletion, which has none — the
+   * row is marked `absent` and the metadata columns stay blank.
+   */
+  function commitRows(entries: CommitEntry[], root: string): PaneEntry[] {
+    return entries.map((entry) => ({
+      name: commitRelPath(root, entry.path),
+      path: entry.path,
+      kind: entry.directory ? ('directory' as const) : ('file' as const),
+      isSymlink: false,
+      symlinkTarget: null,
+      size: 0,
+      mtimeMs: 0,
+      mode: 0,
+      owner: null,
+      group: null,
+      absent: true
+    }))
+  }
+
+  /**
+   * Fill the commit list's rows with what is on disk, through the listing's own
+   * reader. A changed path that exists gets its size, date, mode and owner like a
+   * listed entry; one git reports as deleted (or that left since) stays `absent`,
+   * so the columns it cannot fill are blank instead of zero. The `run` token makes
+   * a late answer harmless: leaving the list, or replacing it with a newer list,
+   * takes the rows it was read for with it.
+   */
+  async function hydrateCommitRows(entries: CommitEntry[], run: number): Promise<void> {
+    const result = await api.fs.statEntries(entries.map((entry) => entry.path))
+    if (!result.ok || run !== commitRun || state.commit === null) return
+
+    const stats = new Map(result.data.map((entry) => [entry.path, entry]))
+    const previous = current()
+    const rows = state.allRows.map((row) => {
+      const stat = stats.get(row.path)
+      // The list's own relative path is what the row is called, and the git dot
+      // is read from the pane's view, so the stat fills the metadata only.
+      if (!stat) return { ...row, absent: true }
+      return { ...stat, name: row.name, absent: false }
+    })
+
+    state.allRows = sortEntries(rows, state.sortKey, state.sortDir, state.dirSizes)
+    applyFilter(previous)
+  }
+
+  /**
+   * Replace the pane's rows with the work tree's changed entries. Every entry is
+   * marked to begin with: the gesture's common case is "commit what changed", and
+   * the user then unmarks what should not go in — which is why the whole list
+   * arrives as the selection rather than as a blank one. The pane's own directory
+   * is held aside exactly as quick cd's is, so leaving the mode is a restore, and
+   * the pane's columns are untouched: the list fills them as the files answer.
+   */
+  function beginCommit(): void {
+    const view = state.git
+    if (view === null) {
+      state.error = 'Not a git repository'
+      return
+    }
+
+    const entries = commitEntries(view)
+    if (entries.length === 0) {
+      state.error = 'Nothing to commit — the work tree is clean'
+      return
+    }
+
+    if (state.find !== null) leaveFind()
+    if (state.quickCd) toggleQuickCd()
+    if (state.commit !== null) leaveCommit()
+    holdListing()
+
+    state.commit = {
+      root: view.root,
+      branch: commitBranchLabel(view),
+      detached: view.detached,
+      upstream: view.upstream,
+      entries: new Map(entries.map((entry) => [entry.path, entry]))
+    }
+    state.parent = null
+    // The list is a listing of its own, so it starts ordered by name whatever the
+    // folder behind it was ordered by; the listing's sort is held with the rest of
+    // it and given back on the way out.
+    state.sortKey = 'name'
+    state.sortDir = 'asc'
+    state.allRows = sortEntries(commitRows(entries, view.root), 'name', 'asc', state.dirSizes)
+    state.entries = state.allRows
+    state.itemCount = entries.length
+    state.cursor = 0
+    state.searchActive = false
+    state.searchQuery = ''
+    state.selected = new Set(entries.map((entry) => entry.path))
+    state.renaming = null
+    state.scrollAlign = 'nearest'
+    state.animateScroll = false
+    state.error = null
+
+    const run = (commitRun += 1)
+    void hydrateCommitRows(entries, run)
+  }
+
+  /** Leave the commit list and give the listing back exactly as it was. */
+  function leaveCommit(): void {
+    if (state.commit === null) return
+    state.commit = null
+    // Whoever was reading this list's metadata has nothing left to fill.
+    commitRun += 1
+    restoreListing()
+  }
+
+  /**
+   * The commit list's marked entries, or null while the mode is off. Marks only:
+   * the cursor row is not a fallback here, because the list's marks *are* the
+   * staging set and a silent one-row commit is not what an empty selection means.
+   */
+  function commitTargets(): CommitEntry[] | null {
+    const mode = state.commit
+    if (mode === null) return null
+
+    const picked: CommitEntry[] = []
+    for (const row of state.allRows) {
+      if (row.isParent || !state.selected.has(row.path)) continue
+      const entry = mode.entries.get(row.path)
+      if (entry) picked.push(entry)
+    }
+    return picked
   }
 
   /**
@@ -2318,7 +2514,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * before is taken away.
    */
   function sizeDirectory(): boolean {
-    if (state.quickCd) return false
+    // The commit list's folders are paths git reported, not entries of the folder
+    // on screen; sizing them is a question about a listing it is not showing.
+    if (state.quickCd || state.commit !== null) return false
     const entry = current()
     if (!entry) return false
 
@@ -2770,6 +2968,19 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     const entry = current()
     if (!entry) return
 
+    // A commit-list row is a changed path in the work tree, not something the pane
+    // is showing: Enter reveals it — a file's folder with the file under the
+    // cursor, a changed folder itself — and `navigateTo` leaves the list on the way.
+    if (state.commit !== null) {
+      if (entry.isParent) return
+      if (entry.kind === 'directory') {
+        await navigateTo(entry.path)
+        return
+      }
+      await navigateTo(parentOf(entry.path), entry.path)
+      return
+    }
+
     // A find result is where the entry is, not something the pane is showing:
     // Enter reveals it — a file's folder with the file under the cursor, a
     // matched folder itself — and `navigateTo` leaves the results on the way.
@@ -2915,6 +3126,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     stopFind,
     leaveFind,
     restartFind,
+    beginCommit,
+    leaveCommit,
+    commitTargets,
     setColumnType,
     addColumn,
     removeColumn,

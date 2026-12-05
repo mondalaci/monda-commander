@@ -1,7 +1,5 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref } from 'vue'
-import { sideColor } from '@renderer/lib/gitMark'
-import { commitRelPath, type CommitEntry } from '@renderer/lib/commit'
 
 const props = defineProps<{
   /** The work tree's root, shown so the scope is never in doubt. */
@@ -10,7 +8,12 @@ const props = defineProps<{
   detached: boolean
   /** The upstream a push would reach, or null with none. */
   upstream: string | null
-  entries: CommitEntry[]
+  /**
+   * How many changed entries the pane's commit list left marked. The list itself
+   * is the pane's, behind this dialog; the dialog only says how many paths it
+   * will stage.
+   */
+  count: number
   /**
    * The message the field starts with, derived from the changes — selected on
    * open, so typing replaces it wholesale. See `defaultCommitMessage`.
@@ -18,7 +21,7 @@ const props = defineProps<{
   defaultMessage: string
   /**
    * How many of those entries are conflicted. A non-zero count is warned about:
-   * the whole work tree is about to be committed, conflict markers and all.
+   * the marked entries are about to be committed, conflict markers and all.
    */
   conflicted: number
   /** A commit or push is in flight; every control is held. */
@@ -48,15 +51,10 @@ const push = ref(false)
 
 const subject = computed(() => message.value.trim().split('\n', 1)[0]?.trim() ?? '')
 const canCommit = computed(
-  () => subject.value.length > 0 && props.entries.length > 0 && !props.running
+  () => subject.value.length > 0 && props.count > 0 && !props.running
 )
 
 const actionLabel = computed(() => (push.value ? 'Commit & push' : 'Commit'))
-
-/** The path as the list shows it: relative to the work tree, not absolute. */
-function rel(path: string): string {
-  return commitRelPath(props.root, path)
-}
 
 onMounted(() => {
   push.value = canPush.value
@@ -72,9 +70,10 @@ onMounted(() => {
 })
 
 /**
- * The one button the dialog has: stage everything and commit it, pushing after
- * when asked. A conflict is not refused — committing a merge is legitimate —
- * but it is the user's to accept, which the warning above the buttons is for.
+ * The one button the dialog has: stage the entries the pane left marked and
+ * commit them, pushing after when asked. A conflict is not refused — committing
+ * a merge is legitimate — but it is the user's to accept, which the warning
+ * above the buttons is for.
  */
 function submit(): void {
   if (!canCommit.value) return
@@ -180,43 +179,29 @@ function onKey(event: KeyboardEvent): void {
           <path d="M18 9a9 9 0 0 1-9 9" />
         </svg>
         <span class="min-w-0 flex-1 truncate text-ui-lg text-fg-bright">Commit changes</span>
+        <span class="shrink-0 text-ui-sm text-fg-dim">step 2 of 2</span>
         <span class="shrink-0 font-mono text-ui-sm text-fg-dim">{{ branch }}</span>
       </div>
 
       <div class="flex min-h-0 flex-col gap-2 px-4 py-3">
         <p class="truncate font-mono text-ui-sm text-fg-dim" :title="root">{{ root }}</p>
 
-        <!-- The scope, said plainly: this stages and commits the whole work
-             tree, not the directory the pane happens to be showing. -->
+        <!-- The scope, said plainly: it stages and commits the entries the pane's
+             commit list left marked, not the directory the pane happens to be
+             showing. The list itself is behind this dialog, where it was marked. -->
         <p class="text-ui-sm text-fg-dim">
-          <template v-if="entries.length === 0">Nothing to commit — the work tree is clean.</template>
+          <template v-if="count === 0">No changed entry is marked in the pane.</template>
           <template v-else>
-            {{ entries.length === 1 ? '1 changed entry' : `${entries.length} changed entries` }} —
-            all of them will be staged and committed.
+            {{ count === 1 ? '1 changed entry' : `${count} changed entries` }} marked in the
+            pane — {{ count === 1 ? 'it' : 'all of them' }} will be staged and committed.
           </template>
         </p>
 
-        <ul
-          v-if="entries.length > 0"
-          class="max-h-52 shrink-0 overflow-y-auto rounded border border-border bg-bg-alt py-1 font-mono text-ui-sm"
-        >
-          <li
-            v-for="entry in entries"
-            :key="entry.path"
-            class="flex items-baseline gap-2 px-2 py-0.5"
-            :title="entry.label"
-          >
-            <span class="w-3 shrink-0 text-center" :style="{ color: sideColor(entry.letter) }">{{
-              entry.letter
-            }}</span>
-            <span class="min-w-0 flex-1 truncate text-fg">{{ rel(entry.path) }}{{ entry.directory ? '/' : '' }}</span>
-          </li>
-        </ul>
-
-        <!-- A merge mid-flight is worth a word: `add -A` stages the conflict
-             markers too, so committing here is a decision, not an accident. -->
+        <!-- A merge mid-flight is worth a word: staging conflicted paths records
+             the conflict markers as they stand, so committing here is a decision,
+             not an accident. -->
         <p v-if="conflicted > 0" class="text-ui-sm text-danger">
-          {{ conflicted === 1 ? '1 path is conflicted' : `${conflicted} paths are conflicted` }} —
+          {{ conflicted === 1 ? '1 marked path is conflicted' : `${conflicted} marked paths are conflicted` }} —
           committing will record the conflict markers as they stand.
         </p>
 

@@ -5,6 +5,7 @@ import type {
   ConflictChoice,
   CopyOutcome,
   DeleteOutcome,
+  DirEntry,
   DirListing,
   DirSize,
   DirSizeProgress,
@@ -41,6 +42,8 @@ const api: McApi = {
   fs: {
     home: () => ipcRenderer.invoke('fs:home'),
     list: (dir: string): Promise<Result<DirListing>> => ipcRenderer.invoke('fs:list', dir),
+    statEntries: (paths: string[]): Promise<Result<DirEntry[]>> =>
+      ipcRenderer.invoke('fs:stat-entries', paths),
     dirSize: (target: string): Promise<Result<DirSize>> =>
       ipcRenderer.invoke('fs:dir-size', target),
     diskUsage: (target: string): Promise<Result<DiskUsage>> =>
@@ -225,8 +228,8 @@ const api: McApi = {
     status: (dir: string): Promise<Result<GitStatus>> => ipcRenderer.invoke('git:status', dir),
     fileBase: (path: string): Promise<Result<GitFileBase>> =>
       ipcRenderer.invoke('git:file-base', path),
-    commit: (root: string, message: string): Promise<Result<GitCommitResult>> =>
-      ipcRenderer.invoke('git:commit', root, message),
+    commit: (root: string, message: string, paths: string[]): Promise<Result<GitCommitResult>> =>
+      ipcRenderer.invoke('git:commit', root, message, paths),
     push: (root: string): Promise<Result<GitPushResult>> =>
       ipcRenderer.invoke('git:push', root),
     watch: (root: string): Promise<void> => ipcRenderer.invoke('git:watch', root),

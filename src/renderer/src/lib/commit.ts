@@ -1,11 +1,11 @@
 import { markFor, type GitView } from '@renderer/lib/gitMark'
 
 /**
- * The commit gesture's small model, kept out of both the app and the dialog so
- * neither has to know how a pane's git view becomes a list of changed paths.
+ * The commit gesture's small model, kept out of both the app and the pane so
+ * neither has to know how a pane's git view becomes the rows of a commit list.
  */
 
-/** One changed path, as the dialog lists it. */
+/** One changed path, as the commit list and the dialog's count read it. */
 export interface CommitEntry {
   /** Absolute path, as the pane's git view keys its marks. */
   path: string
@@ -19,7 +19,7 @@ export interface CommitEntry {
 
 /**
  * What a wholly untracked directory is, in words. The same mark the rows use, so
- * the dialog and a folder's dot agree about it.
+ * the commit list and a folder's dot agree about it.
  */
 const UNTRACKED = markFor('?', '?', null)
 
@@ -28,10 +28,10 @@ const UNTRACKED = markFor('?', '?', null)
  * way twice. Two sources, because git reports changes two ways: an ordinary
  * change is a file record (`view.files`, keyed by absolute path), while a *wholly
  * untracked directory* is one `/`-suffixed record that the view keeps apart
- * (`view.untracked`) — the folder's own row wants that collapse, but the dialog
- * has to list it or a tree whose only change is a new directory would count as a
- * change in the chip and read as nothing to commit here. Both sources together
- * are exactly what `summary.changed` counts.
+ * (`view.untracked`) — the folder's own row wants that collapse, but the commit
+ * list has to show it or a tree whose only change is a new directory would count
+ * as a change in the chip and read as nothing to commit here. Both sources
+ * together are exactly what `summary.changed` counts.
  */
 export function commitEntries(view: GitView): CommitEntry[] {
   const files = [...view.files.entries()].map(([path, mark]) => ({
@@ -50,9 +50,10 @@ export function commitEntries(view: GitView): CommitEntry[] {
 }
 
 /**
- * A path as the dialog shows it: relative to the work tree, forward-slashed the
- * way git prints it. The fallback (a path the root does not prefix) is the path
- * itself, which should not happen but reads better than an empty string.
+ * A path as the commit list and the dialog show it: relative to the work tree,
+ * forward-slashed the way git prints it. The fallback (a path the root does not
+ * prefix) is the path itself, which should not happen but reads better than an
+ * empty string.
  */
 export function commitRelPath(root: string, path: string): string {
   const base = root.replace(/[\\/]+$/, '')
@@ -62,7 +63,7 @@ export function commitRelPath(root: string, path: string): string {
 
 /**
  * The message the dialog starts with, so the common case is a keystroke from
- * done. It is built from the *paths*, never from the calendar:
+ * done. It is built from the *selected paths*, never from the calendar:
  *
  * - A **lone added entry** is named: a directory becomes its contents glob —
  *   `2026-11/* added`, the files that arrived under it — and a file is itself,
@@ -75,8 +76,7 @@ export function commitRelPath(root: string, path: string): string {
  * a modification, a rename, a type change, a conflict — counts as modified, which
  * is the word a commit body would use for any of them.
  */
-export function defaultCommitMessage(view: GitView): string {
-  const entries = commitEntries(view)
+export function defaultCommitMessage(root: string, entries: CommitEntry[]): string {
   if (entries.length === 0) return ''
 
   const added = entries.filter((entry) => entry.letter === 'A' || entry.letter === '?')
@@ -88,7 +88,7 @@ export function defaultCommitMessage(view: GitView): string {
   // says "the files of 2026-11" while "2026-11 added" could as well be a file.
   if (entries.length === 1 && added.length === 1) {
     const entry = entries[0]!
-    const rel = commitRelPath(view.root, entry.path)
+    const rel = commitRelPath(root, entry.path)
     return entry.directory ? `${rel}/* added` : `${rel} added`
   }
 
@@ -98,7 +98,7 @@ export function defaultCommitMessage(view: GitView): string {
   if (deleted.length > 0) parts.push(`${deleted.length} deleted`)
   const counts = parts.join(', ')
 
-  const shared = commonChangeDir(view.root, entries)
+  const shared = commonChangeDir(root, entries)
   return shared === '' ? counts : `${shared}/ ${counts}`
 }
 

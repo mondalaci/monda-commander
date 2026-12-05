@@ -1212,6 +1212,33 @@ export async function listDirectory(input: string): Promise<ListingEntries> {
 }
 
 /**
+ * How many metadata reads a commit list keeps in flight at once. A changed set
+ * can be thousands of paths, and the fs thread pool is small, so the reads are
+ * batched exactly as a directory listing batched its own: enough to saturate the
+ * pool, not enough to flood it.
+ */
+const STAT_ENTRIES_BATCH = 16
+
+/**
+ * The metadata of a set of paths the caller already knows. Every path goes
+ * through the listing's own reader, so a commit-list row and a listed row mean
+ * the same thing — a symlink is followed for the kind, size and mode. A path git
+ * reports as deleted (or one that has left since) has no answer and is simply
+ * left out, rather than failing the batch or being reported as a zero.
+ */
+async function statEntries(paths: string[]): Promise<DirEntry[]> {
+  const entries: DirEntry[] = []
+  for (let at = 0; at < paths.length; at += STAT_ENTRIES_BATCH) {
+    const batch = paths.slice(at, at + STAT_ENTRIES_BATCH)
+    const settled = await Promise.allSettled(
+      batch.map((target) => readEntry(path.dirname(target), path.basename(target)))
+    )
+    for (const item of settled) if (item.status === 'fulfilled') entries.push(item.value)
+  }
+  return entries
+}
+
+/**
  * How often a walk may report its running total. A tree can hold hundreds of
  * thousands of files, so a message per entry would cost more than the walking;
  * ten a second is enough for a row to visibly count up and cheap enough that the
@@ -1699,6 +1726,26 @@ export function registerFsHandlers(): void {
       return { ok: false, error: toFsError(error) }
     }
   })
+
+  // The metadata of the paths a commit list already knows. It is not a listing:
+  // there is no directory to read, and the caller supplies the entries — the work
+  // tree's changed paths — that git reported. Local-only, like the commit itself.
+  ipcMain.handle(
+    'fs:stat-entries',
+    async (_event, paths: unknown): Promise<Result<DirEntry[]>> => {
+      if (
+        !Array.isArray(paths) ||
+        paths.some((target) => typeof target !== 'string' || target.length === 0)
+      ) {
+        return { ok: false, error: { code: 'EINVAL', message: 'No paths to stat' } }
+      }
+      try {
+        return { ok: true, data: await statEntries(paths as string[]) }
+      } catch (error) {
+        return { ok: false, error: toFsError(error) }
+      }
+    }
+  )
 
   // Whether a pane can enter archives at all. Asked once by the renderer; false
   // is why Enter on a `.zip` opens it with the system instead.
