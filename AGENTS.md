@@ -1135,7 +1135,14 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   bytes at the other, and the walk's pace at its right (`107,056` over `files/s`) —
   the measuring counterpart of the copy's percentage and ETA. The band travels in
   `warning` orange, vivid at `warning/70`: measuring is its own phase, and the copy's
-  blue is not used before it starts. The rows below are an accumulating log of the
+  blue is not used before it starts. The header's top right names the two steps —
+  `1 Measure` and `2 Copy` (the mode's own verb: Move, Extract, Compress, Delete) —
+  the active one tinted in its phase's colour, orange for measuring and blue for
+  writing, the other dimmed. The two are separate chips with a neutral arrow between
+  them, and each chip's border, fill and text transition (300 ms), so the highlight
+  fades across as the phase changes. The step is read
+  from whether the total is known, so an error during measuring leaves step 1
+  current. The rows below are an accumulating log of the
   files found — `MeasureProgress.found` carries those since the last report
   (`MEASURE_FOUND_MAX` caps one report) and `useTransfers` appends them like the copy
   log's — inside the same `max-h-52` scroll container, following the newest unless

@@ -1406,7 +1406,12 @@ files found at one end and their bytes at the other, and the walk's pace at its
 right (`107,056` over `files/s`) — the measuring counterpart of the copy's
 percentage and ETA. A fraction cannot exist before the walk ends, so the band
 travelling inside that bar takes the measuring orange, vivid at `warning/70` rather
-than the copy's blue, and the pace is the reading. The rows beneath are an
+than the copy's blue, and the pace is the reading. The header's top right names the
+two steps — `1 Measure` and `2 Copy` (the mode's verb) — as separate chips with a
+neutral arrow between them; the active chip's border, fill and text transition
+(300 ms) between the measuring orange and the writing blue. A known total is what
+moves it from one to two, so a failure during measuring leaves the first step
+current. The rows beneath are an
 accumulating log — `MeasureProgress.found` carries the files found since the last
 report (`MEASURE_FOUND_MAX` a batch), appended like the copy log's rows and kept in
 the same `max-h-52` scroll container that follows the newest — rather than a fixed

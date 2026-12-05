@@ -362,7 +362,10 @@ enough keeps it up as the progress. The whole job sits at the top — a `Total` 
 whose two ends carry the file count and the bytes, with its percentage and the
 remaining time beside it — and the files it is made of are a stack of thick bars
 beneath it, each with its path and size written on it, appended as the files start
-and scrolled to the newest. While the source is still being weighed there is no
+and scrolled to the newest. The dialog's top right names the two steps, `1 Measure`
+and the operation's own second step (`2 Copy`, `2 Move`, …) as two chips with a
+neutral arrow between them; the active chip's tint and text transition between the
+phase's orange and blue. While the source is still being weighed there is no
 total to draw, so the dialog shows the ghost in its place: the files the walk has
 found so far, and how many it has found — the same label/readout/right-reading row
 the copy's `Total` uses (`Found … 107,056 files/s`), its band in the measuring orange

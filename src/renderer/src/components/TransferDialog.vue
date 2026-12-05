@@ -59,6 +59,29 @@ const isExtract = computed(() => props.task.mode === 'extract')
 const isCompress = computed(() => props.task.mode === 'compress')
 const phrase = computed(() => transferPhrase(props.task))
 
+/**
+ * The dialog's two steps: the walk that weighs the job, then the work itself. The
+ * step is read from the task rather than from a timer — a known total means the
+ * weighing is over — so an error during measuring leaves the first step current.
+ */
+const step = computed(() => (props.task.totalFiles > 0 || props.task.total > 0 ? 2 : 1))
+
+/** The second step's own word, since the dialog serves copy, move, extract, compress and delete. */
+const stageVerb = computed(() => {
+  switch (props.task.mode) {
+    case 'move':
+      return 'Move'
+    case 'delete':
+      return 'Delete'
+    case 'extract':
+      return 'Extract'
+    case 'compress':
+      return 'Compress'
+    default:
+      return 'Copy'
+  }
+})
+
 /** A stop that has been asked for but not yet confirmed by main. */
 const cancelling = computed(() => props.task.status === 'running' && props.task.stopRequested)
 
@@ -436,6 +459,42 @@ const notes = computed(() => {
         <span class="min-w-0 flex-1 truncate text-ui-lg text-fg-bright" :title="phrase">
           {{ phrase }}
         </span>
+        <div class="flex shrink-0 items-center gap-1.5 text-2xs" aria-hidden="true">
+          <span
+            class="flex h-[18px] items-center gap-1 rounded-full border px-2 transition-colors duration-300 ease-out"
+            :class="
+              step === 1
+                ? 'border-warning/30 bg-warning/15 text-warning'
+                : 'border-border-subtle text-fg-dim'
+            "
+          >
+            <span class="tabular-nums">1</span>
+            <span>Measure</span>
+          </span>
+          <svg
+            viewBox="0 0 24 24"
+            class="h-3 w-3 shrink-0 text-fg-dim"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.9"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M5 12h13M12 6l6 6-6 6" />
+          </svg>
+          <span
+            class="flex h-[18px] items-center gap-1 rounded-full border px-2 transition-colors duration-300 ease-out"
+            :class="
+              step === 2
+                ? 'border-accent-strong/30 bg-accent-strong/15 text-accent-strong'
+                : 'border-border-subtle text-fg-dim'
+            "
+          >
+            <span class="tabular-nums">2</span>
+            <span>{{ stageVerb }}</span>
+          </span>
+        </div>
         <svg
           v-if="task.status === 'done'"
           viewBox="0 0 24 24"
