@@ -24,6 +24,7 @@ import type {
   HideOutcome,
   ImagePreview,
   ModelData,
+  MountUsage,
   PixelSize,
   MoveOutcome,
   PtyDataEvent,
@@ -48,6 +49,8 @@ const api: McApi = {
       ipcRenderer.invoke('fs:dir-size', target),
     diskUsage: (target: string): Promise<Result<DiskUsage>> =>
       ipcRenderer.invoke('fs:disk-usage', target),
+    mounts: (target: string): Promise<Result<MountUsage[]>> =>
+      ipcRenderer.invoke('fs:mounts', target),
     cancelDirSize: () => ipcRenderer.send('fs:dir-size-cancel'),
     onDirSizeProgress: (handler: (event: DirSizeProgress) => void) => {
       const listener = (_event: IpcRendererEvent, payload: DirSizeProgress) => handler(payload)

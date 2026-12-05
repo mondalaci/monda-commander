@@ -18,6 +18,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -1015,15 +1016,24 @@ func diskUsage(input string) (*DiskUsage, error) {
 	}, nil
 }
 
-// mountPointFor reads the longest mount point in /proc/self/mountinfo that holds
-// the path, so a directory on a nested mount answers with the inner one rather
-// than the root. Null when the file cannot be read.
-func mountPointFor(target string) *string {
+// MountRecord is one mount /proc/self/mountinfo names: where it is, what it is,
+// and what it is mounted from.
+type MountRecord struct {
+	Mount  string
+	FsType string
+	Source string
+}
+
+// readMounts lists every mount /proc/self/mountinfo names, deduplicated by mount
+// point — a later line overmounts an earlier one at the same place, so the last
+// one is what is actually there. Nil on a host without /proc.
+func readMounts() []MountRecord {
 	data, err := os.ReadFile("/proc/self/mountinfo")
 	if err != nil {
 		return nil
 	}
-	best := ""
+	byMount := map[string]MountRecord{}
+	order := []string{}
 	for _, line := range strings.Split(string(data), "\n") {
 		if line == "" {
 			continue
@@ -1032,18 +1042,154 @@ func mountPointFor(target string) *string {
 		if len(fields) < 5 {
 			continue
 		}
-		mount := decodeMountPath(fields[4])
-		if !isWithinMount(target, mount) {
+		separator := -1
+		for i, field := range fields {
+			if field == "-" {
+				separator = i
+				break
+			}
+		}
+		if separator < 0 || separator+2 >= len(fields) {
 			continue
 		}
-		if len(mount) > len(best) {
-			best = mount
+		mount := decodeMountPath(fields[4])
+		if _, seen := byMount[mount]; !seen {
+			order = append(order, mount)
+		}
+		byMount[mount] = MountRecord{
+			Mount:  mount,
+			FsType: fields[separator+1],
+			Source: fields[separator+2],
+		}
+	}
+	records := make([]MountRecord, 0, len(order))
+	for _, mount := range order {
+		records = append(records, byMount[mount])
+	}
+	return records
+}
+
+// mountPointFor reads the longest mount point in /proc/self/mountinfo that holds
+// the path, so a directory on a nested mount answers with the inner one rather
+// than the root. Null when the file cannot be read.
+func mountPointFor(target string) *string {
+	best := ""
+	for _, record := range readMounts() {
+		if !isWithinMount(target, record.Mount) {
+			continue
+		}
+		if len(record.Mount) > len(best) {
+			best = record.Mount
 		}
 	}
 	if best == "" {
 		return nil
 	}
 	return &best
+}
+
+// MountUsage is one of a host's mounted filesystems, for the app's occupancy
+// dropdown: the same reading DiskUsage carries, plus what the mount is and where
+// it comes from.
+type MountUsage struct {
+	Mount  string `json:"mount"`
+	Total  int64  `json:"total"`
+	Used   int64  `json:"used"`
+	Free   int64  `json:"free"`
+	FsType string `json:"fsType"`
+	Source string `json:"source"`
+}
+
+// virtualFS names the filesystem types that are not a place a user browses: the
+// kernel's own interfaces, the memory filesystems, and the per-package images of
+// snaps and AppImages. The mount holding the pane is offered whatever its type,
+// because that is where the user already is.
+var virtualFS = map[string]bool{
+	"proc":            true,
+	"sysfs":           true,
+	"devtmpfs":        true,
+	"devpts":          true,
+	"tmpfs":           true,
+	"ramfs":           true,
+	"cgroup":          true,
+	"cgroup2":         true,
+	"securityfs":      true,
+	"debugfs":         true,
+	"tracefs":         true,
+	"configfs":        true,
+	"fusectl":         true,
+	"bpf":             true,
+	"pstore":          true,
+	"mqueue":          true,
+	"hugetlbfs":       true,
+	"efivarfs":        true,
+	"autofs":          true,
+	"binfmt_misc":     true,
+	"rpc_pipefs":      true,
+	"selinuxfs":       true,
+	"nsfs":            true,
+	"overlay":         true,
+	"squashfs":        true,
+	"fuse.portal":     true,
+	"fuse.gvfsd-fuse": true,
+	"fuse.lxcfs":      true,
+}
+
+// isVirtualMount reports whether a mount is something the system mounted for
+// itself rather than a place to browse. An AppImage mounts its own image under
+// /tmp/.mount_… for as long as it runs, and a pane can be inside one.
+func isVirtualMount(record MountRecord) bool {
+	if virtualFS[record.FsType] {
+		return true
+	}
+	return strings.HasPrefix(record.Mount, "/tmp/.mount_")
+}
+
+// mountsFor lists the host's mounted filesystems, each weighed with the same
+// statfs the occupancy chip's own reading uses. A mount whose usage cannot be
+// read — a stale network handle, a device pulled out — is left out rather than
+// offered as a place to go, and so is one this user cannot browse. Sorted by
+// mount point, so / leads.
+func mountsFor(input string) ([]MountUsage, error) {
+	probe, err := filepath.Abs(input)
+	if err != nil {
+		return nil, err
+	}
+	current := mountPointFor(probe)
+	usages := []MountUsage{}
+	for _, record := range readMounts() {
+		isCurrent := current != nil && record.Mount == *current
+		if !isCurrent && isVirtualMount(record) {
+			continue
+		}
+		if !isCurrent && !canBrowse(record.Mount) {
+			continue
+		}
+		var stat syscall.Statfs_t
+		if err := syscall.Statfs(record.Mount, &stat); err != nil {
+			continue
+		}
+		blockSize := int64(stat.Bsize)
+		usages = append(usages, MountUsage{
+			Mount:  record.Mount,
+			Total:  blockSize * int64(stat.Blocks),
+			Used:   blockSize * (int64(stat.Blocks) - int64(stat.Bfree)),
+			Free:   blockSize * int64(stat.Bavail),
+			FsType: record.FsType,
+			Source: record.Source,
+		})
+	}
+	sort.Slice(usages, func(i, j int) bool { return usages[i].Mount < usages[j].Mount })
+	return usages, nil
+}
+
+// canBrowse reports whether this user may list a directory. A listing reads the
+// directory and searches it for its entries, so a place that fails either is not
+// somewhere a pane can go: /boot/efi is root's on a stock Ubuntu, and offering it
+// would only be a permission error one click later. R_OK|X_OK, as access(2)
+// spells them.
+func canBrowse(dir string) bool {
+	return syscall.Access(dir, 0x4|0x1) == nil
 }
 
 // decodeMountPath undoes the octal escapes /proc uses for a path (`\040` for a

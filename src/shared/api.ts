@@ -24,6 +24,7 @@ import type {
   HideOutcome,
   ImagePreview,
   ModelData,
+  MountUsage,
   PixelSize,
   MoveOutcome,
   PtyDataEvent,
@@ -70,6 +71,14 @@ export interface McFsApi {
    * into it would fill.
    */
   diskUsage(target: string): Promise<Result<DiskUsage>>
+  /**
+   * The machine's mounted filesystems, each with its own occupancy, for the
+   * title bar's occupancy chip to drop down into. `target` is the pane's path:
+   * the mount holding it is offered even where its type is normally left out
+   * (a tmpfs, an AppImage's own image), because that is where the pane is. Sorted
+   * by mount point, so `/` leads.
+   */
+  mounts(target: string): Promise<Result<MountUsage[]>>
   /**
    * Stop every folder walk this window has running. The walks give up at their
    * next batch, so a tree that is still being traversed does not keep the disk

@@ -14,6 +14,7 @@ import WorkspaceTabs from '@renderer/components/WorkspaceTabs.vue'
 import TitleBar from '@renderer/components/TitleBar.vue'
 import FileViewer from '@renderer/components/FileViewer.vue'
 import PaneContextMenu from '@renderer/components/PaneContextMenu.vue'
+import MountMenu from '@renderer/components/MountMenu.vue'
 import TransferDialog from '@renderer/components/TransferDialog.vue'
 import TransferPill from '@renderer/components/TransferPill.vue'
 import ConflictDialog from '@renderer/components/ConflictDialog.vue'
@@ -42,6 +43,7 @@ import {
   type PaneMenuRequest
 } from '@renderer/lib/paneMenu'
 import { defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
+import type { MountMenuAnchor } from '@renderer/lib/mountMenu'
 import { COMMIT_KEY } from '@shared/git'
 import {
   archiveDisplay,
@@ -1155,6 +1157,7 @@ function restoreFocus(): void {
   // the keyboard back from it when the window is focused again.
   if (docEdit.value !== null) return
   if (paneMenu.value !== null) return
+  if (mountMenu.value !== null) return
   if (findOpen.value) return
   if (dialogOpen.value || foregroundTasks.value.length > 0) return
   if (!focusIsUnclaimed()) return
@@ -2705,6 +2708,51 @@ function choosePaneMenuItem(choice: PaneMenuChoice): void {
 }
 
 /**
+ * The filesystems dropdown, while one is up: the pane that asked, the chip corner
+ * it hangs from, and the directory that pane is in — the mount list is read for
+ * that path, so the mount the pane is on is always offered. The menu is the app's,
+ * as the row menu is: it is a surface the keyboard model has to know about.
+ */
+const mountMenu = ref<{
+  side: PanelSide
+  anchor: MountMenuAnchor
+  path: string
+  current: string | null
+} | null>(null)
+
+/** The menu as a component, for the one question the app has to ask it: whose key is this. */
+const mountMenuRef = ref<InstanceType<typeof MountMenu> | null>(null)
+
+function openMountMenu(side: PanelSide, anchor: MountMenuAnchor): void {
+  const pane = paneOf(side)
+  setActive(side)
+  mountMenu.value = {
+    side,
+    anchor,
+    path: pane.state.path,
+    current: pane.state.disk?.mount ?? null
+  }
+}
+
+function closeMountMenu(): void {
+  if (mountMenu.value === null) return
+  mountMenu.value = null
+  focusPanes()
+}
+
+/**
+ * A pick is a place: the asking pane goes there. The menu goes first, so the
+ * pane's own wait is not drawn under it, and the navigation claims no keyboard —
+ * the focus model restores the command line when the removal drops the focus.
+ */
+function chooseMount(mount: string): void {
+  const menu = mountMenu.value
+  if (menu === null) return
+  mountMenu.value = null
+  void paneOf(menu.side).navigateTo(mount)
+}
+
+/**
  * Ask for the menu on the active pane's cursor row — F2, or the keyboard's
  * own menu key. Nothing is pointed at, so the pane works the anchor out from the
  * row's place in the listing (see `cursorMenuAnchor`).
@@ -3725,6 +3773,7 @@ function canOpenHelp(): boolean {
     targetPickerOpen.value ||
     findOpen.value ||
     paneMenu.value !== null ||
+    mountMenu.value !== null ||
     discardOpen.value ||
     foregroundTasks.value.length > 0 ||
     conflictingTasks.value.length > 0 ||
@@ -3802,6 +3851,20 @@ function onKeydown(event: KeyboardEvent): void {
       return
     }
     if (!paneMenuRef.value?.ownsKey(event.target)) consume(event)
+    return
+  }
+
+  // The filesystems dropdown holds the keyboard while it is up, as the row menu
+  // does: Escape closes it, and the arrows and Enter are its own because it is
+  // what is focused. Any other key is dropped here rather than left to drive the
+  // pane behind a menu that is supposed to be the only thing listening.
+  if (mountMenu.value !== null) {
+    if (event.key === 'Escape') {
+      consume(event)
+      closeMountMenu()
+      return
+    }
+    if (!mountMenuRef.value?.ownsKey(event.target)) consume(event)
     return
   }
 
@@ -4605,6 +4668,7 @@ onBeforeUnmount(() => {
           @context-menu="openPaneMenu('left', $event)"
           @commit="requestCommitFrom('left')"
           @change-host="openTargetPicker('pane', 'left')"
+          @mounts="openMountMenu('left', $event)"
           @doc-link="followDocLink"
           @editor-close="closeDocEdit"
           @editor-change="onDocEditChange('left', $event)"
@@ -4683,6 +4747,7 @@ onBeforeUnmount(() => {
           @context-menu="openPaneMenu('right', $event)"
           @commit="requestCommitFrom('right')"
           @change-host="openTargetPicker('pane', 'right')"
+          @mounts="openMountMenu('right', $event)"
           @doc-link="followDocLink"
           @editor-close="closeDocEdit"
           @editor-change="onDocEditChange('right', $event)"
@@ -4760,6 +4825,20 @@ onBeforeUnmount(() => {
       :y="paneMenu.y"
       @choose="choosePaneMenuItem"
       @close="closePaneMenu"
+    />
+
+    <!-- The machine's filesystems, dropped down from a pane title's occupancy
+         chip. The list is read when it opens — a disk fills between one look and
+         the next — and a row is a place: picking one moves the asking pane there. -->
+    <MountMenu
+      v-if="mountMenu"
+      ref="mountMenuRef"
+      :anchor="mountMenu.anchor"
+      :api="mountMenu.side === 'left' ? left.api : right.api"
+      :path="mountMenu.path"
+      :current="mountMenu.current"
+      @choose="chooseMount"
+      @close="closeMountMenu"
     />
 
     <!-- Find file (Alt+?): the commander's own dialog, asked of the active pane's

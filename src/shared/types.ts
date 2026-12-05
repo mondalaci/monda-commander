@@ -61,6 +61,20 @@ export interface DiskUsage {
 }
 
 /**
+ * One of the machine's mounted filesystems, for the occupancy chip's dropdown:
+ * the same reading `DiskUsage` carries, plus what the mount is and where it comes
+ * from. `mount` is always a real path — a filesystem the app cannot say where it
+ * is mounted is not one it can offer to go to.
+ */
+export interface MountUsage extends DiskUsage {
+  mount: string
+  /** The filesystem's type, e.g. `ext4`, `btrfs`, `nfs4`. */
+  fsType: string
+  /** What it is mounted from — a device, a network address, a pool. */
+  source: string
+}
+
+/**
  * A running total from a folder walk, sent while it is still going so the row
  * can fill in as the tree is traversed rather than only when it ends. `path` is
  * the folder the walk was asked about, which is what lets a pane match the

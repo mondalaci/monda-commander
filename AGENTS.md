@@ -697,11 +697,36 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   a slow answer for a directory already left cannot land, and its tooltip names
   the filesystem's mount point (`/proc/self/mountinfo`, longest match, so a nested
   mount answers with the inner one). `DiskUsage.vue` is one progress bar with
-  `used / total` (`2.1T / 4T`) written *inside* it, filled green → gold → red (a
-  darker green than the runnable hue, since the label is white); the label is
-  fixed white, on a dark track, so the same reading holds over the empty stretch
-  and the fill alike, and the bar is sized to its own numbers under a hairline
-  border.
+  `used / total` (`2.1T / 4T`) written *inside* it, filled in the pane's own
+  accent blue (the inactive selection grey on an unfocused pane) → gold → red as
+  it fills; the label is white on the dark track and near-black over the warning
+  gold and the full red — the two fills white sits poorly on — the two copies
+  clipped to complementary sides of the fill's edge so no glyph is ever drawn
+  twice (an overlapping copy leaves a pale ghost round the dark one) and a reading
+  can cross that edge mid-word, and the bar is sized to its own numbers under a
+  hairline border.
+- **The chip is a button: it drops the machine's filesystems down from it.**
+  `fs:mounts` (`MountUsage`, and the relay's `fs:mounts` for a host) reads
+  `/proc/self/mountinfo` once and weighs each mount with the same `statfs` the
+  chip's own reading uses, so a row and the chip can never disagree about a disk.
+  The kernel's own interfaces, the memory filesystems and the per-package images
+  of snaps and AppImages are left out — a mount list is a list of places to go —
+  while the mount holding the pane is always offered whatever its type, so a pane
+  inside a tmpfs or an AppImage still has its own row. A mount that cannot be
+  weighed (a stale network handle, a device pulled out), or that this user cannot
+  browse — a listing reads a directory and searches it, so `/boot/efi` is not
+  offered to the user who would only get a permission error — is left out rather
+  than offered, and the list is sorted by mount point. The menu itself is the app's
+  (`MountMenu.vue`, opened and closed by `App.vue` like the row menu, because it is
+  one more surface the keyboard model has to know about): the arrows and Enter pick
+  a row, Escape or a press outside dismisses it, and a pick navigates the asking
+  pane there. The row marked `current` is the mount the chip is showing, and each
+  row carries what it is and where it comes from (`ext4 · /dev/nvme0n1p2`) in the
+  tile itself rather than in a hover text — a menu is read at a glance, and a
+  tooltip would cover the rows below it. It hangs under the chip with a point
+  aimed at it, as the host picker's does. The chip is the pointer door (it keeps
+  the plain meter, with no arrow), and its hover text carries the reading, the
+  mount point and the way to the others.
 
 ### Git status
 
@@ -952,7 +977,7 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   elapsed time, with a band travelling along the row's bottom edge. The title says
   nothing while the walk runs and carries the final count once it ends. The
   relay's `relayVersion` and `RELAY_VERSION` move together, and the bundled relay
-  is rebuilt with them (they are at 27 now). Reasoning in
+  is rebuilt with them (they are at 28 now). Reasoning in
   [`docs/design.md`](docs/design.md), "Find file is a host-side walk, and its
   results are the pane".
 

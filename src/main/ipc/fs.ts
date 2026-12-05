@@ -65,6 +65,7 @@ import type {
   FindOutcome,
   HideOutcome,
   ImagePreview,
+  MountUsage,
   PixelSize,
   MoveFailure,
   MoveOutcome,
@@ -980,30 +981,158 @@ function isWithinMount(target: string, mount: string): boolean {
   return target === mount || target.startsWith(prefix)
 }
 
+/** A mount as `/proc/self/mountinfo` names it. */
+interface MountRecord {
+  mount: string
+  fsType: string
+  source: string
+}
+
 /**
- * The mount point holding a path, matched by the *longest* mount point in
- * `/proc/self/mountinfo` that contains it — so a directory on a nested mount
- * answers with the inner one rather than the root. Null when the file cannot be
- * read, which is how a non-Linux platform or a restricted sandbox answers.
+ * Every mount `/proc/self/mountinfo` lists, decoded and deduplicated by mount
+ * point: a later line overmounts an earlier one at the same place, so the last
+ * one is what is actually there. Empty when the file cannot be read, which is how
+ * a non-Linux platform or a restricted sandbox answers.
  */
-async function mountPointFor(target: string): Promise<string | null> {
+async function readMounts(): Promise<MountRecord[]> {
   let text: string
   try {
     text = await fs.readFile('/proc/self/mountinfo', 'utf8')
   } catch {
-    return null
+    return []
   }
-  const resolved = path.resolve(target)
-  let best: string | null = null
+  const mounts = new Map<string, MountRecord>()
   for (const line of text.split('\n')) {
     if (!line) continue
-    const field = line.split(' ')[4]
-    if (!field) continue
-    const mount = decodeMountPath(field)
+    const fields = line.split(' ')
+    const mountField = fields[4]
+    const separator = fields.indexOf('-')
+    if (!mountField || separator < 0) continue
+    const mount = decodeMountPath(mountField)
+    const fsType = fields[separator + 1]
+    const source = fields[separator + 2]
+    if (!fsType || !source) continue
+    mounts.set(mount, { mount, fsType, source })
+  }
+  return [...mounts.values()]
+}
+
+/**
+ * The mount point holding a path, matched by the *longest* mount point in
+ * `/proc/self/mountinfo` that contains it — so a directory on a nested mount
+ * answers with the inner one rather than the root. Null when the file cannot be
+ * read.
+ */
+async function mountPointFor(target: string): Promise<string | null> {
+  const resolved = path.resolve(target)
+  let best: string | null = null
+  for (const { mount } of await readMounts()) {
     if (!isWithinMount(resolved, mount)) continue
     if (best === null || mount.length > best.length) best = mount
   }
   return best
+}
+
+/**
+ * The filesystem types that are not a place a user browses: the kernel's own
+ * interfaces, the memory filesystems, and the per-package images of snaps and
+ * AppImages, which would bury the disks among packages. The mount holding the
+ * pane is offered whatever its type — it is where the user already is — so a
+ * pane inside a tmpfs or an AppImage still has its own row.
+ */
+const VIRTUAL_FS = new Set([
+  'proc',
+  'sysfs',
+  'devtmpfs',
+  'devpts',
+  'tmpfs',
+  'ramfs',
+  'cgroup',
+  'cgroup2',
+  'securityfs',
+  'debugfs',
+  'tracefs',
+  'configfs',
+  'fusectl',
+  'bpf',
+  'pstore',
+  'mqueue',
+  'hugetlbfs',
+  'efivarfs',
+  'autofs',
+  'binfmt_misc',
+  'rpc_pipefs',
+  'selinuxfs',
+  'nsfs',
+  'overlay',
+  'squashfs',
+  'fuse.portal',
+  'fuse.gvfsd-fuse',
+  'fuse.lxcfs'
+])
+
+/**
+ * Whether a mount is one of the machine's places rather than something the
+ * system mounted for itself. An AppImage mounts its own image under
+ * `/tmp/.mount_…` for as long as it runs, and a pane can be inside one; every
+ * other transient image is not worth a row.
+ */
+function isVirtualMount(record: MountRecord): boolean {
+  if (VIRTUAL_FS.has(record.fsType)) return true
+  return record.mount.startsWith('/tmp/.mount_')
+}
+
+/**
+ * Whether this user can browse a mount. A listing reads the directory and
+ * searches it for its entries, so a place that fails either is not somewhere a
+ * pane can go: `/boot/efi` is root's on a stock Ubuntu, and offering it would
+ * only be a permission error one click later.
+ */
+async function canBrowse(dir: string): Promise<boolean> {
+  try {
+    await fs.access(dir, fsConstants.R_OK | fsConstants.X_OK)
+    return true
+  } catch {
+    return false
+  }
+}
+
+/**
+ * The machine's mounted filesystems, for the occupancy chip's dropdown. Each is
+ * weighed with the same `statfs` the chip's own reading uses, so the row and the
+ * chip can never disagree about the disk they share; a mount whose usage cannot
+ * be read (a stale network handle, a device pulled out) is left out rather than
+ * offered as a place to go, and so is one this user cannot browse. Sorted by
+ * mount point, so `/` leads and the nesting reads down the list.
+ */
+async function mountsFor(target: string): Promise<MountUsage[]> {
+  const probe = isArchivePath(target)
+    ? (splitArchivePath(target) as { archive: string }).archive
+    : target
+  const current = await mountPointFor(probe)
+  const usages: MountUsage[] = []
+  for (const record of await readMounts()) {
+    const isCurrent = record.mount === current
+    if (!isCurrent && isVirtualMount(record)) continue
+    if (!isCurrent && !(await canBrowse(record.mount))) continue
+    try {
+      const stats = await fs.statfs(record.mount)
+      const blockSize = stats.bsize
+      usages.push({
+        mount: record.mount,
+        total: blockSize * stats.blocks,
+        used: blockSize * (stats.blocks - stats.bfree),
+        free: blockSize * stats.bavail,
+        fsType: record.fsType,
+        source: record.source
+      })
+    } catch {
+      // Nothing to offer: the place cannot be weighed, so a pane could not
+      // meaningfully go there either.
+    }
+  }
+  usages.sort((a, b) => (a.mount < b.mount ? -1 : a.mount > b.mount ? 1 : 0))
+  return usages
 }
 
 /**
@@ -1941,6 +2070,19 @@ export function registerFsHandlers(): void {
     }
     try {
       return { ok: true, data: await diskUsageFor(target) }
+    } catch (error) {
+      return { ok: false, error: toFsError(error) }
+    }
+  })
+
+  // The machine's mounted filesystems, for the occupancy chip's dropdown. The
+  // path is the pane's, so the mount it is on is offered whatever its type.
+  ipcMain.handle('fs:mounts', async (_event, target: string): Promise<Result<MountUsage[]>> => {
+    if (typeof target !== 'string' || target.length === 0) {
+      return { ok: false, error: { code: 'EINVAL', message: 'No path to look mounts up from' } }
+    }
+    try {
+      return { ok: true, data: await mountsFor(target) }
     } catch (error) {
       return { ok: false, error: toFsError(error) }
     }

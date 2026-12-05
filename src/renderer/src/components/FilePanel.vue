@@ -37,6 +37,7 @@ import {
 } from '@renderer/lib/pdf'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import type { PaneMenuRequest } from '@renderer/lib/paneMenu'
+import type { MountMenuAnchor } from '@renderer/lib/mountMenu'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import {
   dotStyle,
@@ -215,6 +216,13 @@ const emit = defineEmits<{
    * for this pane. Alt+H is the same gesture.
    */
   (event: 'change-host'): void
+  /**
+   * The title bar's occupancy chip was clicked: the app drops the machine's
+   * mounted filesystems down from it. The menu is the app's — one more surface
+   * the keyboard model has to know about — and the anchor is the chip's own
+   * bottom-right corner, in client coordinates.
+   */
+  (event: 'mounts', anchor: MountMenuAnchor): void
 }>()
 
 // The target this pane lives on, so a preview reads the file where it actually
@@ -6192,7 +6200,11 @@ function onRenameBlur(): void {
         <!-- How full this pane's filesystem is, left of the hide icon so the two
              state chips share the title's tail; the tooltip carries the exact
              sizes and the mount point. -->
-        <DiskUsage :usage="diskUsage" :active="active" />
+        <DiskUsage
+          :usage="diskUsage"
+          :active="active"
+          @mounts="emit('mounts', $event)"
+        />
         <!-- How the pane draws its own rows: the detail listing, or a wall of
              thumbnails. It is the same kind of state as the star beside it — a
              filled grid when the wall is up, an outline list when the rows are —

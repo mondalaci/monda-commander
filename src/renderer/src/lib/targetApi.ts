@@ -21,6 +21,7 @@ import type {
   GitStatus,
   HideOutcome,
   ImagePreview,
+  MountUsage,
   MoveOutcome,
   PtySpawnOptions,
   PtyStateSnapshot,
@@ -134,6 +135,7 @@ function remoteFs(target: Target): McFsApi {
     },
     dirSize: async (path) => toResult<DirSize>(await request(id, 'fs:dirSize', { path })),
     diskUsage: async (path) => toResult<DiskUsage>(await request(id, 'fs:diskUsage', { path })),
+    mounts: async (path) => toResult<MountUsage[]>(await request(id, 'fs:mounts', { path })),
     cancelDirSize: () => {
       // A remote walk is one request; there is no in-flight walk to cancel from
       // here. The pane's own epoch still stops it waiting for the answer.
