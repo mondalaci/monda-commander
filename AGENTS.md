@@ -640,12 +640,16 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   real change to the mode's coverage animates: `state.hideTick` is what marks one
   (a toggle, or a `.mchide` write a refresh picked up), so a navigation, a sort and
   an ordinary refresh leave their rows alone. The view does the animating, not the
-  controller: it keeps the rows it rendered last, copies the covered ones out of
-  the DOM *before* the render (there is nothing left to copy afterwards), and
-  rides the fixed `index * ROW_HEIGHT` geometry — the surviving rows are nudged
-  with a `translateY` in the pane's already-new layout, so nothing is measured and
-  nothing else moves. The copies are appended to the `<ul>` as `.hide-ghost` (which
-  is why it is `relative`), out of the flow and off the pointer.
+  controller: it keeps the entries it rendered last, copies the covered ones out of
+  the DOM *before* the render (there is nothing left to copy afterwards), and hands
+  the module how an index is placed — the listing's `index * ROW_HEIGHT` rows, the
+  thumbnail wall's grid cell — so the surviving entries are nudged by a transform
+  in the pane's already-new layout, nothing measured and nothing else moved. Both
+  drawings of a pane's listing animate (`FilePanel` and `ThumbnailGrid` each run the
+  same pre-render watch); a wall tile travels both ways to its new cell and its
+  copy shrinks whole rather than squeezing, because it is roughly square. The
+  copies are appended to the `<ul>` as `.hide-ghost` (which is why it is
+  `relative`), out of the flow and off the pointer.
 
 ### Quick cd
 

@@ -772,20 +772,25 @@ everything below them closes the gap by sliding up; a row the mode has uncovered
 slides back down into the room it opens, and the rows below it slide down too.
 The work is `lib/hideAnimation.ts` and `styles/hide.css`.
 
-What makes it cheap is that a row's geometry is known without measuring:
-the listing is windowed and every row is placed at `index * ROW_HEIGHT`, so how
-far a surviving row travels is just the difference between the index it had and
-the index it now has. The animation lets the new layout stand and nudges the live
-rows with a `translateY` from their old place to the new one, so nothing is
-measured and nothing else in the pane moves. The rows that have been covered,
-though, are already out of the document by the time the new layout is there — so
-the view copies them out first. That is why the animating lives in FilePanel
-(`watch` on `state.entries`, pre-flush) and only the moving lives in the module:
-the copies have to be taken while the rows are still standing, and the moving has
-to wait a tick for the new arrangement to exist to move within. The copies are
-appended to the `<ul>` itself as `.hide-ghost` — absolutely positioned, out of the
-flow and off the pointer, painted over the rows sliding up under them — which is
-why the scroller carries `relative` it did not need before.
+What makes it cheap is that an entry's geometry is known without measuring:
+both drawings of one listing are windowed and place every entry by index — a row
+at `index * ROW_HEIGHT`, a wall tile at its grid cell — so how far a surviving
+entry travels is just the difference between the box it had and the box it now
+has. The module is handed that placement as a function, which is the one place
+the two drawings differ; everything else, the sliding and the fading copies, is
+shared. The animation lets the new layout stand and nudges the live entries with a
+transform from their old place to the new one, so nothing is measured and nothing
+else in the pane moves. The entries that have been covered, though, are already
+out of the document by the time the new layout is there — so the view copies them
+out first. That is why the animating lives in the views (`watch` on `state.entries`,
+pre-flush, in both `FilePanel` and `ThumbnailGrid`) and only the moving lives in
+the module: the copies have to be taken while the entries are still standing, and
+the moving has to wait a tick for the new arrangement to exist to move within. The
+copies are appended to the `<ul>` itself as `.hide-ghost` — absolutely positioned
+at the box their index names, out of the flow and off the pointer, painted over the
+entries sliding underneath them — which is why the scroller carries `relative` it
+did not need before. A row squeezes vertically on its way out; a wall tile, being
+roughly square, shrinks whole and travels to its new cell in both directions.
 
 Only a change the mode makes animates. `state.hideTick` is the signal: a count
 `useDirectory` bumps when the mode is toggled and when a refresh finds the folder's

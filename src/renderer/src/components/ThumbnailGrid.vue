@@ -3,6 +3,7 @@ import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, r
 import type { PaneController, PaneEntry } from '@renderer/composables/useDirectory'
 import { isRunnable } from '@renderer/lib/executable'
 import { dotStyle, markTitle, rowMarkFor, type GitRowMark } from '@renderer/lib/gitMark'
+import { playHideAnimation } from '@renderer/lib/hideAnimation'
 import { previewKindFor, type PreviewKind } from '@renderer/lib/preview'
 import { injectTargetApi } from '@renderer/lib/targetContext'
 import { morphing, whenNotMorphing } from '@renderer/lib/viewTransition'
@@ -524,6 +525,92 @@ watch(
     props.controller.state.animateScroll = false
     await nextTick()
     scrollCellIntoView(cursor, scrollAlign, animateScroll)
+  }
+)
+
+/**
+ * The entries this wall rendered last, in order, and the `hideTick` they were
+ * rendered for. Kept for the same reason `FilePanel` keeps its rows: the hide
+ * mode's animation needs the arrangement that was on screen a moment ago, and
+ * the controller already holds only the new one by the time this runs.
+ */
+let cellsRendered: PaneEntry[] = props.controller.state.entries
+let hideTickSeen = props.controller.state.hideTick
+
+/**
+ * Show a change the hide mode made to the wall as those tiles leaving and
+ * arriving (see lib/hideAnimation.ts), exactly as the detail listing does. It
+ * runs *before* the render — the default flush — on purpose: the tiles the mode
+ * has just covered are still in the document here, and a copy taken now is the
+ * only chance to draw them on their way out. The animating itself waits a tick,
+ * for the new grid to be in the document to move the surviving tiles within.
+ *
+ * Every other change to the listing — a navigation, a sort, a refresh — leaves
+ * `hideTick` alone and passes through untouched.
+ */
+watch(
+  () => props.controller.state.entries,
+  (entries) => {
+    if (props.controller.state.hideTick === hideTickSeen) {
+      cellsRendered = entries
+      return
+    }
+    hideTickSeen = props.controller.state.hideTick
+
+    const isThere = new Set(entries.map((entry) => entry.path))
+    const leaving: { el: HTMLElement; index: number }[] = []
+    for (const [index, row] of cellsRendered.entries()) {
+      if (row.isParent || isThere.has(row.path)) continue
+      const el = listEl.value?.querySelector<HTMLElement>(
+        `li[data-path="${CSS.escape(row.path)}"]:not(.hide-ghost)`
+      )
+      if (!el) continue
+      const copy = el.cloneNode(true) as HTMLElement
+      // A copy is not a tile arriving with the view switch: the rise's class and
+      // its stagger belong to the live cells only.
+      copy.classList.remove('view-entry')
+      copy.style.animationDelay = ''
+      leaving.push({ el: copy, index })
+    }
+
+    const before = cellsRendered.map((entry) => entry.path)
+    const after = entries.map((entry) => entry.path)
+    cellsRendered = entries
+
+    // The cell geometry the tiles are standing in, read before the render: hiding
+    // enough entries can take the wall's scrollbar with them, and the wider box
+    // that leaves can fit one more column, so where a tile stood is not where the
+    // new grid would place it.
+    const wasCols = columns.value
+    const wasPitch = cellHeight.value
+    const wasCellWidth =
+      Math.max(1, (listEl.value?.clientWidth ?? 0) - GRID_GUTTER * 2) / Math.max(1, wasCols)
+    const place = (cols: number, pitch: number, cellWidth: number) => (index: number) => ({
+      x: GRID_GUTTER + (index % cols) * cellWidth,
+      y: Math.floor(index / cols) * pitch,
+      width: cellWidth,
+      height: pitch
+    })
+
+    void nextTick(() => {
+      const list = listEl.value
+      if (!list) return
+      const cols = Math.max(1, columns.value)
+      const pitch = cellHeight.value
+      const cellWidth = Math.max(1, list.clientWidth - GRID_GUTTER * 2) / cols
+      playHideAnimation({
+        list,
+        before,
+        after,
+        leaving,
+        collapse: 'both',
+        // A tile's place is its grid cell: the column its index falls in and the
+        // row its own division names. The top spacer stands in for exactly the
+        // rows above the window, so this is the content's own arithmetic.
+        box: place(cols, pitch, cellWidth),
+        beforeBox: place(wasCols, wasPitch, wasCellWidth)
+      })
+    })
   }
 )
 

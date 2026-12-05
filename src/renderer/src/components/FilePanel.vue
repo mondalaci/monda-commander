@@ -5190,7 +5190,22 @@ watch(
 
     void nextTick(() => {
       const list = listEl.value
-      if (list) playHideAnimation({ list, rowHeight: ROW_HEIGHT, before, after, leaving })
+      if (list) {
+        playHideAnimation({
+          list,
+          before,
+          after,
+          leaving,
+          // The detail listing is one column of rows, each exactly `ROW_HEIGHT`
+          // tall, so a row's place is its index alone.
+          box: (index) => ({
+            x: 0,
+            y: index * ROW_HEIGHT,
+            width: list.clientWidth,
+            height: ROW_HEIGHT
+          })
+        })
+      }
     })
   }
 )
