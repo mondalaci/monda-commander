@@ -84,7 +84,7 @@ function hoverMounts(event: MouseEvent): void {
     v-if="usage"
     type="button"
     data-mount-anchor
-    class="flex shrink-0 items-center overflow-hidden rounded-[2px] border border-border transition-colors hover:border-fg-dim"
+    class="flex shrink-0 items-center overflow-hidden rounded border border-border transition-colors hover:border-fg-dim"
     :style="{ background: 'var(--color-surface)' }"
     :aria-label="ariaLabel"
     aria-haspopup="menu"
@@ -92,6 +92,9 @@ function hoverMounts(event: MouseEvent): void {
     @mouseenter="hoverMounts"
     @mouseleave="cancelHover"
   >
-    <DiskMeter :used="used" :total="total" :active="active" />
+    <!-- The meter is the chip's content box: 18px inside the 1px border above and
+         below, so the chip stands 20px tall — the height of the pane title's other
+         controls, which the 16px default (`h-4`) left it two pixels short of. -->
+    <DiskMeter :used="used" :total="total" :active="active" height="h-[1.125rem]" />
   </button>
 </template>

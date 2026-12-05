@@ -740,7 +740,11 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   clipped to complementary sides of the fill's edge so no glyph is ever drawn
   twice (an overlapping copy leaves a pale ghost round the dark one) and a reading
   can cross that edge mid-word, and the bar is sized to its own numbers under a
-  hairline border.
+  hairline border. The chip matches the title bar's other controls: 20px tall, so
+  its meter is 18px inside the 1px border above and below (the `DiskMeter`'s
+  `height` prop — the default `h-4` left it two pixels short, and the filesystems
+  list passes `h-3` for its rows), and rounded like them (`rounded`, its meter
+  `rounded-[3px]` inside the border) rather than the 2px it carried alone.
 - **The chip is a button: it drops the machine's filesystems down from it.**
   `fs:mounts` (`MountUsage`, and the relay's `fs:mounts` for a host) reads
   `/proc/self/mountinfo` once and weighs each mount with the same `statfs` the

@@ -58,7 +58,7 @@ const trackClip = computed(() => `inset(0 0 0 ${fraction.value * 100}%)`)
 
 <template>
   <span
-    class="relative flex items-center justify-center overflow-hidden rounded-[2px] px-1.5 text-2xs leading-none whitespace-nowrap"
+    class="relative flex items-center justify-center overflow-hidden rounded-[3px] px-1.5 text-2xs leading-none whitespace-nowrap"
     :class="height ?? 'h-4'"
     :style="{ background: DISK_TRACK }"
   >
