@@ -505,6 +505,28 @@ export interface CopyOutcome {
 }
 
 /**
+ * A file a transfer has started, as the dialog's log of individual progress bars
+ * records it: the name a report shows for it (`copyCurrent`'s path under the
+ * entry being handled) and its size, so the row can be complete from the moment
+ * it appears — a small file may start and finish between two reports.
+ */
+export interface TransferFileStart {
+  name: string
+  total: number
+}
+
+/**
+ * A file being written right now, and its own bytes. A transfer writes one at a
+ * time, except a copy between two hosts, which keeps `CROSS_CONCURRENCY` of them
+ * in flight — so a report carries a list, oldest first.
+ */
+export interface TransferFileProgress {
+  name: string
+  copied: number
+  total: number
+}
+
+/**
  * One report of a transfer's progress. Sent while `fs:copy` — or the copy a
  * cross-device `fs:move` falls back to, or a `fs:delete` — runs, so the dialog
  * and the title-bar pill can draw how far it has got. `id` names the transfer the
@@ -516,14 +538,52 @@ export interface TransferProgress {
   id: string
   copied: number
   total: number
-  /** The file now being written (or removed), and its own bytes done and size —
-   * the "File" bar an orthodox copy dialog draws beside the whole job's. */
-  current: string | null
-  fileCopied: number
-  fileTotal: number
+  /**
+   * The files that started since the previous report, oldest first. Reports are
+   * throttled, so a fast walk starts several between two of them — the dialog
+   * appends a bar for each rather than only ever seeing the one that happened to
+   * be in flight when the report was sent. The reporter keeps the most recent few,
+   * which is what a log can show.
+   */
+  started: TransferFileStart[]
+  /**
+   * The files being written now, oldest first: one for a walk, up to
+   * `CROSS_CONCURRENCY` for a copy between two hosts. Every other started file
+   * has finished.
+   */
+  inFlight: TransferFileProgress[]
   /** Regular files done so far, and how many the transfer holds. */
   files: number
   totalFiles: number
+}
+
+/**
+ * What the walk that weighs a transfer has found so far. There is no total to
+ * draw a fraction against — the walk is what finds it — so the dialog shows these
+ * numbers themselves while it runs.
+ */
+export interface MeasureTally {
+  /** Folders read, regular files found and their bytes, so far. */
+  directories: number
+  files: number
+  bytes: number
+}
+
+/** One file the weighing walk found, for the measuring log's rows. */
+export interface MeasureFound {
+  name: string
+  size: number
+}
+
+/**
+ * One report of a weighing walk, against the transfer id it belongs to. `found`
+ * carries the files found since the previous report — the same batching the copy's
+ * `started` uses — so the measuring log can stream like the copy log rather than
+ * show a fixed window.
+ */
+export interface MeasureProgress extends MeasureTally {
+  id: string
+  found: MeasureFound[]
 }
 
 /** The kind of entry a collision is about: a file is replaced, a folder merged. */

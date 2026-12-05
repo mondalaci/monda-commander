@@ -23,6 +23,7 @@ import type {
   GitStatus,
   HideOutcome,
   ImagePreview,
+  MeasureProgress,
   ModelData,
   MountUsage,
   PixelSize,
@@ -333,6 +334,13 @@ export interface McFsApi {
    * piece, so it reports none.
    */
   onTransferProgress(handler: (event: TransferProgress) => void): () => void
+  /**
+   * How far the walk that weighs a transfer has got — folders read and files and
+   * bytes found so far — while it counts a tree before copying it. No total is
+   * known yet, so this is a count rather than a fraction. A remote source's walk
+   * happens on the host in one request and reports none.
+   */
+  onMeasureProgress(handler: (event: MeasureProgress) => void): () => void
   /**
    * A name collision a running copy or move has hit, which main is holding open
    * for an answer. The dialog shows the two sides and asks what to do; until

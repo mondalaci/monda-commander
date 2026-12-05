@@ -16,6 +16,7 @@ import {
 } from '@shared/archive'
 import { destinationPattern, patternedName } from '@shared/destination'
 import { HIDE_MARKER } from '@shared/hide'
+import { MEASURE_FOUND_MAX } from '@shared/transfer'
 import { imageMimeFor } from '@shared/image'
 import { readEntry } from '../entry'
 import {
@@ -69,7 +70,11 @@ import type {
   PixelSize,
   MoveFailure,
   MoveOutcome,
-  Result
+  MeasureFound,
+  MeasureTally,
+  Result,
+  TransferFileProgress,
+  TransferFileStart
 } from '@shared/types'
 
 function toFsError(error: unknown): { code: string; message: string } {
@@ -128,11 +133,27 @@ function releaseTransfer(owner: number, id: string): void {
 }
 
 /**
- * How often a running transfer reports its byte count. Chunks arrive far faster
- * than the dialog can draw them, so reports are throttled the way a size walk's
- * are; the first and the last are always sent.
+ * How often a running transfer reports its byte count: once per frame. The dialog
+ * draws a report on the next paint, so a slower throttle reads as stepping; the
+ * first and the last are always sent, and the row fills paint at this rate rather
+ * than smoothing behind it.
  */
-const TRANSFER_REPORT_MS = 80
+const TRANSFER_REPORT_MS = 1000 / 60
+
+/**
+ * How many file starts one report carries. A report is throttled, and a fast walk
+ * starts far more files between two of them than a log can show; the newest are
+ * the ones worth showing, so the oldest are dropped.
+ */
+const TRANSFER_STARTED_MAX = 200
+
+/** Record a file a transfer has just started, for the report's per-file log. */
+function noteFileStart(queue: TransferFileStart[], name: string, total: number): void {
+  queue.push({ name, total })
+  if (queue.length > TRANSFER_STARTED_MAX) {
+    queue.splice(0, queue.length - TRANSFER_STARTED_MAX)
+  }
+}
 
 function abortError(): NodeJS.ErrnoException {
   const error = new Error('Transfer cancelled') as NodeJS.ErrnoException
@@ -164,9 +185,18 @@ interface CopyMeasure {
  * link (copied as the link it is) or a special file. `files` counts the regular
  * files, so a transfer can say "12 of 340". Read before the copy so the bar is
  * determinate; an entry that cannot be read contributes nothing and is left to
- * fail, or be skipped, in the copy itself.
+ * fail, or be skipped, in the copy itself. `tally`, `onCounted` and `found` are the
+ * walk's own running count and the files it has found since the last report, which
+ * a transfer sends while it waits for the total.
  */
-async function measureCopy(target: string, control?: TransferControl): Promise<CopyMeasure> {
+async function measureCopy(
+  target: string,
+  control?: TransferControl,
+  tally?: MeasureTally,
+  onCounted?: () => void,
+  found?: MeasureFound[],
+  root = target
+): Promise<CopyMeasure> {
   if (control?.cancelled) throw abortError()
 
   let stats: Stats
@@ -176,8 +206,26 @@ async function measureCopy(target: string, control?: TransferControl): Promise<C
     return { bytes: 0, files: 0 }
   }
   if (stats.isSymbolicLink()) return { bytes: 0, files: 0 }
-  if (stats.isFile()) return { bytes: stats.size, files: 1 }
+  if (stats.isFile()) {
+    if (tally) {
+      tally.files += 1
+      tally.bytes += stats.size
+      if (found) {
+        found.push({ name: copyCurrent(root, target), size: stats.size })
+        if (found.length > MEASURE_FOUND_MAX) {
+          found.splice(0, found.length - MEASURE_FOUND_MAX)
+        }
+      }
+      onCounted?.()
+    }
+    return { bytes: stats.size, files: 1 }
+  }
   if (!stats.isDirectory()) return { bytes: 0, files: 0 }
+
+  if (tally) {
+    tally.directories += 1
+    onCounted?.()
+  }
 
   let bytes = 0
   let files = 0
@@ -188,11 +236,40 @@ async function measureCopy(target: string, control?: TransferControl): Promise<C
     return { bytes, files }
   }
   for (const name of names) {
-    const measured = await measureCopy(path.join(target, name), control)
+    const measured = await measureCopy(
+      path.join(target, name),
+      control,
+      tally,
+      onCounted,
+      found,
+      root
+    )
     bytes += measured.bytes
     files += measured.files
   }
   return { bytes, files }
+}
+
+/**
+ * A transfer's weighing walk as main reports it. One tally accumulates across the
+ * transfer's sources; `count` throttles the event the dialog's Measuring design
+ * reads, and is the callback `measureCopy` calls as it finds things.
+ */
+function measureReporter(
+  sender: WebContents,
+  transferId: string
+): { tally: MeasureTally; found: MeasureFound[]; count: () => void } {
+  const tally: MeasureTally = { directories: 0, files: 0, bytes: 0 }
+  const found: MeasureFound[] = []
+  let last = 0
+  const count = (): void => {
+    if (!transferId || sender.isDestroyed()) return
+    const now = Date.now()
+    if (now - last < TRANSFER_REPORT_MS) return
+    last = now
+    sender.send('fs:measure-progress', { id: transferId, ...tally, found: found.splice(0) })
+  }
+  return { tally, found, count }
 }
 
 /** Whether a path is taken, without saying what by. */
@@ -728,28 +805,31 @@ async function runCrossTransfer(
   let skippedCount = 0
   let lastReport = 0
   let sourceRoot = ''
+  const started: TransferFileStart[] = []
 
   /**
    * The files being written now, oldest first. Several are in flight at once, so
-   * the File bar names the one that started first and shows its own bytes; the
-   * Total bar still counts every byte of every one.
+   * each is a bar of its own in the dialog's log; the Total bar still counts every
+   * byte of every one. The display name is taken when the file starts, because the
+   * root it is relative to moves on with the next source.
    */
-  const inFlight = new Map<string, { written: number; size: number }>()
+  const inFlight = new Map<string, { name: string; written: number; size: number }>()
 
   const report = (force: boolean): void => {
     if (!transferId || sender.isDestroyed()) return
     const now = Date.now()
     if (!force && now - lastReport < TRANSFER_REPORT_MS) return
     lastReport = now
-    const lead = inFlight.entries().next()
-    const head = lead.done ? null : (lead.value as [string, { written: number; size: number }])
     sender.send('fs:transfer-progress', {
       id: transferId,
       copied: copiedBytes,
       total: totalBytes,
-      current: head ? copyCurrent(sourceRoot, head[0]) : control.current,
-      fileCopied: head ? head[1].written : 0,
-      fileTotal: head ? head[1].size : 0,
+      started: started.splice(0),
+      inFlight: [...inFlight.values()].map((entry) => ({
+        name: entry.name,
+        copied: entry.written,
+        total: entry.size
+      })),
       files: filesDone,
       totalFiles
     })
@@ -763,7 +843,9 @@ async function runCrossTransfer(
       report(false)
     },
     file: (target, size) => {
-      inFlight.set(target, { written: 0, size })
+      const name = copyCurrent(sourceRoot, target)
+      inFlight.set(target, { name, written: 0, size })
+      noteFileStart(started, name, size)
       report(false)
     },
     fileDone: (target, copied) => {
@@ -822,6 +904,30 @@ async function runCrossTransfer(
   const useUnpack =
     !targetIsRelay(sourceTargetId) && targetIsRelay(destTargetId) && intoDirectory
 
+  /**
+   * The weighing walk's own reading. A local source fills it as it counts; a relay
+   * weighs the tree on the host in one request and has nothing to stream back, so
+   * its tally stays empty and the dialog shows the plain band.
+   */
+  const measureTally: MeasureTally = {
+    directories: 0,
+    files: 0,
+    bytes: 0
+  }
+  const measureFound: MeasureFound[] = []
+  let lastMeasureReport = 0
+  const reportMeasure = (): void => {
+    if (!transferId || sender.isDestroyed()) return
+    const now = Date.now()
+    if (now - lastMeasureReport < TRANSFER_REPORT_MS) return
+    lastMeasureReport = now
+    sender.send('fs:measure-progress', {
+      id: transferId,
+      ...measureTally,
+      found: measureFound.splice(0)
+    })
+  }
+
   try {
     // The bar is determinate from the first chunk: the source is weighed on its
     // own side before a byte is written.
@@ -831,7 +937,13 @@ async function runCrossTransfer(
       // here, a host's relay walks it there — one request, because a directory
       // at a time over the link is a round trip at a time and a folder like
       // `.vscode-server` holds tens of thousands of them.
-      const measured = await fromEp.measure(source, control)
+      const measured = await fromEp.measure(
+        source,
+        control,
+        measureTally,
+        reportMeasure,
+        measureFound
+      )
       totalBytes += measured.bytes
       totalFiles += measured.files
     }
@@ -2422,8 +2534,9 @@ export function registerFsHandlers(): void {
       let totalBytes = 0
       let filesDone = 0
       let totalFiles = 0
-      let fileCopied = 0
-      let fileTotal = 0
+      /** The file being written, as the log shows it, or null between files. */
+      let inFlight: TransferFileProgress | null = null
+      const started: TransferFileStart[] = []
       let skippedCount = 0
       let lastReport = 0
       let sourceRoot = ''
@@ -2437,9 +2550,8 @@ export function registerFsHandlers(): void {
           id: transferId,
           copied: copiedBytes,
           total: totalBytes,
-          current: control.current,
-          fileCopied,
-          fileTotal,
+          started: started.splice(0),
+          inFlight: inFlight === null ? [] : [inFlight],
           files: filesDone,
           totalFiles
         })
@@ -2448,17 +2560,19 @@ export function registerFsHandlers(): void {
       const hooks: CopyHooks = {
         bytes: (count) => {
           copiedBytes += count
-          fileCopied += count
+          if (inFlight !== null) inFlight.copied += count
           report(false)
         },
         file: (file, size) => {
-          control.current = copyCurrent(sourceRoot, file)
-          fileCopied = 0
-          fileTotal = size
+          const name = copyCurrent(sourceRoot, file)
+          control.current = name
+          inFlight = { name, copied: 0, total: size }
+          noteFileStart(started, name, size)
           report(false)
         },
         fileDone: () => {
           filesDone += 1
+          inFlight = null
         },
         skipped: () => {
           skippedCount += 1
@@ -2472,9 +2586,16 @@ export function registerFsHandlers(): void {
         // Weigh the whole transfer up front so the bar is determinate from the
         // first chunk; a tree with nothing to weigh stays at zero, and the bar
         // slides rather than claim a fraction it does not know.
+        const measuring = measureReporter(sender, transferId)
         for (const source of valid) {
           if (control.cancelled) break
-          const measured = await measureCopy(path.resolve(source), control)
+          const measured = await measureCopy(
+            path.resolve(source),
+            control,
+            measuring.tally,
+            measuring.count,
+            measuring.found
+          )
           totalBytes += measured.bytes
           totalFiles += measured.files
         }
@@ -2737,8 +2858,9 @@ export function registerFsHandlers(): void {
 
         let doneBytes = 0
         let doneFiles = 0
-        let fileCopied = 0
-        let fileTotal = 0
+        /** The entry 7z is writing now, as the log shows it, or null before it. */
+        let inFlight: TransferFileProgress | null = null
+        const started: TransferFileStart[] = []
         let lastReport = 0
 
         const report = (force: boolean): void => {
@@ -2748,11 +2870,10 @@ export function registerFsHandlers(): void {
           lastReport = now
           sender.send('fs:transfer-progress', {
             id: transferId,
-            copied: doneBytes + fileCopied,
+            copied: doneBytes + (inFlight?.copied ?? 0),
             total: totalBytes,
-            current: control.current,
-            fileCopied,
-            fileTotal,
+            started: started.splice(0),
+            inFlight: inFlight === null ? [] : [inFlight],
             files: doneFiles,
             totalFiles
           })
@@ -2762,17 +2883,17 @@ export function registerFsHandlers(): void {
           entry: (name, size) => {
             // The entry that was in flight is finished: 7z names the next one
             // only once the previous is written whole.
-            if (control.current !== null) {
-              doneBytes += fileTotal
+            if (inFlight !== null) {
+              doneBytes += inFlight.total
               doneFiles += 1
             }
             control.current = name
-            fileCopied = 0
-            fileTotal = size
+            inFlight = { name, copied: 0, total: size }
+            noteFileStart(started, name, size)
             report(false)
           },
           written: (bytes) => {
-            fileCopied = bytes
+            if (inFlight !== null) inFlight.copied = bytes
             report(false)
           }
         }
@@ -2835,7 +2956,7 @@ export function registerFsHandlers(): void {
         // The job's own last reading: a bar that stopped at the last tick would
         // not say the extraction finished.
         doneBytes = totalBytes
-        fileCopied = fileTotal
+        inFlight = null
         report(true)
 
         return {
@@ -2959,15 +3080,25 @@ export function registerFsHandlers(): void {
 
         let totalBytes = 0
         let totalFiles = 0
+        const measuring = measureReporter(sender, transferId)
         for (const input of inputs) {
           if (control.cancelled) throw abortError()
-          const measured = await measureCopy(input, control)
+          const measured = await measureCopy(
+            input,
+            control,
+            measuring.tally,
+            measuring.count,
+            measuring.found
+          )
           totalBytes += measured.bytes
           totalFiles += measured.files
         }
 
         let doneBytes = 0
         let doneFiles = 0
+        /** The entry 7z is compressing now, as the log shows it, or null. */
+        let inFlight: TransferFileProgress | null = null
+        const started: TransferFileStart[] = []
         let lastReport = 0
 
         const report = (force: boolean): void => {
@@ -2979,9 +3110,8 @@ export function registerFsHandlers(): void {
             id: transferId,
             copied: doneBytes,
             total: totalBytes,
-            current: control.current,
-            fileCopied: 0,
-            fileTotal: 0,
+            started: started.splice(0),
+            inFlight: inFlight === null ? [] : [inFlight],
             files: doneFiles,
             totalFiles
           })
@@ -2994,6 +3124,8 @@ export function registerFsHandlers(): void {
             if (name.endsWith('/')) return
             control.current = name
             doneFiles += 1
+            inFlight = { name, copied: 0, total: 0 }
+            noteFileStart(started, name, 0)
             report(false)
           },
           progress: (copied, total) => {
@@ -3027,6 +3159,7 @@ export function registerFsHandlers(): void {
         }
 
         doneBytes = totalBytes
+        inFlight = null
         report(true)
 
         return {
@@ -3216,8 +3349,9 @@ export function registerFsHandlers(): void {
       let totalBytes = 0
       let filesDone = 0
       let totalFiles = 0
-      let fileCopied = 0
-      let fileTotal = 0
+      /** The file being written, as the log shows it, or null between files. */
+      let inFlight: TransferFileProgress | null = null
+      const started: TransferFileStart[] = []
       let skippedCount = 0
       let lastReport = 0
       let sourceRoot = ''
@@ -3231,9 +3365,8 @@ export function registerFsHandlers(): void {
           id: transferId,
           copied: copiedBytes,
           total: totalBytes,
-          current: control.current,
-          fileCopied,
-          fileTotal,
+          started: started.splice(0),
+          inFlight: inFlight === null ? [] : [inFlight],
           files: filesDone,
           totalFiles
         })
@@ -3242,17 +3375,19 @@ export function registerFsHandlers(): void {
       const hooks: CopyHooks = {
         bytes: (count) => {
           copiedBytes += count
-          fileCopied += count
+          if (inFlight !== null) inFlight.copied += count
           report(false)
         },
         file: (file, size) => {
-          control.current = copyCurrent(sourceRoot, file)
-          fileCopied = 0
-          fileTotal = size
+          const name = copyCurrent(sourceRoot, file)
+          control.current = name
+          inFlight = { name, copied: 0, total: size }
+          noteFileStart(started, name, size)
           report(false)
         },
         fileDone: () => {
           filesDone += 1
+          inFlight = null
         },
         skipped: () => {
           skippedCount += 1
@@ -3305,11 +3440,18 @@ export function registerFsHandlers(): void {
         // Weigh only what has to be copied across: an entry on another device
         // than the destination cannot be renamed, so it will be streamed.
         const destDevice = await deviceOf(destDir)
+        const measuring = measureReporter(sender, transferId)
         for (const { from } of pairs) {
           if (control.cancelled) break
           const fromDevice = await deviceOf(from)
           if (destDevice === null || fromDevice === null || fromDevice !== destDevice) {
-            const measured = await measureCopy(from, control)
+            const measured = await measureCopy(
+              from,
+              control,
+              measuring.tally,
+              measuring.count,
+              measuring.found
+            )
             totalBytes += measured.bytes
             totalFiles += measured.files
           }
@@ -3373,8 +3515,9 @@ export function registerFsHandlers(): void {
       let totalBytes = 0
       let filesDone = 0
       let totalFiles = 0
-      let fileCopied = 0
-      let fileTotal = 0
+      /** The entry being removed, as the log shows it, or null between entries. */
+      let inFlight: TransferFileProgress | null = null
+      const started: TransferFileStart[] = []
       let lastReport = 0
       let sourceRoot = ''
 
@@ -3387,9 +3530,8 @@ export function registerFsHandlers(): void {
           id: transferId,
           copied: bytesDone,
           total: totalBytes,
-          current: control.current,
-          fileCopied,
-          fileTotal,
+          started: started.splice(0),
+          inFlight: inFlight === null ? [] : [inFlight],
           files: filesDone,
           totalFiles
         })
@@ -3398,17 +3540,19 @@ export function registerFsHandlers(): void {
       const hooks: CopyHooks = {
         bytes: (count) => {
           bytesDone += count
-          fileCopied += count
+          if (inFlight !== null) inFlight.copied += count
           report(false)
         },
         file: (file, size) => {
-          control.current = copyCurrent(sourceRoot, file)
-          fileCopied = 0
-          fileTotal = size
+          const name = copyCurrent(sourceRoot, file)
+          control.current = name
+          inFlight = { name, copied: 0, total: size }
+          noteFileStart(started, name, size)
           report(false)
         },
         fileDone: () => {
           filesDone += 1
+          inFlight = null
         },
         // A delete has no collisions: nothing is left alone.
         skipped: () => {}
@@ -3434,9 +3578,16 @@ export function registerFsHandlers(): void {
           removable.push(resolved)
         }
 
+        const measuring = measureReporter(sender, transferId)
         for (const target of removable) {
           if (control.cancelled) break
-          const measured = await measureCopy(target, control)
+          const measured = await measureCopy(
+            target,
+            control,
+            measuring.tally,
+            measuring.count,
+            measuring.found
+          )
           totalBytes += measured.bytes
           totalFiles += measured.files
         }

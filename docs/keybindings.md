@@ -358,14 +358,21 @@ file removed from under the cursor some other way — another program, a command
 the prompt, the other pane — lands it on the closest row before it all the same.
 
 `F5`/`F6`/`F8` do not dismiss their dialog on confirm: an operation that runs long
-enough keeps it up as the progress, drawing the two bars an orthodox copy dialog
-draws — a `File` bar for the file now being written and a `Total` bar for the whole
-job,
-each with its own percentage and the whole job's file count and bytes beneath (mc
-and Double Commander draw the same pair; a delete draws the `Total` bar alone,
-having no per-file byte progress, and its tooltip leaves `To` off, having no
-destination). `Escape` closes the dialog, as it closes every dialog in the app: a
-transfer that has already finished it dismisses, and a running one it stops — a
+enough keeps it up as the progress. The whole job sits at the top — a `Total` bar
+whose two ends carry the file count and the bytes, with its percentage and the
+remaining time beside it — and the files it is made of are a stack of thick bars
+beneath it, each with its path and size written on it, appended as the files start
+and scrolled to the newest. While the source is still being weighed there is no
+total to draw, so the dialog shows the ghost in its place: the files the walk has
+found so far, and how many it has found — the same label/readout/right-reading row
+the copy's `Total` uses (`Found … 107,056 files/s`), its band in the measuring orange
+and the found files on a faint orange tint, an accumulating, scrollable log —
+because a total does not exist until the walk ends. The measuring
+ghost rows are being compared with a development chord, `Ctrl+Shift+M` (chips,
+outline, rail, filled), the elapsed line naming the choice for a moment. A delete
+draws no file bars, each unlink being a single step. `Escape`
+closes the dialog, as it closes every dialog in the app: a transfer that has
+already finished it dismisses, and a running one it stops — a
 job whose dialog is gone has nowhere left to be shown. A transfer that cannot be
 interrupted (a relay answers a copy in one piece) is parked instead, since there
 is nothing to stop. The `Cancel` button carries that stop, `Esc`, and it takes

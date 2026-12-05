@@ -35,6 +35,7 @@ import type {
   PdfPageText,
   PdfViewState,
   Result,
+  MeasureProgress,
   TransferConflict,
   TransferProgress
 } from '@shared/types'
@@ -158,6 +159,11 @@ const api: McApi = {
       const listener = (_event: IpcRendererEvent, payload: TransferProgress) => handler(payload)
       ipcRenderer.on('fs:transfer-progress', listener)
       return () => ipcRenderer.off('fs:transfer-progress', listener)
+    },
+    onMeasureProgress: (handler: (event: MeasureProgress) => void) => {
+      const listener = (_event: IpcRendererEvent, payload: MeasureProgress) => handler(payload)
+      ipcRenderer.on('fs:measure-progress', listener)
+      return () => ipcRenderer.off('fs:measure-progress', listener)
     },
     onTransferConflict: (handler: (event: TransferConflict) => void) => {
       const listener = (_event: IpcRendererEvent, payload: TransferConflict) => handler(payload)

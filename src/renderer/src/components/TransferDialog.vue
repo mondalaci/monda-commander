@@ -1,9 +1,21 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDuration, formatSize } from '@renderer/lib/format'
 import { useProgressFill } from '@renderer/composables/useProgressFill'
-import { transferPhrase, type TransferTask } from '@renderer/composables/useTransfers'
-import { TRANSFER_BACKGROUND_LABEL, TRANSFER_CLOSE_LABEL } from '@shared/transfer'
+import {
+  transferPhrase,
+  type TransferFileRow,
+  type TransferTask
+} from '@renderer/composables/useTransfers'
+import {
+  ghostStyle,
+  ghostStyleNotice
+} from '@renderer/composables/useTransferStyles'
+import {
+  TRANSFER_BACKGROUND_LABEL,
+  TRANSFER_CLOSE_LABEL,
+  TRANSFER_MEASURE_LABEL
+} from '@shared/transfer'
 
 const props = defineProps<{ task: TransferTask }>()
 
@@ -50,7 +62,7 @@ const phrase = computed(() => transferPhrase(props.task))
 /** A stop that has been asked for but not yet confirmed by main. */
 const cancelling = computed(() => props.task.status === 'running' && props.task.stopRequested)
 
-/** The line under the title: the entry being written, or the state it ended in. */
+/** The line under the title: the state the job ended in, or why it failed. */
 const detail = computed(() => {
   const task = props.task
   if (task.status === 'error') return task.error ?? 'The transfer failed'
@@ -58,8 +70,7 @@ const detail = computed(() => {
     // A delete has no destination, so it lands on the folder it emptied.
     return task.resolvedDestination || task.destination || task.source
   }
-  if (task.total === 0 && task.copied === 0 && task.totalFiles === 0) return 'Measuring…'
-  return task.current ?? 'Preparing…'
+  return ''
 })
 
 const fraction = computed(() => {
@@ -70,43 +81,34 @@ const fraction = computed(() => {
 /** Unknown total — the transfer is still being weighed, or one that never says. */
 const indeterminate = computed(() => props.task.status === 'running' && props.task.total === 0)
 
+/**
+ * Before the source has been weighed there is no total to show: the job is a walk
+ * with no count yet, so the bar says `Measuring…` in its own place rather than
+ * drawing a Total of zero.
+ */
+const measuring = computed(
+  () => props.task.status === 'running' && props.task.total === 0 && props.task.totalFiles === 0
+)
+
 const percent = computed(() => Math.floor(fraction.value * 100))
 
 /**
- * The current file's own bar, the one an orthodox copy dialog sets beside the
- * whole job's (`File` / `Total`, as mc and Double Commander draw it): a single
- * slow file shows it filling while the total barely moves. It is only drawn when
- * there is more than one file to tell apart — a lone file's two bars would be
- * the same bar twice.
+ * The log of individual files, the container under the Total bar. It is left out
+ * when the job is one file — there its row would be the Total bar twice — and for
+ * a delete, where each unlink is a single step and a bar per entry would say
+ * nothing. Everything else appends a row as a file starts, so the container shows
+ * the stream the job is really made of, which a stream of `current` names alone
+ * could not.
  */
-const showFileBar = computed(() => props.task.mode !== 'delete' && props.task.totalFiles > 1)
+const showFileRows = computed(() => props.task.mode !== 'delete' && props.task.totalFiles > 1)
 
-const fileFraction = computed(() => {
-  const { fileCopied, fileTotal } = props.task
-  return fileTotal > 0 ? Math.min(1, fileCopied / fileTotal) : 0
-})
-
-const fileIndeterminate = computed(() => props.task.status === 'running' && props.task.fileTotal === 0)
-
-const filePercent = computed(() => Math.floor(fileFraction.value * 100))
-
-/** The two fills, in the shape the progress composable draws between reports. */
+/** The total fill, left creeping between reports by the progress composable. */
 const totalProgress = computed(() =>
   props.task.total > 0
     ? { loaded: props.task.copied, total: props.task.total, key: props.task.id }
     : null
 )
-const fileProgress = computed(() =>
-  props.task.fileTotal > 0
-    ? {
-        loaded: props.task.fileCopied,
-        total: props.task.fileTotal,
-        key: props.task.current ?? ''
-      }
-    : null
-)
 useProgressFill(() => totalProgress.value, card, '--transfer-total')
-useProgressFill(() => fileProgress.value, card, '--transfer-file')
 
 /**
  * The whole job's two readings — how many of the files are done, and how many
@@ -116,7 +118,9 @@ useProgressFill(() => fileProgress.value, card, '--transfer-file')
  */
 const fileCountText = computed(() => {
   const task = props.task
-  return task.totalFiles > 1 ? `${task.files} of ${task.totalFiles} files` : ''
+  return task.totalFiles > 1
+    ? `${task.files.toLocaleString()} of ${task.totalFiles.toLocaleString()} files`
+    : ''
 })
 
 const byteText = computed(() => {
@@ -129,6 +133,30 @@ const byteText = computed(() => {
 const summary = computed(() => [fileCountText.value, byteText.value].filter(Boolean).join(' · '))
 
 /**
+ * The newest measuring row, ringed as the head of the found stream — the same
+ * moving marker the copy log gives its file in flight.
+ */
+const lastMeasureRowKey = computed(
+  () => props.task.measureRows[props.task.measureRows.length - 1]?.key ?? 0
+)
+
+/** The measuring log follows its newest row unless the pointer scrolled it away. */
+const measureLog = ref<HTMLElement | null>(null)
+let followMeasureLog = true
+
+function onMeasureLogScroll(): void {
+  const box = measureLog.value
+  if (!box) return
+  followMeasureLog = box.scrollHeight - box.scrollTop - box.clientHeight <= 8
+}
+
+watch(lastMeasureRowKey, async () => {
+  await nextTick()
+  const box = measureLog.value
+  if (box && followMeasureLog) box.scrollTop = box.scrollHeight
+})
+
+/**
  * The dialog's own clock. Progress only arrives when main has something to say,
  * so the elapsed time would stand still between reports; a half-second tick keeps
  * it and the estimate honest while the transfer is quiet.
@@ -139,8 +167,8 @@ let ticker: number | null = null
 /**
  * The pace over the last few seconds, and the samples it is read from. A lifetime
  * average is steady but stale: after a slow folder and a fast file it still
- * describes the start, and a time bar drawn from it would just trace the byte
- * bar. A short window answers "at the speed it is going now", which is what a
+ * describes the start, and a clock drawn from it would just trace the byte bar. A
+ * short window answers "at the speed it is going now", which is what a
  * remaining time is about; the average is the fallback for the first moments,
  * when the window is not yet wide enough to mean anything.
  */
@@ -172,12 +200,66 @@ function sampleRate(): void {
   if (seconds > 0 && bytes > 0) recentRate.value = bytes / seconds
 }
 
+/**
+ * The weighing walk's pace, read the same way the copy's is. A walk has no total
+ * to divide by, so the files it is finding per second are the one quantitative
+ * sense of progress it can give — the count alone grows, this says how fast.
+ */
+const MEASURE_RATE_WINDOW_MS = 5000
+const MEASURE_RATE_MIN_SPAN_MS = 1200
+const recentMeasureRate = ref<number | null>(null)
+let measureSamples: { at: number; files: number }[] = []
+
+function sampleMeasureRate(): void {
+  const measure = props.task.measure
+  if (!measure || !measuring.value) {
+    measureSamples = []
+    recentMeasureRate.value = null
+    return
+  }
+  const at = Date.now()
+  const last = measureSamples[measureSamples.length - 1]
+  if (!last || last.files !== measure.files || at - last.at >= 1000) {
+    measureSamples.push({ at, files: measure.files })
+  }
+  const cutoff = at - MEASURE_RATE_WINDOW_MS
+  while (measureSamples.length > 2 && (measureSamples[0]?.at ?? at) < cutoff) {
+    measureSamples.shift()
+  }
+
+  const first = measureSamples[0]
+  const newest = measureSamples[measureSamples.length - 1]
+  if (!first || !newest || newest.at - first.at < MEASURE_RATE_MIN_SPAN_MS) {
+    recentMeasureRate.value = null
+    return
+  }
+  const seconds = (newest.at - first.at) / 1000
+  const files = newest.files - first.files
+  if (seconds > 0 && files > 0) recentMeasureRate.value = files / seconds
+}
+
+/** The walk's count, as the measuring row writes it at its left end. */
+const measureCountText = computed(() => {
+  const measure = props.task.measure
+  if (!measure) return ''
+  return measure.files > 0
+    ? `${measure.files.toLocaleString()} files`
+    : `${measure.directories.toLocaleString()} folders`
+})
+
+/** The weighing pace's number, as the measuring row writes its right-hand reading. */
+const measureRateValue = computed(() => {
+  const rate = recentMeasureRate.value
+  return rate === null ? '' : Math.round(rate).toLocaleString()
+})
+
 onMounted(() => {
   now.value = Date.now()
   sampleRate()
   ticker = window.setInterval(() => {
     now.value = Date.now()
     sampleRate()
+    sampleMeasureRate()
   }, 500)
 })
 onBeforeUnmount(() => {
@@ -189,6 +271,13 @@ onBeforeUnmount(() => {
 watch(
   () => props.task.copied,
   () => sampleRate()
+)
+
+// The measure events are the only thing moving while the walk runs, so the pace is
+// sampled on them as well as on the tick.
+watch(
+  () => props.task.measure,
+  () => sampleMeasureRate()
 )
 
 const elapsedSeconds = computed(() => {
@@ -213,49 +302,87 @@ const etaSeconds = computed(() => {
   return Math.max(0, (task.total - task.copied) / bytesPerSecond.value)
 })
 
-/**
- * The time so far against the time the estimate says is left, as the fraction a
- * bar is filled by: `elapsed / (elapsed + eta)`. Null while there is no estimate,
- * which is the measuring moment and the end of the job.
- */
-const timeFraction = computed(() => {
-  const eta = etaSeconds.value
-  const elapsed = elapsedSeconds.value
-  if (eta === null) return null
-  const whole = elapsed + eta
-  return whole > 0 ? Math.min(1, elapsed / whole) : 0
-})
-
-/** How long is left, as the bar's own reading. */
+/** How long is left, folded into the Total bar beside its percentage. */
 const timeRemaining = computed(() =>
   etaSeconds.value === null ? '' : formatDuration(etaSeconds.value)
 )
 
 /**
- * The elapsed time and the speed, one line under the bars: `Elapsed 0:12 · 4.2
- * MB/s`. The estimate has a bar of its own above (its right-hand reading is the
- * time left), so it is not repeated here; while the transfer is still being
- * weighed there is no speed to give either.
+ * The elapsed time, one line at the end of the dialog. While the source is being
+ * weighed the pace is the measuring row's own right-hand reading (`files/s`), so it
+ * is not repeated here; once copying starts the pace is the copy's bytes per second.
  */
 const timing = computed(() => {
   const parts = [`Elapsed ${formatDuration(elapsedSeconds.value)}`]
-  if (bytesPerSecond.value !== null) parts.push(`${formatSize(bytesPerSecond.value)}/s`)
+  if (!measuring.value && bytesPerSecond.value !== null) {
+    parts.push(`${formatSize(bytesPerSecond.value)}/s`)
+  }
   return parts.join(' · ')
 })
 
-/** The file in flight, and its own bytes — the reading inside its bar. */
-const fileSummary = computed(() => {
-  const task = props.task
-  if (task.fileTotal <= 0) return ''
-  return `${formatSize(task.fileCopied)} of ${formatSize(task.fileTotal)}`
+/**
+ * The log's rows as bars. A row's own fill is its file's share of itself; a file
+ * whose size the reporter never had (a compression entry) slides while it is in
+ * flight, since there is no fraction to claim. A finished row is whole whatever
+ * its size was — the next file starting is what finished it.
+ */
+function rowFraction(row: TransferFileRow): number {
+  if (row.done) return 1
+  return row.total > 0 ? Math.min(1, row.copied / row.total) : 0
+}
+
+function rowPercent(row: TransferFileRow): number {
+  return Math.floor(rowFraction(row) * 100)
+}
+
+function rowIndeterminate(row: TransferFileRow): boolean {
+  return !row.done && row.total === 0
+}
+
+function rowTooltip(row: TransferFileRow): string {
+  if (row.total <= 0) return row.name
+  if (row.done) return `${row.name}\n${formatSize(row.total)}`
+  return `${row.name}\n${formatSize(row.copied)} of ${formatSize(row.total)}`
+}
+
+/**
+ * The log follows its newest row, unless the pointer's own scrolling took it
+ * away: a reader who scrolled back through the stream keeps their place while the
+ * job goes on appending under them.
+ */
+const log = ref<HTMLElement | null>(null)
+let followLog = true
+
+function onLogScroll(): void {
+  const box = log.value
+  if (!box) return
+  followLog = box.scrollHeight - box.scrollTop - box.clientHeight <= 8
+}
+
+const newestRowKey = computed(() => props.task.fileRows[props.task.fileRows.length - 1]?.key ?? 0)
+
+watch(newestRowKey, async () => {
+  await nextTick()
+  const box = log.value
+  if (box && followLog) box.scrollTop = box.scrollHeight
+})
+
+// A dialog brought back from the title bar opens with the stream already behind
+// it, and the newest row is the one to show.
+onMounted(async () => {
+  await nextTick()
+  const box = log.value
+  if (box) box.scrollTop = box.scrollHeight
+  const measureBox = measureLog.value
+  if (measureBox) measureBox.scrollTop = measureBox.scrollHeight
 })
 
 /** What was left alone or failed, so neither hides behind the backdrop. */
 const notes = computed(() => {
   const task = props.task
   const parts: string[] = []
-  if (task.skipped > 0) parts.push(`${task.skipped} skipped`)
-  if (task.failed > 0) parts.push(`${task.failed} failed`)
+  if (task.skipped > 0) parts.push(`${task.skipped.toLocaleString()} skipped`)
+  if (task.failed > 0) parts.push(`${task.failed.toLocaleString()} failed`)
   return parts.join(' · ')
 })
 </script>
@@ -326,6 +453,7 @@ const notes = computed(() => {
 
       <div class="flex flex-col gap-3 px-4 py-3">
         <div
+          v-if="detail"
           class="min-w-0 truncate text-ui-sm"
           :class="task.status === 'error' ? 'text-danger' : 'text-fg-dim'"
           :title="detail"
@@ -333,46 +461,145 @@ const notes = computed(() => {
           {{ detail }}
         </div>
 
-        <!-- The bars an orthodox copy dialog draws: the file in flight, the whole
-             job, and — the job's own clock — how much of the estimated time has
-             gone against what is left. The `Total` bar carries the job's own
-             summary and the `Time` bar its readings, so each is a little taller
-             than a plain strip; the `File` row is left out when there is only one
-             file, where it would be the `Total` bar twice, and the `Time` row
-             when there is no estimate yet. -->
-        <div class="grid grid-cols-[2.75rem_1fr_5rem] items-center gap-x-3 gap-y-2">
-          <template v-if="showFileBar">
-            <span class="text-ui-sm text-fg-dim">File</span>
-            <div class="relative h-5 overflow-hidden rounded-xs bg-bg-alt" :title="fileSummary">
+        <!-- The weighing phase wears the Total row's shape: a label, a readout bar
+             carrying what the walk has found and its bytes, and the pace at its right
+             — the measuring counterpart of the copy's percentage and ETA. The rows
+             below are an accumulating log of the files found, scrollable like the
+             copy log, in one of the four presentations the development chord selects;
+             before the first file (or for a relayed source, weighed in one request)
+             they are pulsing shapes. The phase's accent is the warning orange, quiet
+             enough not to shout, so measuring and copying read as two phases. -->
+        <div v-if="measuring" class="flex flex-col gap-3">
+          <div
+            class="grid grid-cols-[2.75rem_minmax(0,1fr)_4.5rem] items-center gap-x-3"
+          >
+            <span class="text-ui-sm text-fg-dim">Found</span>
+            <div
+              class="relative h-6 overflow-hidden rounded-xs bg-bg-alt"
+              title="Measuring the transfer…"
+            >
               <div
-                v-if="fileIndeterminate"
-                class="transfer-bar-running absolute inset-y-0 left-0 w-1/3 rounded-xs bg-accent-strong"
-              ></div>
-              <div
-                v-else
-                class="absolute inset-y-0 left-0 rounded-xs"
-                :class="task.status === 'error' ? 'bg-danger' : 'bg-accent-strong'"
-                :style="{ width: 'calc(var(--transfer-file, 0) * 100%)' }"
+                class="transfer-bar-running absolute inset-y-0 left-0 w-1/3 rounded-xs bg-warning/70"
               ></div>
               <span
-                v-if="fileSummary"
-                class="pointer-events-none absolute inset-y-0 left-2 right-2 flex items-center"
+                v-if="task.measure"
+                class="pointer-events-none absolute inset-y-0 left-2 right-2 flex items-center justify-between gap-3"
               >
-                <span class="w-full truncate tabular-nums text-ui-sm text-fg-bright">
-                  {{ fileSummary }}
+                <span class="min-w-0 truncate tabular-nums text-ui-sm text-fg-bright">
+                  {{ measureCountText }}
+                </span>
+                <span class="shrink-0 tabular-nums text-ui-sm text-fg-bright">
+                  {{ formatSize(task.measure.bytes) }}
                 </span>
               </span>
+              <span
+                v-else
+                class="pointer-events-none absolute inset-y-0 left-2 flex items-center text-ui-sm text-fg-bright"
+              >
+                Measuring…
+              </span>
             </div>
-            <span class="text-right tabular-nums text-ui-sm text-fg-dim">
-              {{ fileIndeterminate ? '' : `${filePercent}%` }}
+            <span v-if="measureRateValue" class="flex flex-col items-end self-center">
+              <span class="tabular-nums text-ui-sm text-fg-bright">{{ measureRateValue }}</span>
+              <span class="text-2xs text-fg-dim">files/s</span>
             </span>
-          </template>
+            <span v-else></span>
+          </div>
 
-          <!-- The whole job, and its own readings inside it: how many files of
-               how many at one end, how many bytes of the whole at the other, so
-               the two never run together in one long line. The line is the bar. -->
+          <div
+            ref="measureLog"
+            class="max-h-52 space-y-1 overflow-y-auto pr-1"
+            @scroll.passive="onMeasureLogScroll"
+          >
+            <div v-if="task.measureRows.length === 0" class="space-y-1">
+              <div
+                v-for="n in 4"
+                :key="n"
+                class="flex h-5 animate-pulse items-center justify-between gap-3 rounded-xs border border-border-subtle px-2"
+                :style="{ animationDelay: `${n * 130}ms` }"
+              >
+                <div class="h-2.5 rounded-xs bg-fg/10" :style="{ width: `${46 + n * 10}%` }"></div>
+                <div class="h-2 w-8 shrink-0 rounded-xs bg-fg/10"></div>
+              </div>
+            </div>
+
+            <template v-else-if="ghostStyle === 'filled'">
+              <div
+                v-for="row in task.measureRows"
+                :key="row.key"
+                v-memo="[row.name, row.size]"
+                class="relative h-5 overflow-hidden rounded-xs bg-bg-alt"
+                :title="row.name"
+              >
+                <span
+                  class="pointer-events-none absolute inset-y-0 left-2 right-2 flex items-center justify-between gap-3"
+                >
+                  <span class="min-w-0 truncate text-ui-sm text-fg-dim">{{ row.name }}</span>
+                  <span class="shrink-0 tabular-nums text-2xs text-fg-dim">
+                    {{ formatSize(row.size) }}
+                  </span>
+                </span>
+              </div>
+            </template>
+
+            <template v-else-if="ghostStyle === 'rail'">
+              <div
+                v-for="row in task.measureRows"
+                :key="row.key"
+                v-memo="[row.name, row.size]"
+                class="group flex h-5 items-center gap-2"
+                :title="row.name"
+              >
+                <span
+                  class="h-3.5 w-0.5 shrink-0 rounded-full bg-border group-last:bg-warning/70"
+                ></span>
+                <span class="min-w-0 flex-1 truncate text-ui-sm text-fg-dim">{{ row.name }}</span>
+                <span class="shrink-0 tabular-nums text-2xs text-fg-dim/70">
+                  {{ formatSize(row.size) }}
+                </span>
+              </div>
+            </template>
+
+            <template v-else-if="ghostStyle === 'chips'">
+              <div
+                v-for="row in task.measureRows"
+                :key="row.key"
+                v-memo="[row.name, row.size]"
+                class="flex h-5 items-center justify-between gap-3 rounded-xs bg-warning/10 px-2"
+                :title="row.name"
+              >
+                <span class="min-w-0 truncate text-ui-sm text-fg-dim">{{ row.name }}</span>
+                <span class="shrink-0 tabular-nums text-2xs text-fg-dim/70">
+                  {{ formatSize(row.size) }}
+                </span>
+              </div>
+            </template>
+
+            <template v-else>
+              <div
+                v-for="row in task.measureRows"
+                :key="row.key"
+                v-memo="[row.name, row.size]"
+                class="flex h-5 items-center justify-between gap-3 rounded-xs border border-border-subtle px-2"
+                :title="row.name"
+              >
+                <span class="min-w-0 truncate text-ui-sm text-fg-dim">{{ row.name }}</span>
+                <span class="shrink-0 tabular-nums text-2xs text-fg-dim/70">
+                  {{ formatSize(row.size) }}
+                </span>
+              </div>
+            </template>
+          </div>
+        </div>
+        <div
+          v-else
+          class="grid grid-cols-[2.75rem_minmax(0,1fr)_4.5rem] items-center gap-x-3"
+        >
           <span class="text-ui-sm text-fg-dim">Total</span>
-          <div class="relative h-5 overflow-hidden rounded-xs bg-bg-alt" :title="summary">
+          <div
+            class="relative h-6 overflow-hidden rounded-xs bg-bg-alt"
+            :title="timeRemaining ? `${summary}\nETA ${timeRemaining}` : summary"
+          >
             <div
               v-if="indeterminate"
               class="transfer-bar-running absolute inset-y-0 left-0 w-1/3 rounded-xs bg-accent-strong"
@@ -393,52 +620,83 @@ const notes = computed(() => {
               <span class="shrink-0 tabular-nums text-ui-sm text-fg-bright">{{ byteText }}</span>
             </span>
           </div>
-          <span class="text-right tabular-nums text-ui-sm text-fg-bright">
-            {{ indeterminate ? '' : `${percent}%` }}
-          </span>
-
-          <!-- The time bar is the job's clock, so its readings live on it: the
-               elapsed time at its head, the pace at its tail, and the time left
-               labelled in the row's own reading. A share of an estimate says
-               little, so that reading is a duration; the fill is how much of the
-               estimate has gone, in the same accent the other bars use — the
-               readings ride over it in the bright text the accent is paired
-               with. -->
-          <template v-if="timeFraction !== null">
-            <span class="text-ui-sm text-fg-dim">Time</span>
-            <div
-              class="relative h-5 overflow-hidden rounded-xs bg-bg-alt"
-              :title="`Elapsed ${formatDuration(elapsedSeconds)} · ${formatSize(bytesPerSecond ?? 0)}/s · ETA ${timeRemaining}`"
-            >
-              <div
-                class="absolute inset-y-0 left-0 rounded-xs bg-accent-strong transition-[width] duration-500 ease-linear"
-                :style="{ width: `${timeFraction * 100}%` }"
-              ></div>
-              <span
-                class="absolute inset-y-0 left-2 flex items-center tabular-nums text-ui-sm text-fg-bright"
-              >
-                {{ formatDuration(elapsedSeconds) }}
-              </span>
-              <span
-                class="absolute inset-y-0 right-2 flex items-center tabular-nums text-ui-sm text-fg-bright"
-              >
-                {{ formatSize(bytesPerSecond ?? 0) }}/s
-              </span>
-            </div>
+          <span class="flex flex-col items-end self-center">
+            <span class="tabular-nums text-ui-sm text-fg-bright">
+              {{ indeterminate ? '' : `${percent}%` }}
+            </span>
             <span
-              class="truncate text-right tabular-nums text-ui-sm text-fg-bright"
+              v-if="timeRemaining"
+              class="whitespace-nowrap tabular-nums text-2xs text-fg-dim"
               :title="`${timeRemaining} left`"
             >
               ETA {{ timeRemaining }}
             </span>
-          </template>
+          </span>
         </div>
 
-        <!-- While the job is being weighed there is no estimate to draw a bar
-             from, and once it is over only the time it took is left to say. -->
-        <div v-if="timeFraction === null" class="tabular-nums text-ui-sm text-fg-dim">
-          {{ timing }}
+        <!-- The individual files, appended as they start: each the row itself as a
+             thick bar, its fill running the whole width under the path and size. The
+             track is a near-invisible tint rather than a black slab, the finished
+             fills are quiet blue and the row in flight is brighter, so the eye
+             follows the current file. The newest row is the one in flight — unless
+             the pointer scrolled back through the stream, which keeps its place
+             while the job appends under it. -->
+        <div
+          v-if="showFileRows"
+          ref="log"
+          class="max-h-52 space-y-1 overflow-y-auto rounded border border-border-subtle bg-bg-alt/30 px-1.5 py-1"
+          @scroll.passive="onLogScroll"
+        >
+          <div v-if="task.fileRows.length === 0" class="px-1 py-0.5 text-ui-sm text-fg-dim">
+            Waiting for the first file…
+          </div>
+          <div
+            v-for="row in task.fileRows"
+            :key="row.key"
+            v-memo="[row.name, row.copied, row.total, row.done]"
+            class="relative h-5 overflow-hidden rounded-xs bg-fg/[0.05]"
+            :title="rowTooltip(row)"
+          >
+            <div
+              v-if="rowIndeterminate(row)"
+              class="transfer-bar-running absolute inset-y-0 left-0 w-1/3 rounded-xs bg-accent-strong"
+            ></div>
+            <div
+              v-else
+              class="absolute inset-y-0 left-0 rounded-xs"
+              :class="row.done ? 'bg-accent-strong/20' : 'bg-accent-strong/55'"
+              :style="{ width: `${rowPercent(row)}%` }"
+            ></div>
+            <span
+              class="pointer-events-none absolute inset-y-0 left-2 right-2 flex items-center justify-between gap-3"
+            >
+              <span
+                class="min-w-0 truncate text-ui-sm"
+                :class="row.done ? 'text-fg' : 'text-fg-bright'"
+              >
+                {{ row.name }}
+              </span>
+              <span
+                class="shrink-0 tabular-nums text-2xs"
+                :class="row.done ? 'text-fg-dim' : 'text-fg-bright'"
+              >
+                {{ row.total > 0 ? formatSize(row.total) : '' }}
+              </span>
+            </span>
+          </div>
         </div>
+
+        <!-- The elapsed time and the pace, after the list: the Total row carries
+             the estimate, and this is the job's clock read at the end of what it
+             has done. The ghost flash rides here so the development chord is visible
+             even while no weighing is running. -->
+        <div class="tabular-nums text-ui-sm text-fg-dim">
+          {{ timing }}
+          <span v-if="ghostStyleNotice" class="text-accent-strong">
+            · ghost: {{ ghostStyleNotice }} ({{ TRANSFER_MEASURE_LABEL }})
+          </span>
+        </div>
+
         <div v-if="notes" class="tabular-nums text-ui-sm text-fg-dim">{{ notes }}</div>
         <div
           v-if="task.error && task.status !== 'error'"

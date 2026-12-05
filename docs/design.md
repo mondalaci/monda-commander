@@ -1360,58 +1360,110 @@ reporting as `fs:transfer-progress` against the id the task carries — the same
 a stop is routed by. A report says the bytes written, the files finished out of the
 whole, and the entry in flight: that last is named by its path under the one being
 handled (`copyCurrent`), so a folder shows `photos/img_0421.jpg` rather than only
-`photos`. The reports are throttled (`TRANSFER_REPORT_MS`), as a size walk's are,
-because chunks arrive far faster than the dialog can draw them. A move is two
+`photos`. The reports are throttled to the display's frame (`TRANSFER_REPORT_MS`,
+one per 1/60 s), as a size walk's are: a chunk can arrive faster than a paint, and
+a report per chunk would re-render the dialog more than it can show. A move is two
 passes: every rename is tried first and the entries a rename cannot cross a
 filesystem for (`EXDEV`) are collected and weighed as a group before any of them
-is copied — so the bar is determinate from the first file and the `File` bar works,
-exactly as a copy's, rather than the total being discovered a file at a time. A
+is copied — so the bar is determinate from the first file and the per-file entries
+work, exactly as a copy's, rather than the total being discovered a file at a time. A
 move within one filesystem is only renames and has nothing to report. A relay
 answers its transfer in one piece, so a remote one is indeterminate and offers no
 Cancel at all (`TransferTask.cancellable`) rather than a button that would do
 nothing.
 
-**It draws two bars, as an orthodox copy dialog does.** Midnight Commander's file
-operations dialog "uses up to two progress bars", and Double Commander documents
-"two progress bars (for the currently processed file and the general)" — the
-current file's, which fills while the whole job barely moves, sitting above the
-whole job's. So the dialog carries the same pair: a `File` bar from `fileCopied`/
-`fileTotal` and a `Total` bar from `copied`/`total`, each with its own percentage.
-Each is a *readout*, not a bare strip: its numbers are inside it — the `File` bar
-`1.2 MB of 4.0 MB`, the `Total` bar its count at one end and its bytes at the other
-(`12 of 340 files` … `1.2 GB of 4.0 GB`), kept apart rather than run into one
-line. The count is what makes a transfer of many small files read as progress
-rather than as whatever single file is in flight. The bars are squared off
-(`rounded-xs`) rather than pills, and the readings ride over the fill in the bright
-text its accent is paired with. The `File` row is drawn only when there is more
-than one file to tell apart and the operation is not a delete — a lone file's two
-bars would be the same bar twice, and a delete has no per-file byte progress at
-all (each unlink is one step), so it draws the `Total` bar alone. Either bar slides
-while its own size is still unknown.
+**It draws the job first, then the files the job is made of.** A copy of a tree is
+two readings at once — how far the whole job has got, and which files the job is
+made of — so the dialog puts the `Total` bar at the top and the stream of files
+under it. The pair is the orthodox one — Midnight Commander's file operations
+dialog "uses up to two progress bars", Double Commander's "two progress bars (for
+the currently processed file and the general)" — but the file's bar is now one row
+of a stream rather than a lone strip: a single `File` strip could only name
+whatever was in flight when a report went out, one file out of hundreds of
+thousands, while the stream shows the job as the sequence it really is.
+
+The `Total` bar is a *readout*, not a bare strip: its count at one end and its
+bytes at the other (`12 of 340 files` … `1.2 GB of 4.0 GB`), kept apart rather
+than run into one line, and its percentage outside. The count is what makes a
+transfer of many small files read as progress rather than as whatever single file
+is in flight. The **ETA is folded into this bar** rather than given a `Time` bar of
+its own: the time left belongs with what is left to copy, so it sits under the
+percentage (`ETA 0:43`), labelled — a share of an estimate says little, and a bare
+duration is not self-evident. Until the source has been weighed there is no total
+to draw at all, since a `Total` of zero would read as a job with nothing in it. The
+weighing phase takes the row's place, and it is the ghost: the files the walk has
+found so far as rows — real paths and sizes, with no fill claimed, since none is
+copied yet — under how many it has found. The numbers come
+from main's `fs:measure-progress` (`measureCopy` fills a tally, `measureReporter`
+throttles the event; a relayed source is weighed in one request and reports none),
+and the rows are that tally's last few finds (`MEASURE_RECENT_MAX`). Before the
+first file — or for a relayed source — the rows are pulsing shapes only. The caption
+and the rows are real facts about the walk rather than decoration, which is what
+keeps a long weighing from looking like a hang.
+
+The phase wears the `Total` row's shape: a `Found` label, a readout bar carrying the
+files found at one end and their bytes at the other, and the walk's pace at its
+right (`107,056` over `files/s`) — the measuring counterpart of the copy's
+percentage and ETA. A fraction cannot exist before the walk ends, so the band
+travelling inside that bar takes the measuring orange, vivid at `warning/70` rather
+than the copy's blue, and the pace is the reading. The rows beneath are an
+accumulating log — `MeasureProgress.found` carries the files found since the last
+report (`MEASURE_FOUND_MAX` a batch), appended like the copy log's rows and kept in
+the same `max-h-52` scroll container that follows the newest — rather than a fixed
+window, so the walk's speed is visible file by file. The chips sit on a faint
+`warning/10` tint, intentionally quieter than the band.
+
+The ghost's row presentation is being compared in the running app: `Ctrl+Shift+M`
+steps it through `chips` (shipped: soft `surface-2` rows), `outline` (outlined rows,
+no track), `rail` (a plain list with the newest railed in the measuring orange) and
+`filled` (the first design's thick empty bars, whose `bg-alt` track read as black
+slabs on the dialog's surface). The chord is
+claimed once in `App.vue` while a transfer dialog is in front, and the dialog flashes
+the choice.
+
+Under it, a container stacks one entry per file: each the row itself as a thick
+bar, its fill running the whole width under the path and size, on a near-invisible
+track with a quiet blue history and a brighter in-flight row — the copy bars settled
+on this `quiet` shade rather than the original full-accent pair on a black track.
+The rows are appended as the files start and scrolled to the
+newest. Reports are throttled, so a fast walk starts several files between two of
+them; the report
+therefore carries the ones that started since the last (`TransferProgress.started`)
+as well as the ones in flight now (`inFlight` — one for a walk, up to
+`CROSS_CONCURRENCY` for a copy between two hosts), and `useTransfers` appends a row
+per started file and finishes every row the report no longer names. So the log is
+the stream rather than a sample of it, which the throttled `current` name alone
+could not be. A row whose size the reporter never had (a compression entry) slides
+while it is in flight; a finished row is whole whatever its size was — the next
+file starting is what finished it. Rows above `TRANSFER_ROW_LIMIT` go, because a
+tree can name hundreds of thousands of files and the container is a window onto
+the stream, not a record of it. A reader who scrolls back keeps their place; an
+append follows the newest only while the view was already at the bottom. The
+container is left out when the job is one file — its row would be the Total bar
+twice — and for a delete, where each unlink is a single step, as before. The bars
+are squared off (`rounded-xs`) rather than pills, except the entries' hairline
+bars, which are round.
 
 **The fills move between reports.** Main reports bytes when a chunk has been read,
-so a bar drawn straight from the last report would step. `useProgressFill` writes
-each fill as a CSS custom property every animation frame instead: it creeps toward
-the last report at the rate the transfer has shown, held a short lead past it and
-never claiming the end before the bytes are there. A frame of motion re-renders
-nothing; the dialog's fills and the pane's row/tile copy bar all read the same kind
-of variable. The readings inside the bars still show the real bytes.
+so the total drawn straight from the last report would step. `useProgressFill`
+writes the total's fill as a CSS custom property every animation frame instead: it
+creeps toward the last report at the rate the transfer has shown, held a short lead
+past it and never claiming the end before the bytes are there. A frame of motion
+re-renders nothing; the dialog's total and the pane's row/tile copy bar all read
+the same kind of variable. A row's own fill is small and short-lived, so it steps
+with the reports behind a short linear transition instead — there are as many rows
+as files, and a composable per row would cost more than it could show. The
+readings inside the total still show the real bytes.
 
-**The dialog is the job's clock too, and its clock is a bar.** A third bar
-(`Time`) is filled by the share of the estimate that has gone —
-`elapsed / (elapsed + eta)` — in the same accent the other bars fill with, and
-carries the readings on itself: the elapsed time at its head, the pace at its
-tail, both in the bright text the accent is paired with. The time left is the
-row's own reading, labelled (`ETA 0:43`): a bare duration beside two others is
-not self-evident, and a share of an estimate says little anyway. Before there is
-an estimate — the weighing moment — and after the job is over, the row is absent
-and a plain `Elapsed 0:12 · 4.2 MB/s` line stands in its place. The speed is a
+**The dialog is the job's clock too.** The estimate is a reading of the Total row,
+not a bar of its own: the time left sits under its percentage, and below the bar one
+line carries the other two readings (`Elapsed 0:12 · 4.2 MB/s`). The speed is a
 short window of the last few seconds rather than the lifetime average — that is
-what "the pace it is going now" means, and a lifetime average would make the
-`Time` bar trace the `Total` one exactly. The average is the fallback until the
-window is wide enough to mean anything; the half-second tick in `TransferDialog`
-is what keeps the clock moving between progress reports, and
-`TransferTask.startedAt`/`finishedAt` is the span it reads.
+what "the pace it is going now" means, and a lifetime average would make the clock
+trace the `Total` bar exactly. The average is the fallback until the window is wide
+enough to mean anything; the half-second tick in `TransferDialog` is what keeps the
+clock moving between progress reports, and `TransferTask.startedAt`/`finishedAt` is
+the span it reads.
 
 **A name collision is a question, not a failure.** The app never clobbered
 silently, and still does not — but where it once reported `EEXIST` into the pane's
@@ -4017,8 +4069,9 @@ count; `CROSS_CONCURRENCY` (8) divides that. A folder's own work — its
 collision, its make, its two directory reads — takes a slot and gives it back
 before its children run, so a deep tree never holds the pool while waiting for
 itself; and a folder waits for every child before it reports, so a failure is
-never announced against a tree that is still being written. The File bar names
-the oldest file in flight and draws its bytes; the Total bar counts every byte.
+never announced against a tree that is still being written. Each file in flight is
+a row of its own in the dialog's log, drawing its own bytes; the Total bar counts
+every byte.
 
 **A relayed source and a local destination is one stream instead.** `fs:pack`
 has the source's host write the tree as a gzipped tar and answer with a *stream*

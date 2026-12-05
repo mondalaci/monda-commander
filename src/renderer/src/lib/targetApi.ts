@@ -267,6 +267,10 @@ function remoteFs(target: Target): McFsApi {
     onTransferProgress: () => () => {
       // The relay answers a copy in one piece rather than streaming it.
     },
+    onMeasureProgress: () => () => {
+      // A remote source is weighed on the host in one request, so there is no
+      // count to stream back while it runs.
+    },
     onTransferConflict: () => () => {
       // A remote transfer cannot be asked mid-copy: the relay does not hold one
       // open for an answer. A collision there fails its entry, as it always did.

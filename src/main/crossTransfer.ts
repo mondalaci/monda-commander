@@ -1,7 +1,14 @@
 import { promises as fs } from 'node:fs'
 import * as path from 'node:path'
 import { targetRegistry } from './relay/registry'
-import type { ConflictChoice, ConflictKind, FsError } from '@shared/types'
+import { MEASURE_FOUND_MAX } from '@shared/transfer'
+import type {
+  ConflictChoice,
+  ConflictKind,
+  FsError,
+  MeasureFound,
+  MeasureTally
+} from '@shared/types'
 
 /**
  * A copy between two targets — a local pane and a remote one, or two different
@@ -65,9 +72,17 @@ export interface TransferEndpoint {
    * What copying `target` will write: the bytes and the number of regular files,
    * counted the way the copy counts them. On a host this is one local walk; a
    * relay answers it in one request, because a directory at a time over the link
-   * is the "Measuring…" that never ends.
+   * is the "Measuring…" that never ends. A local walk fills `tally` as it goes and
+   * calls `onCounted`, which is what the dialog's Measuring design reads; a relay
+   * has nothing to stream back and ignores both.
    */
-  measure(target: string, control?: CrossControl): Promise<{ bytes: number; files: number }>
+  measure(
+    target: string,
+    control?: CrossControl,
+    tally?: MeasureTally,
+    onCounted?: () => void,
+    found?: MeasureFound[]
+  ): Promise<{ bytes: number; files: number }>
   /**
    * Every path under `target` — relative, `''` for the root — or null when it is
    * not there. A stream cannot stop to ask about a name it has already passed, so
@@ -185,6 +200,13 @@ function kindOfStats(stats: {
   return 'special'
 }
 
+/** The name the dialog's log gives a file the walk found: its path under the
+ * measured entry, as `copyCurrent` names a file the copy writes. */
+function measureName(root: string, file: string): string {
+  if (file === root) return path.basename(root)
+  return `${path.basename(root)}/${path.relative(root, file)}`
+}
+
 /** This machine's filesystem, as an endpoint. */
 export function localEndpoint(): TransferEndpoint {
   return {
@@ -221,11 +243,12 @@ export function localEndpoint(): TransferEndpoint {
     mkdir: async (target, recursive) => {
       await fs.mkdir(target, { recursive })
     },
-    measure: async (target, control) => {
+    measure: async (target, control, tally, onCounted, found) => {
       // The same count the copy writes: a link is recreated as a link and weighs
       // nothing here — neither a byte nor a file — and a special file is not
       // copied at all. An unreadable entry contributes nothing and is left to
       // fail, or be skipped, in the copy itself.
+      const root = target
       const walk = async (current: string): Promise<{ bytes: number; files: number }> => {
         if (control?.cancelled) throw abortError()
         let stats
@@ -235,8 +258,26 @@ export function localEndpoint(): TransferEndpoint {
           return { bytes: 0, files: 0 }
         }
         if (stats.isSymbolicLink()) return { bytes: 0, files: 0 }
-        if (stats.isFile()) return { bytes: stats.size, files: 1 }
+        if (stats.isFile()) {
+          if (tally) {
+            tally.files += 1
+            tally.bytes += stats.size
+            if (found) {
+              found.push({ name: measureName(root, current), size: stats.size })
+              if (found.length > MEASURE_FOUND_MAX) {
+                found.splice(0, found.length - MEASURE_FOUND_MAX)
+              }
+            }
+            onCounted?.()
+          }
+          return { bytes: stats.size, files: 1 }
+        }
         if (!stats.isDirectory()) return { bytes: 0, files: 0 }
+
+        if (tally) {
+          tally.directories += 1
+          onCounted?.()
+        }
 
         let bytes = 0
         let files = 0

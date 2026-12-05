@@ -34,3 +34,20 @@ export const TRANSFER_CLOSE_LABEL = 'Esc'
  */
 export const TRANSFER_PILLS_KEY = TRANSFER_BACKGROUND_KEY
 export const TRANSFER_PILLS_LABEL = TRANSFER_BACKGROUND_LABEL
+
+/**
+ * The development switch the transfer dialog carries while the weighing phase's
+ * ghost rows are being compared. `Ctrl+Shift+M` cycles them (`outline`, `rail`,
+ * `chips`, `filled`). It is claimed once in `App.vue` while a transfer dialog is in
+ * front, and only for the comparison; it is not a gesture of the app.
+ */
+export const TRANSFER_MEASURE_KEY = 'KeyM'
+export const TRANSFER_MEASURE_LABEL = 'Ctrl+Shift+M'
+
+/**
+ * How many found files one measure report carries. Reports go out at the display's
+ * frame, and a fast walk finds many more files between two of them than a log can
+ * show; the newest are the ones worth showing, so the oldest are dropped. Main's
+ * two walks (the transfer handler's and a local cross-transfer endpoint) agree on it.
+ */
+export const MEASURE_FOUND_MAX = 200

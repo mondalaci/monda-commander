@@ -38,8 +38,8 @@ const PREVIEW_ROOT = 'monda-commander-preview'
 /** The most one preview copy may be. PDFs and models are rarely larger. */
 const PREVIEW_MAX_BYTES = 256 * 1024 * 1024
 
-/** How often the app is told about a copy's bytes while it runs. */
-const PROGRESS_REPORT_MS = 50
+/** How often the app is told about a copy's bytes while it runs: once per frame. */
+const PROGRESS_REPORT_MS = 1000 / 60
 
 /** How much of an image is enough for its header to say its shape. */
 const IMAGE_HEADER_BYTES = 64 * 1024

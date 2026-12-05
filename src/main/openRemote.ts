@@ -45,8 +45,8 @@ export function clearOpenCopies(): void {
   }
 }
 
-/** How often the app is told about a copy's bytes while it runs. */
-const PROGRESS_REPORT_MS = 50
+/** How often the app is told about a copy's bytes while it runs: once per frame. */
+const PROGRESS_REPORT_MS = 1000 / 60
 
 /**
  * Fetch `remotePath` from the target behind `targetId` and open the copy with the

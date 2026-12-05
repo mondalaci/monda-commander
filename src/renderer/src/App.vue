@@ -65,10 +65,12 @@ import { HIDE_MARKER } from '@shared/hide'
 import {
   TRANSFER_BACKGROUND_KEY,
   TRANSFER_CLOSE_KEY,
+  TRANSFER_MEASURE_KEY,
   TRANSFER_PILLS_KEY
 } from '@shared/transfer'
 import { archiveSupported, loadArchiveSupport } from '@renderer/lib/archive'
 import { useTransfers, type TransferTask } from '@renderer/composables/useTransfers'
+import { cycleGhostStyle } from '@renderer/composables/useTransferStyles'
 import { withViewTransition } from '@renderer/lib/viewTransition'
 import { untrackedAbove } from '@renderer/lib/gitMark'
 import { playSwapAnimation } from '@renderer/lib/swapAnimation'
@@ -390,6 +392,7 @@ const {
   conflictingTasks,
   create: createTransfer,
   applyProgress: applyTransferProgress,
+  applyMeasure: applyTransferMeasure,
   applyConflict: applyTransferConflict,
   answerConflict: answerTransferConflict,
   finish: finishTransfer,
@@ -4134,6 +4137,20 @@ function onKeydown(event: KeyboardEvent): void {
       }
       return
     }
+    // The ghost-row comparison: `Ctrl+Shift+M` steps the measuring phase through
+    // its four presentations. Claimed once here, so one press cannot step per open
+    // dialog.
+    if (
+      event.ctrlKey &&
+      event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      event.code === TRANSFER_MEASURE_KEY
+    ) {
+      consume(event)
+      cycleGhostStyle()
+      return
+    }
     return
   }
 
@@ -4651,6 +4668,7 @@ document.addEventListener('focusout', onFocusDrop)
  * torn down. `null` until `onMounted` has subscribed.
  */
 let stopTransferProgress: (() => void) | null = null
+let stopTransferMeasure: (() => void) | null = null
 let stopTransferConflict: (() => void) | null = null
 
 onMounted(async () => {
@@ -4677,6 +4695,8 @@ onMounted(async () => {
   // it arrives. Subscribed once for the app: a transfer is the window's, not a
   // pane's, so nothing about the store depends on which tab is in front.
   stopTransferProgress = window.mc.fs.onTransferProgress(applyTransferProgress)
+  // How far the weighing walk has got, which the dialog's Measuring design reads.
+  stopTransferMeasure = window.mc.fs.onMeasureProgress(applyTransferMeasure)
   // A collision a transfer has hit, which its dialog then asks about.
   stopTransferConflict = window.mc.fs.onTransferConflict(applyTransferConflict)
 })
@@ -4691,6 +4711,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('focus', restoreFocus)
   document.removeEventListener('focusout', onFocusDrop)
   stopTransferProgress?.()
+  stopTransferMeasure?.()
   stopTransferConflict?.()
   for (const workspace of workspaces.value) releaseWorkspace(workspace)
 })

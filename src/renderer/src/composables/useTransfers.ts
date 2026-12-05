@@ -1,5 +1,11 @@
 import { computed, reactive, ref, type ComputedRef, type Ref } from 'vue'
-import type { ConflictChoice, TransferConflict, TransferProgress } from '@shared/types'
+import type {
+  ConflictChoice,
+  MeasureProgress,
+  MeasureTally,
+  TransferConflict,
+  TransferProgress
+} from '@shared/types'
 import type { PaneEntry } from '@renderer/composables/useDirectory'
 
 /**
@@ -25,6 +31,36 @@ export type TransferMode = 'copy' | 'move' | 'extract' | 'compress' | 'delete'
  */
 export type TransferStatus = 'running' | 'done' | 'cancelled' | 'error'
 
+/**
+ * One file a transfer has named, as the dialog's own log draws it: a progress bar
+ * of its own, appended as the file starts and left at its end when the next one
+ * begins.
+ */
+export interface TransferFileRow {
+  /** Unique for the row's life, so the log's keys never repeat. */
+  key: number
+  /** The report's name for the file: its path under the entry being handled. */
+  name: string
+  copied: number
+  total: number
+  /** Whether its transfer has moved past it — or it never had a size to show. */
+  done: boolean
+}
+
+/**
+ * How many rows the log keeps. A copy of a tree can name hundreds of thousands of
+ * files, and the container is a window onto the stream rather than a record of
+ * it: the newest are the ones on screen, and the ones above them go.
+ */
+const TRANSFER_ROW_LIMIT = 200
+
+/** One file the weighing walk found, as the measuring log draws it. */
+export interface MeasureFileRow {
+  key: number
+  name: string
+  size: number
+}
+
 export interface TransferTask {
   id: string
   mode: TransferMode
@@ -41,14 +77,16 @@ export interface TransferTask {
   /** Bytes copied so far, and the total to copy (0 while still unknown). */
   copied: number
   total: number
-  /** The file now being written: its own bytes done and size, for the File bar. */
-  fileCopied: number
-  fileTotal: number
+  /** The files this transfer has named, oldest first: the dialog's log of
+   * individual progress bars, capped at `TRANSFER_ROW_LIMIT`. */
+  fileRows: TransferFileRow[]
+  /** What the weighing walk has found so far, or null before it says anything. */
+  measure: MeasureTally | null
+  /** The files the weighing walk has found, oldest first: the measuring log. */
+  measureRows: MeasureFileRow[]
   /** Regular files written so far, and how many the transfer holds. */
   files: number
   totalFiles: number
-  /** The entry now being written, or null before the first. */
-  current: string | null
   /** When the task was made and when it ended, for the elapsed time and the ETA. */
   startedAt: number
   finishedAt: number | null
@@ -108,7 +146,10 @@ export function transferPhrase(task: TransferTask): string {
   const verbs = VERBS[task.mode]
   const verb = task.status === 'done' ? verbs.done : verbs.running
   const [first] = task.entries
-  const what = task.entries.length === 1 && first ? first.name : `${task.entries.length} items`
+  const what =
+    task.entries.length === 1 && first
+      ? first.name
+      : `${task.entries.length.toLocaleString()} items`
   return `${verb} ${what}`
 }
 
@@ -151,6 +192,8 @@ export interface Transfers {
   create(input: TransferInput): TransferTask
   /** Fold one byte-progress report into its task, if it is still running. */
   applyProgress(event: TransferProgress): void
+  /** Fold one weighing-walk report into its task, if it is still running. */
+  applyMeasure(event: MeasureProgress): void
   /** Record a collision a task has hit, so its dialog can ask about it. */
   applyConflict(event: TransferConflict): void
   /** Answer the collision a task is held on, and let its transfer go on. */
@@ -167,6 +210,7 @@ export interface Transfers {
 }
 
 let sequence = 0
+let fileRowSequence = 0
 
 export function useTransfers(): Transfers {
   const tasks = ref<TransferTask[]>([])
@@ -187,11 +231,11 @@ export function useTransfers(): Transfers {
       resolvedDestination: null,
       copied: 0,
       total: 0,
-      fileCopied: 0,
-      fileTotal: 0,
+      fileRows: [],
+      measure: null,
+      measureRows: [],
       files: 0,
       totalFiles: 0,
-      current: null,
       startedAt: Date.now(),
       finishedAt: null,
       status: 'running',
@@ -207,16 +251,77 @@ export function useTransfers(): Transfers {
     return task
   }
 
+  /**
+   * One report's files, folded into the log. A started file gets a row of its own;
+   * a file in flight then carries its bytes into that row; and every row the
+   * report does not name as in flight has been finished by it. The log is a
+   * window rather than a record: once it is full, the oldest rows go.
+   */
   function applyProgress(event: TransferProgress): void {
     const task = tasks.value.find((entry) => entry.id === event.id)
     if (!task || task.status !== 'running') return
     task.copied = event.copied
     task.total = event.total
-    task.fileCopied = event.fileCopied
-    task.fileTotal = event.fileTotal
     task.files = event.files
     task.totalFiles = event.totalFiles
-    task.current = event.current
+
+    const rows = task.fileRows
+    for (const start of event.started) {
+      rows.push({
+        key: ++fileRowSequence,
+        name: start.name,
+        copied: 0,
+        total: start.total,
+        done: false
+      })
+    }
+
+    for (const file of event.inFlight) {
+      // A file started in an earlier report keeps the row it was given; one whose
+      // start the reporter had to drop from a batch is appended as it is seen.
+      let row = rows.findLast((entry) => entry.name === file.name && !entry.done)
+      if (!row) {
+        row = {
+          key: ++fileRowSequence,
+          name: file.name,
+          copied: 0,
+          total: file.total,
+          done: false
+        }
+        rows.push(row)
+      }
+      row.copied = file.copied
+      row.total = file.total
+    }
+
+    const active = new Set(event.inFlight.map((file) => file.name))
+    for (const row of rows) {
+      if (row.done || active.has(row.name)) continue
+      row.done = true
+      if (row.total > 0) row.copied = row.total
+    }
+
+    if (rows.length > TRANSFER_ROW_LIMIT) {
+      rows.splice(0, rows.length - TRANSFER_ROW_LIMIT)
+    }
+  }
+
+  /** Fold one weighing-walk report into its task: the count the Measuring design shows. */
+  function applyMeasure(event: MeasureProgress): void {
+    const task = tasks.value.find((entry) => entry.id === event.id)
+    if (!task || task.status !== 'running') return
+    task.measure = {
+      directories: event.directories,
+      files: event.files,
+      bytes: event.bytes
+    }
+    const rows = task.measureRows
+    for (const file of event.found ?? []) {
+      rows.push({ key: ++fileRowSequence, name: file.name, size: file.size })
+    }
+    if (rows.length > TRANSFER_ROW_LIMIT) {
+      rows.splice(0, rows.length - TRANSFER_ROW_LIMIT)
+    }
   }
 
   function applyConflict(event: TransferConflict): void {
@@ -246,6 +351,13 @@ export function useTransfers(): Transfers {
     task.failed = failed
     task.skipped = skipped
     task.conflict = null
+
+    // Nothing is in flight any more, so no row may keep sliding under a dialog
+    // that stays up to be read — the one a failure leaves behind.
+    for (const row of task.fileRows) {
+      row.done = true
+      if (row.total > 0) row.copied = row.total
+    }
 
     // Nothing lingers: the dialog is gone the moment the operation is over. A
     // failure is the one exception — it waits to be read and dismissed.
@@ -280,6 +392,7 @@ export function useTransfers(): Transfers {
     conflictingTasks,
     create,
     applyProgress,
+    applyMeasure,
     applyConflict,
     answerConflict,
     finish,

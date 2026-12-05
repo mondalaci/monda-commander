@@ -26,7 +26,7 @@ const indeterminate = computed(() => props.task.status === 'running' && props.ta
 const identifier = computed(() => {
   const entries = props.task.entries
   const first = entries[0]
-  return entries.length === 1 && first ? first.name : `${entries.length} items`
+  return entries.length === 1 && first ? first.name : `${entries.length.toLocaleString()} items`
 })
 
 /** The hover text, with the keyboard door named so a pill is reachable without a pointer. */
