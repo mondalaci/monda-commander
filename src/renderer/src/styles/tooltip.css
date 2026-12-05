@@ -38,9 +38,10 @@
 }
 
 /*
- * The chip grows out of its anchor: it starts two pixels toward it and settles
+ * The chip grows out of the pointer: it starts two pixels toward it and settles
  * onto its place (`--mc-tip-shift` is set per side by the placer), so the eye
- * reads it as coming from the control rather than fading in from nowhere.
+ * reads it as coming from the place being pointed at rather than fading in from
+ * nowhere.
  */
 .mc-tip.is-visible {
   opacity: 1;
@@ -88,6 +89,18 @@
 
 .mc-tip-line + .mc-tip-line {
   margin-top: 1px;
+}
+
+/* A list item (a line opening with a bullet) hangs its mark outside the text, so
+   an item long enough to wrap keeps its words in one column under the first
+   word rather than under the bullet. */
+.mc-tip-item {
+  padding-left: 0.85em;
+  text-indent: -0.85em;
+}
+
+.mc-tip-item + .mc-tip-item {
+  margin-top: 3px;
 }
 
 /* A chip of more than one line is led by its first, which reads as the label of

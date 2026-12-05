@@ -632,6 +632,21 @@ const COLUMN_LABELS: Record<SortKey, string> = {
   group: 'Group'
 }
 
+/**
+ * What a header's hover text says: a label naming the column and its click, and
+ * the two gestures it answers to as a list — a click sorts and flips the
+ * direction, a drag moves the column (the header's own arrow already shows which
+ * way the order runs). The chip draws its first line as the label of the rest
+ * and a bulleted line as a list item, so the shape is the text's alone.
+ */
+function headerTip(col: SortKey): string {
+  return [
+    `Sort by ${COLUMN_LABELS[col]}`,
+    '• Click toggles ascending/descending',
+    '• Drag to move the column'
+  ].join('\n')
+}
+
 /** Whether the pane is building its columns, rather than reading them. */
 const columnEdit = computed(() => props.controller.state.columnEdit)
 
@@ -6865,7 +6880,7 @@ function onRenameBlur(): void {
               sortedKey === col ? 'text-fg-bright' : '',
               draggingColumn === col ? 'opacity-50' : ''
             ]"
-            :title="`Sort by ${COLUMN_LABELS[col]} — drag to move the column`"
+            :title="headerTip(col)"
             @click="onHeaderClick(col)"
             @dragstart="onColumnDragStart(col, $event)"
             @dragend="onColumnDragEnd"

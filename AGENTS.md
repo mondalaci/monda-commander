@@ -1930,7 +1930,8 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   the same settle (three quarters of a second) before it appears, and moving to
   another anchor starts that wait over, so passing over a listing or a toolbar
   shows nothing and only a stop is answered. The chip typesets what it is
-  given — the first line of a multi-line text as a label over a hairline, a blank
+  given — the first line of a multi-line text as a label over a hairline, a line
+  opening with a `•` as a list item whose mark hangs outside wrapped text, a blank
   line as a second block, `(Ctrl+S)` / `Alt+Z` / `(Esc)` as key caps, and a lone
   path or timestamp in the mono face — so a call site only has to get the wording
   right. Reasoning in [`docs/design.md`](docs/design.md), "A hover text is the

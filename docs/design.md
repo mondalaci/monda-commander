@@ -3250,15 +3250,22 @@ The chip is a `surface` card with the panes' hairline and a lift deep enough to
 clear a busy listing without a backdrop, so it reads as part of the app rather
 than as something the window manager put there. Its text is the one place a
 hover text is *typeset*: a chip of more than one line is led by its first line
-as a label over a hairline (`This pane: …`, a transfer's own phrase), a blank
+as a label over a hairline (`This pane: …`, a transfer's own phrase) — unless
+that line is a list item, which a line opening with a `•` always is: an item is
+never the label, and its mark hangs outside the text so a long one wraps in a
+column under its first word. A blank
 line is a second block with its own spacing, the keys a text names — `(Ctrl+S)`,
 `Alt+Z`, `(Esc)` — become the same small caps the F1 help draws them in, and a
 text that is one path or one timestamp (`symlinkTarget`, `formatExactDate`) is
 drawn in the mono face, where a place cannot be mistaken for prose.
 
-Where it sits is one rule: above its anchor when the window has room, below it
-otherwise, held inside the window's margin, with a caret pointing at the anchor's
-centre and dropped when the chip had to be held away from it. It is a reward for
+Where it sits is one rule: just above the pointer, caret turned down at it, when
+the window has room there — below it otherwise, held inside the window's margin,
+with the caret dropped when the chip had to be held away from the pointer. It is
+not tied to the anchor's box: an anchor is not always as small as the thing it
+describes — a column header is a whole column wide — so a chip over the element's
+centre would stand half a listing away from the pointer it answers. It is a
+reward for
 *stopping*, never for passing: every anchor waits the same three quarters of a
 second from the moment the pointer arrives on it, and moving to another anchor
 starts the wait over — so crossing a listing, or a toolbar on the way to one

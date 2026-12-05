@@ -29,7 +29,7 @@
  */
 const SETTLE_MS = 750
 
-/** The gap between the anchor and the chip, and the chip's margin to the window. */
+/** The gap between the pointer and the chip, and the chip's margin to the window. */
 const GAP_PX = 7
 const MARGIN_PX = 6
 
@@ -40,7 +40,7 @@ const CARET_INSET_PX = 14
 type TipSide = 'top' | 'bottom'
 
 interface TipSource {
-  /** The element the pointer is on, which the chip points at. */
+  /** The element the pointer is on, whose hover text this is. */
   element: Element
   text: string
   /** A path or a location is drawn in the mono face; prose in the sans one. */
@@ -162,6 +162,17 @@ let timer: number | null = null
 let visible = false
 
 /**
+ * Where the pointer was when the hover settled, which is what the chip is drawn
+ * from and points at. An anchor is not always as small as the thing it describes
+ * — a column header is a whole column wide — so a chip aimed at the anchor's
+ * centre (or hung from its box) stands wherever the element happens to be rather
+ * than where the pointer is. Both axes are the pointer's: the chip sits just
+ * above it, with the caret turned down at it.
+ */
+let hoverX = 0
+let hoverY = 0
+
+/**
  * Whether a pointer button is held. A drag that paints marks across a listing
  * sweeps over every row's text, and the platform's own tooltips stay away for as
  * long as a button is down; so does this one.
@@ -237,11 +248,16 @@ function ensureChip(): HTMLDivElement {
   return element
 }
 
+/** The mark a hover text puts at the head of a list item. */
+const ITEM_MARK = '\u2022 '
+
 /**
  * Put the text into the chip: one line per line, one block per run of lines
  * separated by a blank one. A text of more than one line is led by a resting
  * line — its first — which is drawn as the label of the rest (`This pane: …`,
- * the transfer's own phrase, a search's mask), over a hairline.
+ * the transfer's own phrase, a search's mask), over a hairline. A line that
+ * opens with a bullet is a list item instead: it is never the label, and its
+ * mark hangs outside the text so a wrapped item stays in one column.
  */
 function fill(body: HTMLDivElement, source: TipSource): void {
   const blocks = source.text
@@ -264,7 +280,9 @@ function fill(body: HTMLDivElement, source: TipSource): void {
     for (const text of block) {
       const line = document.createElement('div')
       line.className = 'mc-tip-line'
-      if (index === 0 && total > 1) line.classList.add('mc-tip-title')
+      const item = text.startsWith(ITEM_MARK)
+      if (item) line.classList.add('mc-tip-item')
+      if (index === 0 && total > 1 && !item) line.classList.add('mc-tip-title')
       if (source.mono) line.textContent = text
       else line.append(...inlineNodes(text))
       box.append(line)
@@ -276,34 +294,33 @@ function fill(body: HTMLDivElement, source: TipSource): void {
 }
 
 /**
- * Put the chip beside its anchor: above it when the window has room, below it
- * otherwise, held inside the window's margin — and, when it had to be held, its
- * caret dropped rather than pointing at a place the anchor is not on. The caret
- * is set as a distance from the chip's own left edge, so it follows the anchor
- * while the chip stays inside the window.
+ * Put the chip over the pointer: just above it, caret turned down at it, unless
+ * the window has no room there — then just below it, caret turned up — and held
+ * inside the window's margin. The caret is a distance from the chip's own left
+ * edge, so it stays on the pointer even when the chip had to be pushed in from
+ * the window's side, and is dropped when the chip was held far enough that it no
+ * longer points at the pointer at all.
  */
-function place(element: HTMLElement, anchor: Element): void {
-  const rect = anchor.getBoundingClientRect()
+function place(element: HTMLElement): void {
   const width = element.offsetWidth
   const height = element.offsetHeight
   const vw = window.innerWidth
   const vh = window.innerHeight
 
   let side: TipSide = 'top'
-  let top = rect.top - height - GAP_PX
+  let top = hoverY - height - GAP_PX
   if (top < MARGIN_PX) {
     side = 'bottom'
-    top = rect.bottom + GAP_PX
+    top = hoverY + GAP_PX
   }
   top = Math.min(Math.max(top, MARGIN_PX), Math.max(MARGIN_PX, vh - height - MARGIN_PX))
 
-  const anchorX = rect.left + rect.width / 2
   const left = Math.min(
-    Math.max(anchorX - width / 2, MARGIN_PX),
+    Math.max(hoverX - width / 2, MARGIN_PX),
     Math.max(MARGIN_PX, vw - width - MARGIN_PX)
   )
 
-  const caretX = anchorX - left
+  const caretX = hoverX - left
   const caret = caretX >= CARET_INSET_PX && caretX <= width - CARET_INSET_PX
 
   element.dataset.side = side
@@ -328,7 +345,7 @@ function present(): void {
   // The chip is placed before it is shown: a hidden element still has a layout,
   // so it is measured in its own box rather than at the window's corner and
   // never jumps.
-  place(element, source.element)
+  place(element)
   void element.offsetHeight
   element.classList.add('is-visible')
   visible = true
@@ -370,6 +387,8 @@ function dismiss(): void {
 }
 
 function onPointerOver(event: PointerEvent): void {
+  hoverX = event.clientX
+  hoverY = event.clientY
   if (pressed) return
   const element = pick(event.target)
   if (element === null) {
@@ -412,6 +431,17 @@ function onPointerOut(event: PointerEvent): void {
   restoreTitle()
 }
 
+/**
+ * Keep the pointer's place current while a hover is being waited out: the
+ * pointer can slide along a wide anchor — a column header is one — without
+ * leaving it, and the chip that answers the pause belongs where the pointer
+ * stopped, not where it entered.
+ */
+function onPointerMove(event: PointerEvent): void {
+  hoverX = event.clientX
+  hoverY = event.clientY
+}
+
 function onKeyDown(event: KeyboardEvent): void {
   // A modifier is half of a chord, not a command: pressing Ctrl on the way to
   // Ctrl+C must not take the chip away from the button the chord belongs to.
@@ -442,6 +472,7 @@ function onBlur(): void {
  */
 export function installTooltips(): () => void {
   document.addEventListener('pointerover', onPointerOver, true)
+  document.addEventListener('pointermove', onPointerMove, true)
   document.addEventListener('pointerout', onPointerOut, true)
   document.addEventListener('pointerdown', onPointerDown, true)
   document.addEventListener('pointerup', onPointerUp, true)
@@ -454,6 +485,7 @@ export function installTooltips(): () => void {
 
   return () => {
     document.removeEventListener('pointerover', onPointerOver, true)
+    document.removeEventListener('pointermove', onPointerMove, true)
     document.removeEventListener('pointerout', onPointerOut, true)
     document.removeEventListener('pointerdown', onPointerDown, true)
     document.removeEventListener('pointerup', onPointerUp, true)
