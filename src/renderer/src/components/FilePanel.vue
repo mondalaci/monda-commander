@@ -815,6 +815,154 @@ function onHeaderClick(key: SortKey): void {
 }
 
 /**
+ * The quick cd bookmark being dragged, and the gap it would be dropped into. A
+ * bookmark is a place rather than a file, and the one thing its list owns is its
+ * order — `Alt+Up`/`Alt+Down` and the row menu move a row one step, and a drag is
+ * the jump: it names a *gap* between two rows, which is what the insertion line
+ * draws and what `moveQuickCdRow` takes. Only the quick cd mode makes rows
+ * draggable; a listing's rows have their own gestures.
+ */
+const draggingQuickCd = ref<string | null>(null)
+const quickCdDropGap = ref<number | null>(null)
+
+/** Where the dragged bookmark sits in the rows on screen, or -1. */
+const quickCdDragIndex = computed(() => {
+  const path = draggingQuickCd.value
+  if (path === null) return -1
+  return props.controller.state.entries.findIndex((entry) => entry.path === path)
+})
+
+/**
+ * Whether the gap under the pointer is one a drop would actually move the
+ * bookmark to. The two gaps beside the dragged row itself change nothing, so
+ * neither draws an insertion line — the rule a dragged column's own two gaps
+ * follow.
+ */
+const quickCdDropVisible = computed(() => {
+  const gap = quickCdDropGap.value
+  const from = quickCdDragIndex.value
+  return gap !== null && from >= 0 && gap !== from && gap !== from + 1
+})
+
+/**
+ * Where the insertion line is drawn: the boundary the gap sits on, in the list's
+ * own content coordinates. The rows' fixed geometry is what makes this
+ * arithmetic rather than a measurement — the windowed spacer above the rows is
+ * exactly `index * ROW_HEIGHT` tall — so the line scrolls with the content. It
+ * is centred on the boundary, except below the last row, where it is laid above
+ * it: an absolutely positioned child hanging past the content's end would add
+ * those pixels to the list's scroll height and could flash a scrollbar for the
+ * length of a drag.
+ */
+const quickCdDropTop = computed(() => {
+  if (!quickCdDropVisible.value) return null
+  const gap = quickCdDropGap.value!
+  // The head's line sits at the very top rather than a pixel above it, where the
+  // scroller would clip it.
+  if (gap === 0) return 0
+  const atEnd = gap >= props.controller.state.entries.length
+  return gap * ROW_HEIGHT - (atEnd ? 2 : 1)
+})
+
+function onQuickCdDragStart(entry: PaneEntry, event: DragEvent): void {
+  if (!quickCdMode.value) return
+  draggingQuickCd.value = entry.path
+  quickCdDropGap.value = null
+
+  // The press that started this is a bookmark being moved, not the pointer-drag
+  // that walks the cursor down a listing — and a drag ends without the mouseup
+  // that would otherwise clear that mode.
+  draggingCursor = false
+
+  const data = event.dataTransfer
+  if (data === null) return
+  data.effectAllowed = 'move'
+  // Some platforms need a payload for the drop to be allowed at all; the path is
+  // the only thing it could mean.
+  data.setData('text/plain', entry.path)
+
+  // The browser's own image of a row is its text on a transparent box, which
+  // loses itself over a light surface. It is handed a chip instead — the row on
+  // the bar's own background — exactly as a dragged column is.
+  const source = event.currentTarget
+  if (!(source instanceof HTMLElement)) return
+  const ghost = source.cloneNode(true) as HTMLElement
+  ghost.removeAttribute('draggable')
+  ghost.removeAttribute('data-path')
+  ghost.removeAttribute('data-index')
+  ghost.removeAttribute('data-help')
+  ghost.style.viewTransitionName = ''
+  Object.assign(ghost.style, {
+    position: 'fixed',
+    top: '-1000px',
+    left: '-1000px',
+    width: `${source.offsetWidth}px`,
+    height: `${source.offsetHeight}px`,
+    boxSizing: 'border-box',
+    background: 'var(--color-surface-2)',
+    color: 'var(--color-fg-bright)',
+    border: '1px solid var(--color-accent-strong)',
+    borderRadius: '3px',
+    boxShadow: '0 2px 6px rgba(0, 0, 0, 0.45)',
+    opacity: '1'
+  })
+  document.body.appendChild(ghost)
+  data.setDragImage(ghost, ghost.offsetWidth / 2, ghost.offsetHeight / 2)
+  window.setTimeout(() => ghost.remove(), 0)
+}
+
+/**
+ * The gap under the pointer, read from the rendered rows: the half of a row a
+ * pointer is in decides whether the gap is before or after it, and past the last
+ * row the answer is the gap below it. Rows rather than `index * ROW_HEIGHT`
+ * arithmetic, so a scrolled or part-hidden window still answers for the rows the
+ * pointer is really over.
+ */
+function quickCdGapAt(clientY: number): number | null {
+  const list = listEl.value
+  if (list === null) return null
+  const rows = list.querySelectorAll<HTMLElement>('li[data-path]:not(.hide-ghost)')
+  if (rows.length === 0) return null
+  for (const row of rows) {
+    const rect = row.getBoundingClientRect()
+    if (clientY < rect.top + rect.height / 2) return Number(row.dataset.index)
+  }
+  return Number(rows[rows.length - 1]!.dataset.index) + 1
+}
+
+function onQuickCdDragOver(event: DragEvent): void {
+  // A drag this pane did not start is not the list's: leaving the default alone
+  // keeps a foreign drop (a file from the desktop) from being accepted here.
+  if (draggingQuickCd.value === null) return
+  event.preventDefault()
+  if (event.dataTransfer !== null) event.dataTransfer.dropEffect = 'move'
+  quickCdDropGap.value = quickCdGapAt(event.clientY)
+}
+
+/** A pointer that left the list takes the insertion line with it. */
+function onQuickCdDragLeave(event: DragEvent): void {
+  const list = listEl.value
+  if (list === null) return
+  const to = event.relatedTarget
+  if (to instanceof Node && list.contains(to)) return
+  quickCdDropGap.value = null
+}
+
+function onQuickCdDrop(event: DragEvent): void {
+  const path = draggingQuickCd.value
+  if (path === null) return
+  event.preventDefault()
+  const gap = quickCdDropGap.value
+  endQuickCdDrag()
+  if (gap !== null) props.controller.moveQuickCdRow(path, gap)
+}
+
+function endQuickCdDrag(): void {
+  draggingQuickCd.value = null
+  quickCdDropGap.value = null
+}
+
+/**
  * The column editor's own controls, which replace the sortable headers while the
  * mode is on. They are the pane's own chrome like the headers are, so they hand
  * the keyboard back once used and leave the list itself untouched: a column is
@@ -6737,7 +6885,19 @@ function onRenameBlur(): void {
         class="pane-scrollbar relative min-h-0 flex-1 overflow-y-auto"
         :style="listSlackStyle"
         @scroll="onListScroll"
+        @dragover="onQuickCdDragOver"
+        @dragleave="onQuickCdDragLeave"
+        @drop="onQuickCdDrop"
       >
+        <!-- The insertion line of a dragged quick cd bookmark: the gap the drop
+             names, drawn on the boundary between two rows and travelling with
+             the list's content. -->
+        <li
+          v-if="quickCdDropTop !== null"
+          class="pointer-events-none absolute inset-x-0 z-10 h-0.5 rounded bg-accent-strong"
+          :style="{ top: `${quickCdDropTop}px` }"
+          aria-hidden="true"
+        />
         <li
           v-if="topPad > 0"
           aria-hidden="true"
@@ -6747,19 +6907,27 @@ function onRenameBlur(): void {
           v-for="(row, order) in visibleRows"
           :key="row.entry.path"
           :data-path="row.entry.path"
+          :data-index="row.index"
           :data-help="row.index === controller.state.cursor ? 'pane-cursor' : undefined"
+          :draggable="quickCdMode"
           class="relative flex cursor-default items-center gap-1.5 px-3 text-ui"
           :style="[
             { height: `${ROW_HEIGHT}px` },
             { viewTransitionName: entryName(row.entry.path) },
             viewEnterStyle(order)
           ]"
-          :class="[rowClass(row.index), viewEnterClass(order)]"
+          :class="[
+            rowClass(row.index),
+            viewEnterClass(order),
+            { 'opacity-40': draggingQuickCd === row.entry.path }
+          ]"
           @mousedown.left="onRowLeftDown(row.index)"
           @mousedown.right="onRowRightDown(row.index, $event)"
           @mouseenter="onRowEnter(row.index)"
           @contextmenu.prevent
           @dblclick="onRowDblclick"
+          @dragstart="onQuickCdDragStart(row.entry, $event)"
+          @dragend="endQuickCdDrag"
         >
           <!-- The row's own progress line: a hairline along its bottom edge that
                fills as the audio plays, so the row the eye is on carries the

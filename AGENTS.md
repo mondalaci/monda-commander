@@ -675,8 +675,14 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   the pane's own folder from any other row); on a row *of the list* it offers
   `Move up`/`Move down` (`Alt+Up`/`Alt+Down`) and `Remove from quick cd`. The order
   is the user's and is never sorted — an add appends, and `reorderQuickCd` swaps a
-  row with its neighbour. `setSelected`/`isSelected` are no-ops in the mode, so a
-  right-press on a bookmark opens the menu and never paints a mark. An empty list
+  row with its neighbour. **A row is also dragged into place:** the gesture names a
+  *gap* between two rows (`quickCdGapAt` measures the rows on screen, and the two
+  gaps beside the dragged row itself show no insertion line), and `moveQuickCdRow`
+  resolves that gap against the visible neighbours before `moveQuickCdTo` takes the
+  index among the others — so with a filter up the bookmark lands beside the row it
+  was dropped at, not at an absolute place behind it. `setSelected`/`isSelected` are
+  no-ops in the mode, so a right-press on a bookmark opens the menu and never paints
+  a mark. An empty list
   is said in the pane's notice, and a write that fails is put back and said there
   too (`changeQuickCd`), so the rows never show an entry the next launch will not
   have.

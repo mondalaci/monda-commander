@@ -635,7 +635,13 @@ rest are the gestures a list of places can answer — Enter to go, Escape to lea
 Tab, Alt+Up/Alt+Down to move the row, and the menu.
 
 The order is the user's and is never sorted: an add appends, and `reorderQuickCd`
-swaps a row with its neighbour. The menu is how the list is edited — on a folder
+swaps a row with its neighbour. A row can also be dragged to another place, which
+is the jump those one-step moves are the small version of: the gesture names a
+*gap* between two rows — drawn as an insertion line on their boundary, with none
+shown for the two gaps beside the dragged row itself — and `moveQuickCdTo` takes
+the place it names. The gap is measured on the rows on screen, so with a filter
+up a bookmark lands beside the row it was dropped at and keeps its place relative
+to the bookmarks the filter is hiding. The menu is how the list is edited — on a folder
 row it offers `Add to quick cd` (or the pane's own folder from any other row), and
 on a row *of the list* it offers `Move up`/`Move down` and `Remove from quick cd`
 — and an empty list is not a blank pane: the notice says so, because where the

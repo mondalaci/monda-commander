@@ -109,3 +109,25 @@ export async function reorderQuickCd(dir: string, delta: number): Promise<boolea
   next[to] = moved
   return persist(next, list)
 }
+
+/**
+ * Move a directory to a new place in the list, named as the index it takes among
+ * the *other* entries: `0` is the head and `length` the tail. That is how a drag
+ * and drop speaks — it points at a gap rather than counting steps — so this is
+ * `reorderQuickCd`'s counterpart for a jump. A place the entry already has, and a
+ * directory that is not on the list, change nothing.
+ */
+export async function moveQuickCdTo(dir: string, toIndex: number): Promise<boolean> {
+  const list = quickCdDirs.value
+  const from = list.indexOf(dir)
+  if (from < 0) return true
+
+  // The entry is lifted out first, so the index is read against the list the
+  // drop actually lands in rather than against the one it left.
+  const next = list.filter((entry) => entry !== dir)
+  const to = Math.max(0, Math.min(toIndex, next.length))
+  if (to === from) return true
+
+  next.splice(to, 0, dir)
+  return persist(next, list)
+}

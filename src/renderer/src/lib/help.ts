@@ -441,6 +441,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
         key(['Enter'], 'go to the folder'),
         key(['type', '←', '→'], 'filter'),
         key(['Alt+↑', 'Alt+↓'], 'reorder'),
+        key(['drag'], 'move a bookmark'),
         key(['right-click', 'hold right'], 'reorder / remove'),
         key(['Esc', QUICK_CD_KEY], 'back to the listing')
       ]

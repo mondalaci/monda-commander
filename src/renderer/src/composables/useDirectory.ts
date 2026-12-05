@@ -7,7 +7,7 @@ import {
 } from '@shared/archive'
 import { archiveSupported } from '@renderer/lib/archive'
 import { hideMode } from '@renderer/composables/useHideMode'
-import { quickCdDirs, homeDir, quickCdLabel } from '@renderer/composables/useQuickCd'
+import { quickCdDirs, homeDir, quickCdLabel, moveQuickCdTo } from '@renderer/composables/useQuickCd'
 import { buildGitView, type GitView } from '@renderer/lib/gitMark'
 import {
   commitBranchLabel,
@@ -424,6 +424,15 @@ export interface PaneController {
    * the pane was showing, untouched.
    */
   toggleQuickCd(): void
+  /**
+   * Put a quick cd bookmark in a gap of the list as drawn — the index the row
+   * has in `state.entries`, which is what the pane measured while dragging. The
+   * drop is between two *visible* rows, and the list may be filtered, so the
+   * bookmark lands beside the row it was dropped at rather than at an absolute
+   * place among the bookmarks the filter is hiding. A gap beside the dragged row
+   * itself changes nothing.
+   */
+  moveQuickCdRow(dir: string, gapIndex: number): void
   /**
    * Replace the pane's rows with a Find file search's results, streaming them in
    * as the host finds them. The search runs where the tree is — main for a local
@@ -2004,6 +2013,45 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     showQuickCdRows()
   }
 
+  /**
+   * Put a bookmark in a gap of the rows as they are drawn. The gap is the index
+   * a rendered row carries (`state.entries`' own numbering), so the operation is
+   * resolved through the rows themselves: a filter may be hiding bookmarks, and
+   * a drop between two of the ones left means "beside this row", not "at this
+   * absolute place in the list behind the filter". The dragged entry is taken out
+   * before the place is read, since `moveQuickCdTo` counts among the others.
+   */
+  function moveQuickCdRow(dir: string, gapIndex: number): void {
+    const rows = state.entries
+    const from = rows.findIndex((row) => row.path === dir)
+    // The two gaps beside the row itself change nothing — dropping a row back
+    // where it came from is not an edit.
+    if (from < 0 || gapIndex === from || gapIndex === from + 1) return
+
+    const rest = quickCdDirs.value.filter((entry) => entry !== dir)
+    const anchor = gapIndex >= 0 && gapIndex < rows.length ? rows[gapIndex] : undefined
+    const last = rows[rows.length - 1]
+
+    let to: number
+    if (anchor !== undefined) {
+      // Before the row the gap sits above. It cannot be the dragged row itself,
+      // which the check above left out.
+      const at = rest.indexOf(anchor.path)
+      to = at < 0 ? rest.length : at
+    } else if (last !== undefined) {
+      // Below the list's last row: just after it, not at the very end of the
+      // full list, since bookmarks the filter hides may follow it.
+      const at = rest.indexOf(last.path)
+      to = at < 0 ? rest.length : at + 1
+    } else {
+      return
+    }
+
+    void moveQuickCdTo(dir, to).then((saved) => {
+      if (!saved) state.error = 'Could not save the quick cd list'
+    })
+  }
+
   // The list is the app's, not the pane's: adding or removing a folder while a
   // pane is showing it must be seen there at once, and the cursor stays on the
   // bookmark it was on wherever that survives. The home directory is watched with
@@ -3168,6 +3216,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     stepTileScale,
     resetTileScale,
     toggleQuickCd,
+    moveQuickCdRow,
     startFind,
     stopFind,
     leaveFind,
