@@ -465,7 +465,7 @@ const notes = computed(() => {
             {{ cancelling ? 'Cancelling…' : 'Cancel' }}
             <span
               v-if="!cancelling"
-              class="ml-1.5 rounded border border-border px-1 text-2xs leading-4 opacity-70"
+              class="ml-1.5 rounded border border-border bg-bg-alt px-1 text-2xs leading-4"
             >
               {{ TRANSFER_CANCEL_LABEL }}
             </span>
@@ -477,7 +477,7 @@ const notes = computed(() => {
           >
             Background
             <span
-              class="ml-1.5 rounded border border-accent-strong/40 px-1 text-2xs leading-4 opacity-70"
+              class="ml-1.5 rounded border border-border bg-bg-alt px-1 text-2xs leading-4"
             >
               {{ TRANSFER_BACKGROUND_LABEL }}
             </span>

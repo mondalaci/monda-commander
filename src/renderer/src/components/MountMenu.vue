@@ -300,7 +300,7 @@ defineExpose({ ownsKey, focusPanel })
       >
         <p class="text-ui-sm text-fg-dim">Mounted filesystems</p>
         <kbd
-          class="rounded border border-border px-1 py-0.5 font-mono text-2xs leading-none text-fg-dim"
+          class="rounded border border-border bg-bg-alt px-1 py-0.5 font-mono text-2xs leading-none text-fg-dim"
         >
           {{ MOUNT_MENU_KEY }}
         </kbd>

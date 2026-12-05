@@ -6821,7 +6821,7 @@ function onRenameBlur(): void {
           >
             <span>Commit {{ selectedCount }} marked…</span>
             <kbd
-              class="rounded border border-current px-1 py-0.5 font-mono text-2xs leading-none opacity-80"
+              class="rounded border border-border bg-bg-alt px-1 py-0.5 font-mono text-2xs leading-none"
               >{{ COMMIT_KEY }}</kbd
             >
           </button>
