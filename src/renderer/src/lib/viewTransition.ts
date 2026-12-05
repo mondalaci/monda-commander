@@ -88,6 +88,15 @@ export function withViewTransition(
     return
   }
 
+  // A view transition cannot start while one is still flying — the browser skips the
+  // new one, and the change it carries lands with no animation at all. A second
+  // switch waits for the first to land instead: a beat of latency after a fast
+  // double toggle is better than a turn that does not happen.
+  if (morphing.value) {
+    void whenNotMorphing().then(() => withViewTransition(update, flightClass))
+    return
+  }
+
   const root = document.documentElement
   if (flightClass) root.classList.add(flightClass)
 

@@ -576,8 +576,11 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   the change runs in a View Transitions `startViewTransition`
   (`lib/viewTransition.ts`), so the entries fly and resize from the row they were
   to the tile they become; the staggered rise in `styles/view.css` is the fallback
-  for an engine without one. The switch's own icon travels with that morph and no
-  other (`view-icon-0`..`view-icon-3`; `withViewTransition`'s `flightClass`): the
+  for an engine without one. A switch asked for while one is still flying waits for
+  that flight to land (`withViewTransition`): the browser skips a transition started
+  mid-flight, and the second toggle would land with no animation at all. The
+  switch's own icon travels with that morph and no other (`view-icon-0`..
+  `view-icon-3`; `withViewTransition`'s `flightClass`): the
   drawing is four pieces, so the listing's three bars move and resize into three of
   the wall's squares and the fourth, already in its place, fades in where it stands
   — not grown out of a point, which reads as an object being conjured — where a
@@ -595,9 +598,17 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   A title-bar magnifier group, shown only while the wall is up and leftward of the
   view switch, is the same ladder by pointer: `−`, the magnifier's tile-size list
   (`TileScaleMenu`, the app's menu like the filesystems one) and `+`, with the
-  wheel anywhere on the group stepping it too.
-  A view morph is deliberately *not* used for the zoom, a snapshot being exactly
-  what would freeze them. A tile's
+  wheel anywhere on the group stepping it too. It arrives and leaves by *growing*:
+  the group is always in the title bar, a box opening from no width (`max-width: 0`
+  → `10rem`, `overflow: hidden`, its segments hung on the view-switch edge) whose
+  buttons are `inert` while closed, so the occupancy chip beside it is pushed along —
+  by that box's own transition on the quick cd and commit doors, and by the mode's
+  flight otherwise, where the box is named (`view-magnifier`, only the active pane's)
+  with its snapshots pinned to the box's height (`height: 100%`, or the browser's
+  `height: auto` would shrink the group vertically as it narrowed) and left unfaded,
+  and the chip named too (`view-usage`) so it slides instead of jumping. A view morph
+  is deliberately *not* used for the zoom, a snapshot being exactly what would freeze
+  them. A tile's
   picture is read from main as a *tile* (`fs:thumbnail` decodes and shrinks with
   `nativeImage`; a clip is one ffmpeg frame), never as the whole file — the
   status-bar preview handing a ≤16 MiB file over whole would be ruinous sixty

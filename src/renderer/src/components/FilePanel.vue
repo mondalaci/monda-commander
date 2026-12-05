@@ -6414,6 +6414,7 @@ function onRenameBlur(): void {
         <DiskUsage
           :usage="diskUsage"
           :active="active"
+          :class="{ 'pane-view-usage': active }"
           @mounts="emit('mounts', $event)"
         />
         <!-- The wall's magnification, leftward of the view switch: the two ends
@@ -6423,75 +6424,80 @@ function onRenameBlur(): void {
              outlined group whose segments are divided by the outline itself, so
              the three read as parts of a single control. -->
         <div
-          v-if="thumbnails"
-          class="flex h-5 shrink-0 items-center divide-x overflow-hidden rounded border"
-          :class="
-            active
-              ? 'divide-border-subtle border-border-subtle'
-              : 'divide-fg-dim/25 border-fg-dim/25'
-          "
+          class="view-tools flex h-5 shrink-0 items-center"
+          :class="[thumbnails ? 'view-tools-open' : '', { 'pane-view-tools': active }]"
+          :inert="!thumbnails"
           @wheel="onViewButtonWheel"
         >
-          <button
-            type="button"
-            class="flex h-full w-5 shrink-0 items-center justify-center transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
-            :disabled="thumbAtMin"
-            :title="THUMB_ZOOM_OUT_TOOLTIP"
-            aria-label="Smaller tiles"
-            @click.stop="controller.stepTileScale(-1)"
+          <div
+            class="flex h-5 min-w-0 items-center justify-end divide-x overflow-hidden rounded border"
+            :class="
+              active
+                ? 'divide-border-subtle border-border-subtle'
+                : 'divide-fg-dim/25 border-fg-dim/25'
+            "
           >
-            <svg
-              viewBox="0 0 24 24"
-              class="h-3.5 w-3.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
+            <button
+              type="button"
+              class="flex h-full w-5 shrink-0 items-center justify-center transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+              :disabled="thumbAtMin"
+              :title="THUMB_ZOOM_OUT_TOOLTIP"
+              aria-label="Smaller tiles"
+              @click.stop="controller.stepTileScale(-1)"
             >
-              <circle cx="10.5" cy="10.5" r="6.5" />
-              <path d="m15.5 15.5 4 4" />
-              <path d="M7.5 10.5h6" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            data-tile-scale-anchor
-            class="flex h-full shrink-0 items-center justify-center px-1.5 tabular-nums leading-none transition-colors hover:bg-hover"
-            :title="thumbScaleMenuTitle"
-            aria-label="Tile size"
-            aria-haspopup="menu"
-            @click.stop="openTileScaleMenu"
-          >
-            <!-- The rung itself, so the group says how large the wall is rather
-                 than only how to change it. -->
-            <span>{{ thumbScaleText }}</span>
-          </button>
-          <button
-            type="button"
-            class="flex h-full w-5 shrink-0 items-center justify-center transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
-            :disabled="thumbAtMax"
-            :title="THUMB_ZOOM_IN_TOOLTIP"
-            aria-label="Larger tiles"
-            @click.stop="controller.stepTileScale(1)"
-          >
-            <svg
-              viewBox="0 0 24 24"
-              class="h-3.5 w-3.5"
-              fill="none"
-              stroke="currentColor"
-              stroke-width="2"
-              stroke-linecap="round"
-              stroke-linejoin="round"
-              aria-hidden="true"
+              <svg
+                viewBox="0 0 24 24"
+                class="h-3.5 w-3.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="10.5" cy="10.5" r="6.5" />
+                <path d="m15.5 15.5 4 4" />
+                <path d="M7.5 10.5h6" />
+              </svg>
+            </button>
+            <button
+              type="button"
+              data-tile-scale-anchor
+              class="flex h-full shrink-0 items-center justify-center px-1.5 tabular-nums leading-none transition-colors hover:bg-hover"
+              :title="thumbScaleMenuTitle"
+              aria-label="Tile size"
+              aria-haspopup="menu"
+              @click.stop="openTileScaleMenu"
             >
-              <circle cx="10.5" cy="10.5" r="6.5" />
-              <path d="m15.5 15.5 4 4" />
-              <path d="M7.5 10.5h6" />
-              <path d="M10.5 7.5v6" />
-            </svg>
-          </button>
+              <!-- The rung itself, so the group says how large the wall is rather
+                   than only how to change it. -->
+              <span>{{ thumbScaleText }}</span>
+            </button>
+            <button
+              type="button"
+              class="flex h-full w-5 shrink-0 items-center justify-center transition-colors hover:bg-hover disabled:cursor-default disabled:opacity-30 disabled:hover:bg-transparent"
+              :disabled="thumbAtMax"
+              :title="THUMB_ZOOM_IN_TOOLTIP"
+              aria-label="Larger tiles"
+              @click.stop="controller.stepTileScale(1)"
+            >
+              <svg
+                viewBox="0 0 24 24"
+                class="h-3.5 w-3.5"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="2"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+              >
+                <circle cx="10.5" cy="10.5" r="6.5" />
+                <path d="m15.5 15.5 4 4" />
+                <path d="M7.5 10.5h6" />
+                <path d="M10.5 7.5v6" />
+              </svg>
+            </button>
+          </div>
         </div>
         <!-- How the pane draws its own rows: the detail listing, or a wall of
              thumbnails. Both are a place to be, not a switch that is on or off, so

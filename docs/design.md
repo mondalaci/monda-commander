@@ -531,6 +531,21 @@ hang on a class the document element wears for the length of the mode's own flig
 (`withViewTransition`'s `flightClass`), and only the active pane's icon answers
 them, the names having to be unique and the other pane's icon not changing at all.
 
+The wall's magnifier arrives and leaves with the wall, and it does so by *growing*:
+the group stands in the title bar always — a box that opens from no width
+(`max-width: 0` → `10rem`, `overflow: hidden`, its segments hung on the edge that
+meets the view switch) whose buttons are `inert` while it is closed — so the
+occupancy chip beside it is pushed along rather than switched places with it. Because
+it exists on both sides of the transition, the mode's own flight can animate that
+box too: named for the flight (`view-magnifier`, only the active pane's, so the name
+is unique), it is grown by the browser, its snapshots pinned to the box's height
+(`height: 100%`) so the group changes in width only — the browser sizes a snapshot
+`width: 100%; height: auto`, which would shrink it vertically as the box narrowed —
+and left unfaded, the growth being the reveal. The chip is named for the same flight
+(`view-usage`) and so slides from where it stood to where the opened box leaves it;
+the box's own transition pushes it the same way on the doors that are not a mode
+switch (quick cd, the commit list).
+
 The flight is also why the panes hold their expensive work back while it runs
 (`morphing` in `lib/viewTransition.ts`). The content is not on screen for those
 frames — a view transition shows snapshots — so a thumbnail decoded or a model

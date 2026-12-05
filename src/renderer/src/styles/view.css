@@ -199,3 +199,75 @@ html.view-switching .pane-view-icon > :nth-child(4) {
 ::view-transition-new(view-icon-3) {
   height: 100%;
 }
+
+/*
+ * The wall's magnifier arrives and leaves with the wall, and it does so by
+ * *growing*: the group is a column that opens from no width, so the occupancy chip
+ * beside it is pushed along rather than switched places with it. The wrapper stands
+ * in the title bar always — a closed column is no width, and `inert` keeps its
+ * buttons out of the keyboard — which is also what lets the mode's own flight
+ * animate that column's box: a named element has to exist on both sides of the
+ * transition, and this one does.
+ */
+.view-tools {
+  /* One height in both states, so the box the flight animates can only change in
+     width — nothing about it grows or shrinks vertically. */
+  height: 1.25rem;
+  display: flex;
+  justify-content: flex-end;
+  /* A closed group is no width, but it still has its own border and rounding, and a
+     border drawn around nothing is a two-pixel black bar where the group would be.
+     The box clips it away, and `flex-end` is what keeps the group stuck to the edge
+     that meets the view switch: as the box opens the three segments come out of that
+     edge, and as it closes they go back into it. */
+  max-width: 0;
+  overflow: hidden;
+  transition: max-width 180ms cubic-bezier(0.22, 0.7, 0.24, 1);
+}
+
+.view-tools-open {
+  max-width: 10rem;
+}
+
+/*
+ * Inside the flight the browser animates the wrapper's box from no width to its own,
+ * so the group's snapshot is *revealed* rather than squashed: drawn at its natural
+ * size, hung on the edge that meets the view switch, and cropped by the box as it
+ * grows. The listing's other end is cropped away on the way back.
+ */
+html.view-switching .pane-view-tools {
+  view-transition-name: view-magnifier;
+}
+
+/*
+ * The column's own transition stands aside while a flight runs. The "after" snapshot
+ * is a picture of the live DOM, so a transition still in its first frame would be
+ * captured closed: the flight would animate a box from no width to almost no width,
+ * and the group would never really open.
+ */
+html.view-switching .view-tools {
+  transition: none;
+}
+
+::view-transition-old(view-magnifier),
+::view-transition-new(view-magnifier) {
+  /* The box changes in one dimension only — its width — and the ink must follow it
+     in that dimension only. A snapshot is sized `width: 100%; height: auto` by the
+     browser, which keeps its aspect: the group would shrink *vertically* as the box
+     narrowed, then grow back up as it opened. Filling the box's height keeps the
+     segments exactly their own height the whole way.
+     The box's growth is the reveal, so the ink is simply there: a fade on top of it
+     would have the group opening half-transparent. */
+  height: 100%;
+  animation: none;
+}
+
+/*
+ * The occupancy chip travels with that growth instead of jumping: it is named for
+ * the same flight, so the browser slides it from where it stood to where the opened
+ * column leaves it. Every other door — quick cd, the commit list — is answered by
+ * the column's own transition, which pushes it the same way.
+ */
+html.view-switching .pane-view-usage {
+  view-transition-name: view-usage;
+}
