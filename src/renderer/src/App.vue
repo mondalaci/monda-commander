@@ -3647,10 +3647,12 @@ function handlePaneKey(event: KeyboardEvent): void {
   // play it asks about the folder under the cursor instead: its contents are
   // walked and the row's size column says how much is in there, and the cursor
   // steps on so a column of folders can be sized in one pass — or, from the
-  // ".." row, every folder in the listing at once. With none of that, it stays
-  // a space for the shell, so a command can still start with one.
+  // ".." row, every folder in the listing at once. Shift+Space on ".." also
+  // orders that listing by size, largest first, an order the pane forgets when
+  // it leaves the directory. With none of that, it stays a space for the shell,
+  // so a command can still start with one.
   if (event.key === ' ' && !event.repeat && !searching && !hasInput) {
-    if (togglePlayback() || pane.sizeDirectory()) {
+    if (togglePlayback() || pane.sizeDirectory(event.shiftKey)) {
       consume(event)
       return
     }

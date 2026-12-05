@@ -1370,10 +1370,10 @@ async function statEntries(paths: string[]): Promise<DirEntry[]> {
 /**
  * How often a walk may report its running total. A tree can hold hundreds of
  * thousands of files, so a message per entry would cost more than the walking;
- * ten a second is enough for a row to visibly count up and cheap enough that the
- * walk itself stays the work.
+ * one report per frame (about sixty a second) is what the size column can draw
+ * while the walk itself stays the work.
  */
-const SIZE_PROGRESS_MS = 100
+const SIZE_PROGRESS_MS = 1000 / 60
 
 /**
  * How many `lstat`s one walk keeps in flight. A walk used to stat a directory's
@@ -1418,7 +1418,7 @@ async function directorySize(
 
   const report = (): void => {
     if (onProgress === undefined || cancelled()) return
-    const now = Date.now()
+    const now = performance.now()
     if (lastReport !== 0 && now - lastReport < SIZE_PROGRESS_MS) return
     lastReport = now
     onProgress(bytes)

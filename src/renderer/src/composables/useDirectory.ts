@@ -409,7 +409,12 @@ export interface PaneController {
    */
   activate(force?: boolean): Promise<void>
   current(): PaneEntry | undefined
-  sizeDirectory(): boolean
+  /**
+   * `sortBySize` is Shift+Space's, on the `..` row: after starting the walks,
+   * order the listing by size descending. The order is the gesture's rather than
+   * the pane's — leaving the directory puts back the sort it found.
+   */
+  sizeDirectory(sortBySize?: boolean): boolean
   /** Re-order the listing by a column, cycling the direction of the one in use. */
   sortBy(key: SortKey): void
   /** Move a column to a gap in the header order, for a dragged header. */
@@ -1541,50 +1546,35 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
 
   /**
    * A size walk changing the listing's order, live. Sorting by size is a question
-   * whose answer keeps arriving — a walk reports a running total as it goes — so
-   * the rows are re-ordered as those totals land, not only when the walk ends. It
-   * is debounced for quiescence and periodic for a long walk: each change
-   * re-schedules the run to a short wait after the last, but a burst that never
-   * quiets still fires every `SIZE_SORT_MAX_MS`, so a walk of hundreds of
-   * thousands of files updates the order while it runs instead of only at its
-   * end. The cursor is kept on the entry it was on (`applyFilter`), so the
-   * re-order moves rows around the cursor rather than off it — which is what
-   * keeps the one-pass `Space` gesture usable.
+   * whose answer keeps arriving — a walk reports a running total once per frame —
+   * so the rows are re-ordered as those totals land, not only when the walk ends.
+   * The re-order is pinned to the animation frame: every report that lands between
+   * two paints is folded into one sort drawn before the next, so the order follows
+   * the count-up at the display's rate (about sixty a second) without sorting more
+   * than once per frame. The cursor is kept on the entry it was on (`applyFilter`),
+   * so the re-order moves rows around the cursor rather than off it — which is
+   * what keeps the one-pass `Space` gesture usable.
    */
-  const SIZE_SORT_DEBOUNCE_MS = 150
-  const SIZE_SORT_MAX_MS = 600
-
-  let sizeSortTimer: number | null = null
-  /** When the current burst of size changes began, or null when none is due. */
-  let sizeSortBurst: number | null = null
+  let sizeSortFrame: number | null = null
 
   function scheduleSizeSort(): void {
     if (state.quickCd || state.commit !== null) return
     if (state.sortKey !== 'size') return
+    // One sort per frame: a report that lands while one is already due needs no
+    // second, since the sort will read every total as it stands.
+    if (sizeSortFrame !== null) return
 
-    const now = performance.now()
-    if (sizeSortBurst === null) sizeSortBurst = now
-
-    // Quiet-first, but never longer than the cap since the burst began: a steady
-    // stream of reports fires it about every `SIZE_SORT_MAX_MS`, and the end of
-    // the stream fires it `SIZE_SORT_DEBOUNCE_MS` later.
-    const waited = now - sizeSortBurst
-    const wait = Math.max(0, Math.min(SIZE_SORT_DEBOUNCE_MS, SIZE_SORT_MAX_MS - waited))
-
-    if (sizeSortTimer !== null) window.clearTimeout(sizeSortTimer)
-    sizeSortTimer = window.setTimeout(() => {
-      sizeSortTimer = null
-      sizeSortBurst = null
+    sizeSortFrame = window.requestAnimationFrame(() => {
+      sizeSortFrame = null
       sortBySizeNow()
-    }, wait)
+    })
   }
 
   function cancelSizeSort(): void {
-    if (sizeSortTimer !== null) {
-      window.clearTimeout(sizeSortTimer)
-      sizeSortTimer = null
+    if (sizeSortFrame !== null) {
+      window.cancelAnimationFrame(sizeSortFrame)
+      sizeSortFrame = null
     }
-    sizeSortBurst = null
   }
 
   /** Re-list the rows in size order, keeping the cursor on the entry it was on. */
@@ -1594,6 +1584,42 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     const previous = current()
     rebuildRows()
     applyFilter(previous)
+  }
+
+  /**
+   * The sort a Shift+Space on ".." set aside so leaving the directory can put it
+   * back. The gesture's ordering is a question about *this* listing — the folders
+   * big to small — not a preference the next directory should inherit, so it is
+   * kept apart from `sortKey`/`sortDir` and never written down as the pane's own.
+   */
+  let sizeSortUndo: { key: SortKey; dir: SortDirection } | null = null
+
+  /** Shift+Space on "..": order by size, largest first, after starting the walks. */
+  function sortBySizeDescending(): void {
+    // Asking again while the gesture's order already stands must not overwrite
+    // what it replaced with the order it set.
+    if (state.sortKey === 'size' && state.sortDir === 'desc') return
+    sizeSortUndo = { key: state.sortKey, dir: state.sortDir }
+    state.sortKey = 'size'
+    state.sortDir = 'desc'
+    const previous = current()
+    rebuildRows()
+    applyFilter(previous)
+  }
+
+  /**
+   * Put back the sort the gesture found, once, on the way into another directory.
+   * Only an order that is still the gesture's is taken back: a sort the user chose
+   * since then — a header click, another gesture — is theirs, and the undo is
+   * simply dropped.
+   */
+  function restoreSizeSort(): void {
+    if (sizeSortUndo === null) return
+    if (state.sortKey === 'size' && state.sortDir === 'desc') {
+      state.sortKey = sizeSortUndo.key
+      state.sortDir = sizeSortUndo.dir
+    }
+    sizeSortUndo = null
   }
 
   async function navigateTo(dir: string, focusPath?: string): Promise<void> {
@@ -1629,6 +1655,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // `?? null` covers an answer from a relay that predates the field, so a host
     // still running an older daemon shows no meter rather than an empty one.
     state.disk = result.data.disk ?? null
+    // Shift+Space's size order was about the directory being left; the new one
+    // gets the sort the pane had before that gesture.
+    restoreSizeSort()
     const rows = buildRows()
     state.allRows = rows
     state.entries = rows
@@ -1799,6 +1828,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * re-order of the same directory does.
    */
   function sortBy(key: SortKey): void {
+    // A header click is the user's own order, so Shift+Space's temporary one is
+    // not put back over it on the way into the next directory.
+    sizeSortUndo = null
     const previous = current()
     const find = state.find
     if (find !== null && !find.ordered) {
@@ -2615,7 +2647,11 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    *
    * Space on the ".." row asks about all of them at once: every folder in the
    * listing is walked, and the cursor is left where it is, since there is no
-   * row below to step to that the gesture could mean.
+   * row below to step to that the gesture could mean. Shift+Space asks the same
+   * question and orders the answer: the listing is sorted by size, largest first,
+   * so the folders that take up the room are at the top while their totals land.
+   * That order belongs to this directory — leaving it puts back the sort the
+   * gesture found (see `sortBySizeDescending`/`restoreSizeSort`).
    *
    * A bar appears under a number only once its walk has been running for
    * `SIZE_BAR_DELAY_MS`: a small folder is walked in a millisecond or two and a
@@ -2626,7 +2662,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * clip's play/pause and to the shell's own space, so nothing a Space did
    * before is taken away.
    */
-  function sizeDirectory(): boolean {
+  function sizeDirectory(sortBySize = false): boolean {
     // The commit list's folders are paths git reported, not entries of the folder
     // on screen; sizing them is a question about a listing it is not showing.
     if (state.quickCd || state.commit !== null) return false
@@ -2637,6 +2673,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       const folders = state.allRows.filter((row) => !row.isParent && row.kind === 'directory')
       if (folders.length === 0) return false
       for (const folder of folders) startSizeWalk(folder.path)
+      if (sortBySize) sortBySizeDescending()
       return true
     }
 

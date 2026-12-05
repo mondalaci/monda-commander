@@ -1461,12 +1461,19 @@ steps to the next row immediately — the gesture is "size this one and move on"
 so holding `Space` walks a column of folders while the rows fill in behind the
 cursor. The `..` row is that gesture's widest form: `Space` there starts a walk
 for every folder in the listing and leaves the cursor alone, because the row is
-not a way down into anything and there is no "next" it could mean. The rows then
-fill in independently, each with its own bar if its own walk outlasts the delay.
+not a way down into anything and there is no "next" it could mean. `Shift+Space`
+there asks the same question and orders the answer: the listing is sorted by size,
+largest first, so the folders taking up the room come to the top while their
+totals land. That order is the gesture's rather than the pane's — `sortBySizeDescending`
+sets aside the sort it found and `navigateTo` puts it back on the way into the next
+directory, so a size ordering of one folder's children is never inherited by
+another. A header click after the gesture is the user's own order, and the saved
+one is then dropped rather than put back. The rows then fill in independently,
+each with its own bar if its own walk outlasts the delay.
 The row does not sit at `…` until the end: main sends the running total
-back as `fs:dir-size-progress`, throttled to one report per hundred milliseconds
-so a tree of hundreds of thousands of files costs messages in the tens rather
-than one per file, and the pane writes each report into the same map the final
+back as `fs:dir-size-progress`, throttled to one report per frame — about sixty a
+second, so the row counts up as smoothly as the display can draw it — rather than
+one per entry, and the pane writes each report into the same map the final
 answer lands in. So the number counts up while subdirectories are being
 traversed, and `…` is only what a walk shows before its first file is counted.
 Report carries the folder's path, and the pane takes only those for folders it is
@@ -1489,13 +1496,13 @@ the place its metadata earns, and a walk is what moves it.
 And the order keeps up with the walk while it runs. A size sort is re-run as the
 running totals land, not only when the walk ends, because watching a folder's
 total climb while the listing holds its old place is the one thing a live total
-makes look wrong. It is debounced for quiescence and capped periodically
-(`SIZE_SORT_DEBOUNCE_MS` / `SIZE_SORT_MAX_MS`): a burst of reports re-schedules the
-run to a short wait after the last, but a stream that never quiets still fires
-about every `SIZE_SORT_MAX_MS`, so a walk of hundreds of thousands of files
-re-orders as it goes rather than once at its end. Each re-order keeps the cursor on
-the entry it was on (`applyFilter`), so the rows move around the cursor instead of
-under it, and the one-pass `Space` gesture survives the reordering it causes.
+makes look wrong. It is pinned to the animation frame: every report that lands
+between two paints is folded into one sort drawn before the next, so the order
+follows the count-up at the display's rate — about sixty re-orders a second during
+a steady stream — without ever sorting more than once per frame. Each re-order
+keeps the cursor on the entry it was on (`applyFilter`), so the rows move around
+the cursor instead of under it, and the one-pass `Space` gesture survives the
+reordering it causes.
 
 The work is shaped for the fs thread pool, not for fan-out. A walk keeps a batch
 of `SIZE_STAT_BATCH` (12) `lstat`s in flight per directory, so a folder's stats

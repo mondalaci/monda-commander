@@ -40,7 +40,9 @@ and with no clip it walks the
 folder under the cursor, counting the total up in the row's size column as
 subdirectories are traversed, and steps to the next row so a column of folders can
 be sized in one pass — or, from the `..` row, sizes every folder in the listing
-at once and leaves the cursor where it is; with none of that it stays the shell's
+at once and leaves the cursor where it is, and `Shift+Space` there orders the
+listing by size, largest first, an order the pane puts back to what it found when
+it moves to another directory; with none of that it stays the shell's
 own space — a PDF under the cursor has no playhead, so `←`/`→` and the coarser Ctrl
 steps turn it a page instead, `Space` not being claimed by it, and which page it is
 on is shown in the footer beside its count; in the display a PDF is a scrollable

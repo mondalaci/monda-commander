@@ -961,12 +961,14 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   itself — so the delay is a display matter and not a second guess at when the
   walk began. Space on the `..` row sizes every folder in the listing at once
   and leaves the cursor where it is, since there is no row below that the gesture
-  could mean. The work is shaped for the fs thread pool rather than for fan-out:
-  main keeps a batch of `SIZE_STAT_BATCH` (12) `lstat`s in flight per walk, so a
-  single folder's stats are not one wait after another, while the pane allows only
-  `SIZE_WALK_LIMIT` (2) walks at a time and queues the rest — enough to saturate
-  the pool, not enough to flood it, and the rows then fill in the order they were
-  asked instead of all crawling at once. While a recalculation waits in that
+  could mean; `Shift+Space` there orders the listing by size descending while it
+  walks, and `navigateTo` puts back the sort the gesture found when the pane
+  leaves that directory. The work is shaped for the fs thread pool rather than
+  for fan-out: main keeps a batch of `SIZE_STAT_BATCH` (12) `lstat`s in flight per
+  walk, so a single folder's stats are not one wait after another, while the pane
+  allows only `SIZE_WALK_LIMIT` (2) walks at a time and queues the rest — enough to
+  saturate the pool, not enough to flood it, and the rows then fill in the order
+  they were asked instead of all crawling at once. While a recalculation waits in that
   queue, a folder that already had a size keeps showing it dimmed (`sizeStale`),
   so an old total is never mistaken for a fresh one; the dim goes the moment the
   walk starts and its running total takes the column. `Escape` stops every walk
@@ -976,9 +978,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   sum is never left looking like a total. A size *sort* respects these totals and
   keeps up with them: `sizeFor` orders a folder by its walked size when it has one
   — what the row shows — and by its metadata size otherwise, and a sort by size is
-  re-run live as totals land, debounced (`SIZE_SORT_DEBOUNCE_MS`) and capped
-  periodically (`SIZE_SORT_MAX_MS`) so a long walk keeps re-ordering rather than
-  waiting for its end. The cursor is kept on the entry it was on across each
+  re-run live as totals land, pinned to the animation frame: a report that lands
+  between two paints is folded into the one sort drawn before the next, so the
+  order follows the count-up at the display's rate without sorting more than once
+  per frame. The cursor is kept on the entry it was on across each
   re-order (`applyFilter`), so the rows move around the cursor. `Space` only
   reaches this when there is no clip to play, and otherwise stays the shell's own
   space. **A size is drawn in a colour read from how big it is** (`sizeColor`,
