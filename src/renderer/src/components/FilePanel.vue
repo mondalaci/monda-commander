@@ -6396,10 +6396,20 @@ function onRenameBlur(): void {
         </span>
         <span
           class="min-w-0 flex-1 truncate text-fg-dim"
-          title="Every changed entry is marked. Unmark the ones that should not go in, then press Ctrl+G to write the message and commit the rest."
+          :title="
+            controller.state.commit?.fromSelection
+              ? 'Only the changes among your selection are listed. Unmark the ones that should not go in, then press Ctrl+G to write the message and commit the rest.'
+              : 'Every changed entry is marked. Unmark the ones that should not go in, then press Ctrl+G to write the message and commit the rest.'
+          "
         >
-          Every changed entry is marked — unmark what should not go in, then press Ctrl+G to
-          write the message.
+          <template v-if="controller.state.commit?.fromSelection">
+            Only the changes among your selection are listed — unmark what should not go in,
+            then press Ctrl+G to write the message.
+          </template>
+          <template v-else>
+            Every changed entry is marked — unmark what should not go in, then press Ctrl+G to
+            write the message.
+          </template>
         </span>
         <span class="flex shrink-0 items-center gap-2">
           <button

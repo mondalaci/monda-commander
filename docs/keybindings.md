@@ -137,7 +137,10 @@ removes it (the same key a quick cd row's own menu writes for the removal),
 `Ctrl+G` is the commit gesture, in two steps. On a listing it puts the work tree's
 changed entries on the active pane as a commit list — every one of them marked —
 where `Insert`, right-click, `*` and `+`/`-` choose what will go in and the footer
-counts the marked set. `Ctrl+G` again (or a click on the title bar's git chip) asks
+counts the marked set. A mark set already on the pane narrows the list to the
+changes it holds (a marked folder carries everything changed under it); a selection
+with no changed entry says so in the pane's notice instead of opening an empty
+list. `Ctrl+G` again (or a click on the title bar's git chip) asks
 for the message of what is still marked and commits exactly those paths, pushing
 the branch to its upstream when the dialog's box is ticked — a branch with no
 upstream, or a detached HEAD, has nothing to push to and says so. `Esc` gives the

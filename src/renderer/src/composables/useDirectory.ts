@@ -108,6 +108,12 @@ export interface CommitState {
   upstream: string | null
   /** Every changed entry the list was built from, by absolute path. */
   entries: Map<string, CommitEntry>
+  /**
+   * Whether the list was narrowed to the pane's marks rather than holding the
+   * whole work tree. It is only what the instruction bar says, so a scoped list
+   * does not read as the whole tree's changes.
+   */
+  fromSelection: boolean
 }
 
 /**
@@ -2237,12 +2243,42 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
+   * The changed entries the pane's marks can commit, or null when nothing is
+   * marked (which asks for the whole work tree). A mark is a path, and only the
+   * row knows whether it is a folder: a marked file is itself, while a marked
+   * folder carries every change under it. Reading `allRows` is what makes that
+   * work in a find result too, so this must be asked before the mode leaves the
+   * rows it is showing.
+   */
+  function commitSelection(changed: CommitEntry[]): CommitEntry[] | null {
+    if (state.selected.size === 0) return null
+
+    const folders: string[] = []
+    for (const row of state.allRows) {
+      if (row.isParent || !state.selected.has(row.path)) continue
+      if (row.kind !== 'directory') continue
+      const separator = row.path.includes('\\') && !row.path.includes('/') ? '\\' : '/'
+      folders.push(row.path.endsWith(separator) ? row.path : `${row.path}${separator}`)
+    }
+
+    return changed.filter(
+      (entry) =>
+        state.selected.has(entry.path) ||
+        folders.some((folder) => entry.path.startsWith(folder))
+    )
+  }
+
+  /**
    * Replace the pane's rows with the work tree's changed entries. Every entry is
    * marked to begin with: the gesture's common case is "commit what changed", and
    * the user then unmarks what should not go in — which is why the whole list
-   * arrives as the selection rather than as a blank one. The pane's own directory
-   * is held aside exactly as quick cd's is, so leaving the mode is a restore, and
-   * the pane's columns are untouched: the list fills them as the files answer.
+   * arrives as the selection rather than as a blank one. When the pane already has
+   * a selection, the list is the changes *it* holds — a marked folder including
+   * everything under it — so the marks made on the listing are the scope of the
+   * commit; a selection with no changed entry in it is refused with the pane's
+   * notice rather than opening an empty list. The pane's own directory is held
+   * aside exactly as quick cd's is, so leaving the mode is a restore, and the
+   * pane's columns are untouched: the list fills them as the files answer.
    */
   function beginCommit(): void {
     const view = state.git
@@ -2251,11 +2287,20 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       return
     }
 
-    const entries = commitEntries(view)
-    if (entries.length === 0) {
+    const changed = commitEntries(view)
+    if (changed.length === 0) {
       state.error = 'Nothing to commit — the work tree is clean'
       return
     }
+
+    // Asked before the mode that is showing the marks is left: a find result's
+    // rows are what say which of its marks are folders.
+    const selected = commitSelection(changed)
+    if (selected !== null && selected.length === 0) {
+      state.error = 'The selection contains no changes to commit'
+      return
+    }
+    const entries = selected ?? changed
 
     if (state.find !== null) leaveFind()
     if (state.quickCd) toggleQuickCd()
@@ -2267,7 +2312,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       branch: commitBranchLabel(view),
       detached: view.detached,
       upstream: view.upstream,
-      entries: new Map(entries.map((entry) => [entry.path, entry]))
+      entries: new Map(entries.map((entry) => [entry.path, entry])),
+      fromSelection: selected !== null
     }
     state.parent = null
     // The list is a listing of its own, so it starts ordered by name whatever the

@@ -774,7 +774,12 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   include `GitView.untracked` as well as `GitView.files`, because git reports a
   *wholly untracked directory* as one record that the row collapse keeps out of
   `files`: the chip counts it, so a tree whose only change is a new directory
-  would otherwise read as "nothing to commit". The list's marks are the staging
+  would otherwise read as "nothing to commit". A selection already on the pane
+  narrows the list to the changes it holds — a marked file is itself, a marked
+  folder carries every change under it — so the marks made on the listing are the
+  commit's scope; a selection with no changed entry in it is refused with the
+  pane's notice (`The selection contains no changes to commit`) rather than
+  opening an empty list. The list's marks are the staging
   set, so `F5`/`F6`/`F8` and the row menu's copy/move/delete are refused there
   rather than acting on it, and the row menu offers Commit/Mark/View instead. The
   pane's preview strip stays functional in the list (`previewTarget` only stands

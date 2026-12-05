@@ -1729,8 +1729,14 @@ only change is a new folder still counts as a change in the chip, so the list ha
 name that folder or it would call the tree clean. Every entry arrives **marked**, so
 the common case ("commit what changed") is one more keystroke while a partial commit
 is a matter of unmarking rows with the listing's own marks (`Insert`, right-click,
-`*`, `+`/`-`). The pane's path, watcher and shell sync go on meaning the directory
-behind the list; `Esc` gives that listing back exactly as it was. The list keeps
+`*`, `+`/`-`). A selection already on the pane **narrows the list to the changes it
+holds**: a marked file is itself, a marked folder carries every change under it, so
+marks made on the listing are the commit's scope rather than decoration. A selection
+with no changed entry in it does not open an empty list — it is refused with the
+pane's notice (`The selection contains no changes to commit`), which is the answer
+to "commit these" when none of them changed. The pane's path, watcher and shell sync
+go on meaning the directory behind the list; `Esc` gives that listing back exactly
+as it was. The list keeps
 **the pane's own columns** and sorts by them: each changed path's metadata is read
 on entry through the listing's own reader (`fs:stat-entries`), in batches, so the
 size, date, mode and owner columns mean what they mean everywhere — a path git
