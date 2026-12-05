@@ -1,34 +1,36 @@
 /**
- * The key that parks a running transfer's dialog in the title bar — the keyboard
+ * The chord that puts a running transfer's dialog away: `Ctrl+B`, the keyboard
  * half of the dialog's own "Background" button, spelled here so the key and the
  * button's hint cannot disagree (as the commit chord is in `shared/git.ts`).
  *
- * It is `Escape`, the leave of every overlay in the app, but here it does not
- * *cancel* anything: a copy of a large file is not something a stray key should
- * throw away, so `Escape` only puts the dialog away. The transfer outlives it as
- * a pill beside the window buttons, and clicking that brings the dialog back.
+ * It is also the chord that jumps to the parked pills when no dialog is in front
+ * (`TRANSFER_PILLS_KEY` below): backgrounding a dialog and reaching a
+ * backgrounded one are one gesture read in the two states it can be made in.
  */
-export const TRANSFER_BACKGROUND_KEY = 'Escape'
+export const TRANSFER_BACKGROUND_KEY = 'KeyB'
 
 /** How the key is written on the dialog's button. */
-export const TRANSFER_BACKGROUND_LABEL = 'Esc'
+export const TRANSFER_BACKGROUND_LABEL = 'Ctrl+B'
 
 /**
- * The chord that *cancels* the transfer — the keyboard half of the dialog's
- * "Cancel" button. Parking is the safe half and keeps the easy key (`Escape`);
- * cancelling takes the half-written entry back, so it wants a deliberate chord
- * rather than the key a reflex reaches for. `Ctrl+X` is unused elsewhere and is
- * read as "cut this short".
+ * `Escape` is the close of every dialog in the app, and the progress dialog is
+ * no exception: a finished transfer it dismisses, and a running one it stops —
+ * a job whose dialog is gone has nowhere left to be shown. The stop takes back
+ * the half-written entry, as closing any other dialog's work would.
  */
-export const TRANSFER_CANCEL_KEY = 'x'
-export const TRANSFER_CANCEL_LABEL = 'Ctrl+X'
+export const TRANSFER_CLOSE_KEY = 'Escape'
+
+/** How the key is written on the dialog's close/cancel button. */
+export const TRANSFER_CLOSE_LABEL = 'Esc'
 
 /**
- * The chord that jumps the keyboard to the background-transfer pills in the title
- * bar (`Ctrl+B`): the first pill takes focus, the arrows then move between them,
- * and Enter restores one exactly as clicking it does. It is claimed with the
- * panes' keys rather than above an expanded terminal, so a real terminal keeps
- * its own `Ctrl+B` (readline's backward-char) — as it keeps `Ctrl+R` and `Ctrl+G`.
+ * The chord that jumps the keyboard to the background-transfer pills in the
+ * title bar (`Ctrl+B`): the first pill takes focus, the arrows then move between
+ * them, and Enter restores one exactly as clicking it does. It is the same
+ * chord as `TRANSFER_BACKGROUND_KEY` — one gesture, two states — but it is
+ * claimed with the panes' keys rather than above an expanded terminal, so a real
+ * terminal keeps its own `Ctrl+B` (readline's backward-char), as it keeps
+ * `Ctrl+R` and `Ctrl+G`.
  */
-export const TRANSFER_PILLS_KEY = 'KeyB'
-export const TRANSFER_PILLS_LABEL = 'Ctrl+B'
+export const TRANSFER_PILLS_KEY = TRANSFER_BACKGROUND_KEY
+export const TRANSFER_PILLS_LABEL = TRANSFER_BACKGROUND_LABEL

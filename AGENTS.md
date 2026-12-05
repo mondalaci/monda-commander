@@ -145,9 +145,9 @@ src/shared/quickCd.ts    the quick cd key and the two tooltips the title-bar
                          button is spoken with
 src/shared/git.ts        the commit key (Ctrl+G) and the git chip's tooltip,
                          spelled once so the key and the pointer door agree
-src/shared/transfer.ts   the transfer background (Escape), cancel (Ctrl+X) and
-                         pills (Ctrl+B) keys and their labels, spelled once so
-                         the keys and the buttons agree
+src/shared/transfer.ts   the transfer close (Esc), background (Ctrl+B) and pills
+                         (Ctrl+B) keys and their labels, spelled once so the keys
+                         and the buttons agree
 src/shared/archive.ts    the archive location model: the NUL-joined
                          `<archive>\0<inner>` string, its split/normalize/display
                          helpers, the enterable-extension list, the folder an
@@ -1153,7 +1153,7 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   All / Cancel** (a folder says **Merge** instead of Overwrite) — the set mc,
   Total Commander and Double Commander share — with the `…All` forms remembered
   per kind in `TransferControl.decisions`, and `cancel` stopping the transfer as
-  `Ctrl+X` does. A collision with no window to ask falls back to skipping rather
+  `Esc` does. A collision with no window to ask falls back to skipping rather
   than clobbering. The dialog is drawn over the progress one (`z-[60]`), so it is
   the thing in front rather than a notice hidden under the backdrop, and the arrows
   move between its buttons (wrapping, `Home`/`End` to the ends) — `Skip` holding
@@ -1179,21 +1179,23 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   keeps the clock moving between progress reports, which arrive only when main
   has something new to say.
 - **`Background` parks the dialog as a pill beside the window buttons**, and so
-  does `Escape` (`TRANSFER_BACKGROUND_KEY`, `shared/transfer.ts` — the keys are
-  spelled once and shown as chips on the buttons): `Escape` does *not* cancel, so a
-  stray key never throws away a long copy, and a *finished* dialog it simply
-  dismisses. The destructive half is deliberate: `Ctrl+X`
-  (`TRANSFER_CANCEL_KEY`) is the `Cancel` button's keyboard half and takes back the
-  half-written entry. The dialog's card and the pill carry the same
-  `view-transition-name`, and the swap runs in `withViewTransition`, so the browser
-  flies the one box to the other — the `TitleBar`'s `tasks` slot is where the pill
-  lands. A pill is an icon, the entry's own name (or `N items` for a set) while
-  the job runs, the percent and a small meter — a percent with nothing to attach
-  it to says only that something is moving. Its tooltip carries the whole story
-  (`transferTooltip`): the phrase, `From:` the entry's own path for a single one
-  (the pane it was taken from when there are many), and `To:` the resolved
-  destination once main has answered (the named one before that) — each side
-  naming its host, since the two panes can be on different machines.
+  does `Ctrl+B` (`TRANSFER_BACKGROUND_KEY`, `shared/transfer.ts` — the key is
+  spelled once and shown as a chip on the button). `Escape` is the close of every
+  dialog and this one is no exception: a *finished* transfer it dismisses, and a
+  running one it stops — a job whose dialog is gone has nowhere left to be shown —
+  except one that cannot be interrupted (a relay answers a copy in one piece),
+  which it parks. The `Cancel` button carries that stop, `Esc`
+  (`TRANSFER_CLOSE_KEY`), and it takes back the half-written entry. The dialog's
+  card and the pill carry the same `view-transition-name`, and the swap runs in
+  `withViewTransition`, so the browser flies the one box to the other —
+  the `TitleBar`'s `tasks` slot is where the pill lands. A pill is an icon, the
+  entry's own name (or `N items` for a set) while the job runs, the percent and a
+  small meter — a percent with nothing to attach it to says only that something
+  is moving. Its tooltip carries the whole story (`transferTooltip`): the phrase,
+  `From:` the entry's own path for a single one (the pane it was taken from when
+  there are many), and `To:` the resolved destination once main has answered (the
+  named one before that) — each side naming its host, since the two panes can be
+  on different machines.
   Clicking a pill restores the dialog the same way — and so does the keyboard:
   `Ctrl+B` (`TRANSFER_PILLS_KEY`) jumps to the pills (the first takes focus), the
   arrows move between them and `Enter` restores the focused one, with `Escape`
@@ -1318,7 +1320,7 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
     walked copy: the archive is rooted at the source's own basename.
 - **The collision, progress and stop machinery is the same one.** A cross
   transfer registers its `TransferControl` under the task id, so the conflict
-  dialog, the two bars and `Ctrl+X` reach it; it is always cancellable, because
+  dialog, the two bars and `Esc` reach it; it is always cancellable, because
   the app is in the loop rather than a relay answering in one piece.
 - **A cross-host move is copy-then-remove**, and an entry that hit a collision
   (its skip count moved) is left on the source: a merge that left a child behind
@@ -1409,7 +1411,7 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   `x -so` of the wrapper into `x -si -ttar -o<dest>` — so the tar is never written to
   disk on its own. The mode is `extract` in the transfer store (its own verb,
   `Extracting`), and the dialog counts it as a transfer, so a background pill and
-  `Ctrl+X` work as they do for a copy.
+  `Esc` work as they do for a copy.
 - **Compressing is a new archive, never an update.** The row menu offers
   `Compress…` (`C`) on a real folder's marks or cursor row, and the dialog asks only
   for a name and a format — **Zip** (the default), **7z**, **Tar.gz**, **Tar.bz2**,

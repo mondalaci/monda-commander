@@ -63,7 +63,7 @@ import type { McGitApi } from '@shared/api'
 import { HIDE_MARKER } from '@shared/hide'
 import {
   TRANSFER_BACKGROUND_KEY,
-  TRANSFER_CANCEL_KEY,
+  TRANSFER_CLOSE_KEY,
   TRANSFER_PILLS_KEY
 } from '@shared/transfer'
 import { archiveSupported, loadArchiveSupport } from '@renderer/lib/archive'
@@ -4082,19 +4082,13 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
-  // A collision is the dialog in front: `Escape` — or `Ctrl+X` — stops the
-  // transfer, and every other key belongs to the conflict's own buttons (Enter
-  // activates the focused one).
+  // A collision is the dialog in front: `Escape` — the close of every dialog, and
+  // closing a transfer held on a collision cancels it — stops the transfer; every
+  // other key belongs to the conflict's own buttons (Enter activates the focused
+  // one).
   const conflicts = conflictingTasks.value
   if (conflicts.length > 0) {
-    const isCancelKey =
-      event.key === TRANSFER_BACKGROUND_KEY ||
-      (event.ctrlKey &&
-        !event.shiftKey &&
-        !event.altKey &&
-        !event.metaKey &&
-        event.key.toLowerCase() === TRANSFER_CANCEL_KEY)
-    if (isCancelKey) {
+    if (event.key === TRANSFER_CLOSE_KEY) {
       consume(event)
       const first = conflicts[0]
       if (first) answerTransferConflict(first, 'cancel')
@@ -4102,35 +4096,31 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
-  // A transfer running in front. `Escape` does not cancel it — a long copy is not
-  // something a stray key should throw away — it parks the dialog in the title
-  // bar, where the transfer keeps running as a pill and can be brought back.
-  // Cancelling is the destructive half, so it takes the deliberate chord
-  // (`Ctrl+X`), which also takes back the entry the copy was half through. A
-  // transfer that has already finished has nothing to park or cancel, so either
-  // key dismisses it, as one dismisses any other dialog.
+  // A transfer running in front. `Escape` is the close of every dialog, and this
+  // one is no exception: a transfer that has already finished it dismisses, and a
+  // running one it stops — a job whose dialog is gone has nowhere left to be
+  // shown, so it cannot be left running unseen. A transfer that cannot be
+  // interrupted (a relay answers a copy in one piece) is parked instead, since
+  // there is nothing to stop. Backgrounding is the other half: `Ctrl+B` parks the
+  // dialog in the title bar, where the transfer keeps running as a pill and can be
+  // brought back, and a finished one it dismisses as any key does.
   const shownTransfers = foregroundTasks.value
   if (shownTransfers.length > 0) {
     const last = shownTransfers[shownTransfers.length - 1]
-    if (event.key === TRANSFER_BACKGROUND_KEY) {
-      consume(event)
-      if (last) {
-        if (last.status === 'running') parkTransferDialog(last)
-        else dismissTransfer(last)
-      }
-      return
-    }
-    if (
-      event.ctrlKey &&
-      !event.shiftKey &&
-      !event.altKey &&
-      !event.metaKey &&
-      event.key.toLowerCase() === TRANSFER_CANCEL_KEY
-    ) {
+    if (event.key === TRANSFER_CLOSE_KEY) {
       consume(event)
       if (last) {
         if (last.status !== 'running') dismissTransfer(last)
         else if (last.cancellable) stopTransfer(last)
+        else parkTransferDialog(last)
+      }
+      return
+    }
+    if (isPlainCtrl(event) && event.code === TRANSFER_BACKGROUND_KEY) {
+      consume(event)
+      if (last) {
+        if (last.status === 'running') parkTransferDialog(last)
+        else dismissTransfer(last)
       }
       return
     }
@@ -4261,7 +4251,7 @@ function onKeydown(event: KeyboardEvent): void {
       focusPillAt(-1)
       return
     }
-    if (event.key === TRANSFER_BACKGROUND_KEY) {
+    if (event.key === TRANSFER_CLOSE_KEY) {
       consume(event)
       focusPanes()
       return

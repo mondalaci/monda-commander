@@ -1453,17 +1453,21 @@ abort is a round trip through the copy and, for a large partial entry, a recursi
 remove, and a dialog that sat still until then would read as a key that had not
 registered. Entries already copied stay.
 
-**Parking is a morph, and the buttons have keys.** `Background` — and `Escape`,
+**Parking is a morph, and the buttons have keys.** `Background` — and `Ctrl+B`,
 the key spelled once in `shared/transfer.ts` and shown as a chip on the button, so
 the key and the button cannot disagree — swaps the dialog for a pill beside the
-window buttons. `Escape` parks rather than cancels, so a stray key never throws
-away a long copy; a transfer that has already finished it simply dismisses, as one
-key dismisses any other dialog. The destructive half is deliberate: `Ctrl+X`
-(`TRANSFER_CANCEL_KEY`, the `Cancel` button's keyboard half) is what takes the
-half-written entry back. The dialog's card and the pill carry the same
-`view-transition-name`, and the swap runs inside `withViewTransition`, so the
-browser flies the one box to the other while the rest of the window holds still;
-the pill lands in the `TitleBar`'s `tasks` slot, leftward of the window buttons.
+window buttons. `Escape` is the close of every dialog in the app, and this one is
+no exception: a transfer that has already finished it simply dismisses, as one key
+dismisses any other dialog, and a running one it stops — a job whose dialog is
+gone has nowhere left to be shown, so closing it and leaving it running would be a
+job nobody could see or cancel. A transfer that cannot be interrupted (a relay
+answers its copy in one piece) is parked instead, since there is nothing to stop.
+The `Cancel` button carries that stop, `Esc` (`TRANSFER_CLOSE_KEY`), and it takes
+the half-written entry back. The dialog's card and the pill carry the same
+`view-transition-name`, and the swap runs inside
+`withViewTransition`, so the browser flies the one box to the other while the rest
+of the window holds still; the pill lands in the `TitleBar`'s `tasks` slot,
+leftward of the window buttons.
 A pill is an icon, the entry's own name (or `N items` for a set) while the job
 runs, the percent and a small meter: a percent with nothing to attach it to says
 only that something is moving. Its tooltip is where the whole subject is readable
@@ -3500,7 +3504,7 @@ percentages from the part of the line before the entry `+ name` it is naming (a 
 can hold a `%`). It also counts the `+ entry` lines, which is the "N of M files"
 readout; a tar's directory records are skipped so the count stays the files the
 weight promised. The mode is `compress` in the transfer store, so it is a transfer
-like any other: the same bars, a background pill, `Ctrl+X`. It is local only, like
+like any other: the same bars, a background pill, `Esc`. It is local only, like
 everything that asks this machine's 7z.
 
 The collisions are the reason extraction is shaped differently from a copy. A copy
@@ -3525,7 +3529,7 @@ for its number; how far through that entry it is comes from a 120ms `stat` of th
 destination file, which is what keeps one huge entry from sitting at zero until it
 lands. The dialog's `File` and `Total` bars are the copy's own, under the copy's own
 transfer id and events — an extraction *is* a transfer, so it can be backgrounded as
-a pill and stopped with `Ctrl+X`.
+a pill and stopped with `Esc`.
 
 There is no wall-clock timeout: a large archive legitimately takes minutes, and the
 stop is the honest escape. A stop kills the 7z child (both stages, for a wrapper) and

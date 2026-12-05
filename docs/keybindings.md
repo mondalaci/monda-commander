@@ -332,7 +332,7 @@ commands: `Enter` on a runnable file there says so rather than typing its
 path into a shell on the wrong machine, `Alt+O` refuses the same way, and the
 panel ↔ shell `cd` sync keeps to the pane that shares the shell. `F5` and `F6`
 between two hosts still copy and move — the app carries the bytes across, with
-the same progress dialog, collision question and `Ctrl+X` stop — but a move there
+the same progress dialog, collision question and `Esc` stop — but a move there
 is a copy followed by the removal of what was copied,
 
 `Alt+.` switches the hide mode off and on — a `.mchide` file in a folder lists
@@ -364,27 +364,28 @@ job,
 each with its own percentage and the whole job's file count and bytes beneath (mc
 and Double Commander draw the same pair; a delete draws the `Total` bar alone,
 having no per-file byte progress, and its tooltip leaves `To` off, having no
-destination). `Escape` — or the `Background` button, whose chip names the key —
-parks it in the title bar as a pill beside the window buttons, where the operation
-keeps running; clicking the pill brings the dialog back. On a
-transfer that has already finished, `Escape` simply dismisses it. Cancelling is
-the destructive half, so it takes a deliberate chord rather than the key a reflex
-reaches for: `Ctrl+X`, the `Cancel` button's keyboard half, which also takes back
-the entry a copy was half through (a delete has nothing to take back, so it stops
-where it is). `Escape` never *cancels* a copy, so a stray
-key cannot throw away a long one. `Ctrl+B` jumps the keyboard to the parked pills:
-the first takes focus, `←`/`→` (and `↑`/`↓`, `Home`/`End`) move between them, and
-`Enter` restores the focused one exactly as clicking it does, with `Escape` coming
-back to the panes — a real terminal keeps its own `Ctrl+B`, readline's
-backward-char, as it keeps `Ctrl+R` and `Ctrl+G`.
+destination). `Escape` closes the dialog, as it closes every dialog in the app: a
+transfer that has already finished it dismisses, and a running one it stops — a
+job whose dialog is gone has nowhere left to be shown. A transfer that cannot be
+interrupted (a relay answers a copy in one piece) is parked instead, since there
+is nothing to stop. The `Cancel` button carries that stop, `Esc`, and it takes
+back the entry a copy was half through (a delete has nothing to take back, so it
+stops where it is). `Ctrl+B` — the `Background` button's chip — parks a running
+dialog in the title bar as a pill beside the window buttons, where the operation
+keeps running; clicking the pill brings the dialog back. With no dialog
+in front, `Ctrl+B` jumps the keyboard to the parked pills: the first takes focus,
+`←`/`→` (and `↑`/`↓`, `Home`/`End`) move between them, and `Enter` restores the
+focused one exactly as clicking it does, with `Escape` coming back to the panes —
+a real terminal keeps its own `Ctrl+B`, readline's backward-char, as it keeps
+`Ctrl+R` and `Ctrl+G`.
 
 A name the transfer would clobber stops it and asks in its own dialog, over the
 progress one: **Overwrite / Overwrite All / Skip / Skip All / Cancel** (**Merge** in
 place of Overwrite when it is a folder), the set mc, Total Commander and Double
 Commander share. The arrows move between those buttons (wrapping, `Home`/`End` to
 the ends), `Enter` activates the focused one — `Skip` holds the focus to begin
-with, so a stray `Enter` replaces nothing — and `Escape` or `Ctrl+X` cancels the
-whole transfer. The answer already made is remembered for the rest of it by the
+with, so a stray `Enter` replaces nothing — and `Escape` cancels the whole
+transfer. The answer already made is remembered for the rest of it by the
 `… All` buttons. The dialog appears the instant the operation is confirmed and is
 gone the instant it is over — nothing lingers, so an instantaneous delete is
 instantaneous.

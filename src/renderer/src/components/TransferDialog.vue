@@ -3,7 +3,7 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { formatDuration, formatSize } from '@renderer/lib/format'
 import { useProgressFill } from '@renderer/composables/useProgressFill'
 import { transferPhrase, type TransferTask } from '@renderer/composables/useTransfers'
-import { TRANSFER_BACKGROUND_LABEL, TRANSFER_CANCEL_LABEL } from '@shared/transfer'
+import { TRANSFER_BACKGROUND_LABEL, TRANSFER_CLOSE_LABEL } from '@shared/transfer'
 
 const props = defineProps<{ task: TransferTask }>()
 
@@ -467,7 +467,7 @@ const notes = computed(() => {
               v-if="!cancelling"
               class="ml-1.5 rounded border border-border bg-bg-alt px-1 text-2xs leading-4"
             >
-              {{ TRANSFER_CANCEL_LABEL }}
+              {{ TRANSFER_CLOSE_LABEL }}
             </span>
           </button>
           <button
@@ -486,10 +486,13 @@ const notes = computed(() => {
         <button
           v-else
           type="button"
-          class="rounded border border-border bg-surface px-3 py-1 text-ui text-fg hover:bg-hover focus:border-accent-strong focus:bg-accent-strong focus:text-white"
+          class="flex items-center rounded border border-border bg-surface px-3 py-1 text-ui text-fg hover:bg-hover focus:border-accent-strong focus:bg-accent-strong focus:text-white"
           @click="$emit('dismiss')"
         >
           Close
+          <span class="ml-1.5 rounded border border-border bg-bg-alt px-1 text-2xs leading-4">
+            {{ TRANSFER_CLOSE_LABEL }}
+          </span>
         </button>
       </div>
     </div>
