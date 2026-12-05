@@ -7216,10 +7216,14 @@ function onRenameBlur(): void {
                 <!-- The row's whole mark: a dot on its own icon, the colour of the
                      status and nothing else — filled for the entry itself, a ring
                      for a folder that only holds one. What it means in words is in
-                     the row's title. -->
+                     the row's title. It drops by 2px rather than 4: the 14px icon
+                     centred in the 22px row leaves exactly 4px beneath it, so a
+                     4px drop put the dot's lower edge and its ring on the row's own
+                     boundary, where the next row's band — gold on every row of the
+                     commit list — painted over them and flattened the dot. -->
                 <span
                   v-if="row.git"
-                  class="pointer-events-none absolute -right-1 -bottom-1 h-1.5 w-1.5 rounded-full border"
+                  class="pointer-events-none absolute -right-1 -bottom-0.5 h-1.5 w-1.5 rounded-full border"
                   :style="dotStyle(row.git, true)"
                   :title="markTitle(row.git.mark, row.git.count, row.git.rollup)"
                 />
