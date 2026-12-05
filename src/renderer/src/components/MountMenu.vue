@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { usedPercent } from '@renderer/lib/diskUsage'
 import DiskMeter from '@renderer/components/DiskMeter.vue'
 import type { MountMenuAnchor } from '@renderer/lib/mountMenu'
@@ -13,12 +13,15 @@ import type { MountUsage } from '@shared/types'
  * when the menu opens rather than kept, because a disk fills between one look and
  * the next.
  *
- * The menu is the app's, like the pane menu: it is a surface the keyboard model
- * has to know about, so App.vue opens and closes it and this only draws it. A row
- * is a place, so picking one moves the asking pane there.
+ * It opens two ways. A click engages it — it takes the keyboard, so the arrows
+ * and Enter pick — and a hover only peeks: it follows the pointer out and leaves
+ * the keyboard where it was, on the shell. The menu is the app's, like the pane
+ * menu, so App.vue opens and closes it and this only draws it and reports when
+ * the pointer has gone. A row is a place, so picking one moves the asking pane
+ * there.
  */
 const props = defineProps<{
-  /** The chip's bottom-right corner, in client coordinates. */
+  /** The chip's box, in client coordinates. */
   anchor: MountMenuAnchor
   /** The pane's own target: a host's mounts are the host's to list. */
   api: TargetApi
@@ -26,6 +29,11 @@ const props = defineProps<{
   path: string
   /** The mount the chip is showing, marked in the list. */
   current: string | null
+  /**
+   * Whether a click engaged the menu. A peeked menu never takes the keyboard, and
+   * closes as soon as the pointer leaves it.
+   */
+  focused: boolean
 }>()
 
 const emit = defineEmits<{
@@ -43,6 +51,11 @@ const panel = ref<HTMLElement | null>(null)
 let alive = true
 onBeforeUnmount(() => {
   alive = false
+  cancelLeave()
+  document.removeEventListener('pointermove', onPointerMove)
+  document.removeEventListener('pointerdown', onDocumentPointerDown)
+  window.removeEventListener('resize', onWindowResize)
+  window.removeEventListener('blur', onWindowBlur)
 })
 
 const mounts = ref<MountUsage[] | null>(null)
@@ -87,9 +100,15 @@ async function place(): Promise<void> {
 onMounted(async () => {
   await place()
   // The focus waits for the placement: an invisible element cannot hold the
-  // keyboard, and without it the arrows would drive the shell behind the menu.
+  // keyboard, and without it the arrows would drive the shell behind the menu. A
+  // peeked menu takes no focus at all — the shell keeps it.
   await nextTick()
-  panel.value?.focus()
+  if (props.focused) panel.value?.focus()
+
+  document.addEventListener('pointermove', onPointerMove)
+  document.addEventListener('pointerdown', onDocumentPointerDown)
+  window.addEventListener('resize', onWindowResize)
+  window.addEventListener('blur', onWindowBlur)
 
   try {
     const result = await props.api.fs.mounts(props.path)
@@ -108,6 +127,87 @@ onMounted(async () => {
   }
   await place()
 })
+
+/**
+ * A peek becomes engaged when the chip is clicked while it is up: the same menu,
+ * now holding the keyboard, rather than a second one built and placed again.
+ */
+watch(
+  () => props.focused,
+  async (focused) => {
+    if (!focused) return
+    await nextTick()
+    panel.value?.focus()
+  }
+)
+
+/**
+ * How long the pointer may be away from both the chip and the panel before a
+ * peeked menu goes. The gap between them is part of the crossing, so this is a
+ * grace rather than an instant.
+ */
+const LEAVE_MS = 300
+let leaveTimer: number | null = null
+
+function within(
+  box: { left: number; top: number; right: number; bottom: number },
+  x: number,
+  y: number
+): boolean {
+  return x >= box.left && x <= box.right && y >= box.top && y <= box.bottom
+}
+
+/** Whether the pointer is on the chip or the panel — the two the menu belongs to. */
+function overMenu(x: number, y: number): boolean {
+  const box = panel.value?.getBoundingClientRect()
+  if (box && within(box, x, y)) return true
+  return within(props.anchor, x, y)
+}
+
+function cancelLeave(): void {
+  if (leaveTimer === null) return
+  window.clearTimeout(leaveTimer)
+  leaveTimer = null
+}
+
+function onPointerMove(event: PointerEvent): void {
+  // An engaged menu is the user's until it is dismissed: only a peek follows the
+  // pointer out.
+  if (props.focused) return
+  if (overMenu(event.clientX, event.clientY)) {
+    cancelLeave()
+    return
+  }
+  if (leaveTimer !== null) return
+  leaveTimer = window.setTimeout(() => {
+    leaveTimer = null
+    emit('close')
+  }, LEAVE_MS)
+}
+
+/**
+ * A press anywhere else puts a peek away and is otherwise left to do what it
+ * would have done — a popover, not a modal layer. The chip itself is exempt: its
+ * own handler is what engages or dismisses the menu.
+ */
+function onDocumentPointerDown(event: PointerEvent): void {
+  const target = event.target
+  if (!(target instanceof Node)) return
+  if (panel.value?.contains(target)) return
+  if (target instanceof Element && target.closest('[data-mount-anchor]') !== null) return
+  emit('close')
+}
+
+/** A moved window takes the chip with it; the menu would be left pointing at air. */
+function onWindowResize(): void {
+  emit('close')
+}
+
+/** A peeked menu belongs to the pointer's presence: an unfocused window has none. */
+function onWindowBlur(): void {
+  if (props.focused) return
+  emit('close')
+}
 
 function step(delta: number): void {
   const count = rows.value.length
@@ -164,85 +264,90 @@ function ownsKey(target: EventTarget | null): boolean {
   return target instanceof Node && panel.value?.contains(target) === true
 }
 
-defineExpose({ ownsKey })
+/** Take the keyboard, for a peek the chip's click has just engaged. */
+function focusPanel(): void {
+  panel.value?.focus()
+}
+
+defineExpose({ ownsKey, focusPanel })
 </script>
 
 <template>
-  <!-- The whole window is the menu's backdrop: a press anywhere outside it is a
-       dismissal, and nothing behind it is reachable while it is up. -->
-  <div class="fixed inset-0 z-50" @mousedown="$emit('close')" @contextmenu.prevent>
+  <!-- The menu is a popover, not a layer: a press elsewhere dismisses it and
+       still lands where it was aimed, and a peeked one follows the pointer out.
+       The point below the panel is what ties it to the chip it dropped from. -->
+  <div
+    class="fixed z-50"
+    :class="placed ? '' : 'invisible'"
+    :style="{ left: `${position.x}px`, top: `${position.y}px` }"
+    @pointerdown.stop
+    @contextmenu.prevent
+  >
     <div
-      class="absolute"
-      :class="placed ? '' : 'invisible'"
-      :style="{ left: `${position.x}px`, top: `${position.y}px` }"
-      @mousedown.stop
+      ref="panel"
+      tabindex="-1"
+      role="menu"
+      class="flex w-72 flex-col overflow-hidden rounded-md border border-border bg-surface text-ui shadow-xl outline-none"
+      :style="{ maxHeight: `${position.maxHeight}px` }"
+      @keydown="onKey"
+      @contextmenu.prevent
     >
-      <div
-        ref="panel"
-        tabindex="-1"
-        role="menu"
-        class="flex w-72 flex-col overflow-hidden rounded-md border border-border bg-surface text-ui shadow-xl outline-none"
-        :style="{ maxHeight: `${position.maxHeight}px` }"
-        @keydown="onKey"
-        @contextmenu.prevent
-      >
-        <p class="shrink-0 border-b border-border-subtle px-3 pb-1.5 pt-1 text-ui-sm text-fg-dim">
-          Mounted filesystems
-        </p>
+      <p class="shrink-0 border-b border-border-subtle px-3 pb-1.5 pt-1 text-ui-sm text-fg-dim">
+        Mounted filesystems
+      </p>
 
-        <p v-if="mounts === null && failure === null" class="px-3 py-2 text-ui-sm text-fg-dim">
-          Reading the mounted filesystems…
-        </p>
-        <p v-else-if="failure" class="px-3 py-2 text-ui-sm text-danger">{{ failure }}</p>
-        <p v-else-if="rows.length === 0" class="px-3 py-2 text-ui-sm text-fg-dim">
-          This host does not list its filesystems.
-        </p>
+      <p v-if="mounts === null && failure === null" class="px-3 py-2 text-ui-sm text-fg-dim">
+        Reading the mounted filesystems…
+      </p>
+      <p v-else-if="failure" class="px-3 py-2 text-ui-sm text-danger">{{ failure }}</p>
+      <p v-else-if="rows.length === 0" class="px-3 py-2 text-ui-sm text-fg-dim">
+        This host does not list its filesystems.
+      </p>
 
-        <div v-else class="min-h-0 flex-1 overflow-y-auto">
-          <button
-            v-for="(row, index) in rows"
-            :key="row.mount"
-            type="button"
-            role="menuitem"
-            class="flex w-full flex-col gap-1 px-3 py-1.5 text-left"
-            :class="index === active ? 'bg-accent/25 text-fg-bright' : 'text-fg hover:bg-hover'"
-            @mouseenter="active = index"
-            @click="choose(index)"
-          >
-            <span class="flex w-full items-baseline justify-between gap-2">
-              <span class="min-w-0 truncate font-mono text-ui-sm">{{ row.mount }}</span>
-              <span
-                class="flex shrink-0 items-center gap-1.5 text-2xs"
-                :class="index === active ? 'text-fg-bright' : 'text-fg-dim'"
-              >
-                <span v-if="row.mount === current" class="uppercase tracking-wide">current</span>
-                <span>{{ percentOf(row) }}%</span>
-              </span>
+      <div v-else class="min-h-0 flex-1 overflow-y-auto">
+        <button
+          v-for="(row, index) in rows"
+          :key="row.mount"
+          type="button"
+          role="menuitem"
+          class="flex w-full flex-col gap-1 px-3 py-1.5 text-left"
+          :class="index === active ? 'bg-accent/25 text-fg-bright' : 'text-fg hover:bg-hover'"
+          @mouseenter="active = index"
+          @click="choose(index)"
+        >
+          <span class="flex w-full items-baseline justify-between gap-2">
+            <span class="min-w-0 truncate font-mono text-ui-sm">{{ row.mount }}</span>
+            <span
+              class="flex shrink-0 items-center gap-1.5 text-2xs"
+              :class="index === active ? 'text-fg-bright' : 'text-fg-dim'"
+            >
+              <span v-if="row.mount === current" class="uppercase tracking-wide">current</span>
+              <span>{{ percentOf(row) }}%</span>
             </span>
-            <!-- What the mount is and where it comes from, read in the tile rather
-                 than in a hover text: a menu row is meant to be read at a glance,
-                 and a tooltip over the list hides the rows underneath it. -->
-            <span class="flex min-w-0 items-baseline gap-1 text-2xs text-fg-dim">
-              <span class="shrink-0">{{ row.fsType }}</span>
-              <span class="shrink-0 opacity-60">·</span>
-              <span class="min-w-0 truncate font-mono">{{ row.source }}</span>
-            </span>
-            <!-- The same meter the chip draws, so a row and the title above it
-                 can never disagree about what "full" looks like. -->
-            <DiskMeter :used="row.used" :total="row.total" :active="true" height="h-3" />
-          </button>
-        </div>
+          </span>
+          <!-- What the mount is and where it comes from, read in the tile rather
+               than in a hover text: a menu row is meant to be read at a glance,
+               and a tooltip over the list hides the rows underneath it. -->
+          <span class="flex min-w-0 items-baseline gap-1 text-2xs text-fg-dim">
+            <span class="shrink-0">{{ row.fsType }}</span>
+            <span class="shrink-0 opacity-60">·</span>
+            <span class="min-w-0 truncate font-mono">{{ row.source }}</span>
+          </span>
+          <!-- The same meter the chip draws, so a row and the title above it can
+               never disagree about what "full" looks like. -->
+          <DiskMeter :used="row.used" :total="row.total" :active="true" height="h-3" />
+        </button>
       </div>
-
-      <!-- The point: a diamond straddling the panel's top edge, aimed at the
-           chip it dropped from — the same select's pointer the host picker has.
-           It is drawn after the panel so its body covers the border line it
-           stands on, rather than being cut by it. -->
-      <span
-        class="absolute -top-[5px] z-10 h-2.5 w-2.5 rotate-45 rounded-[2px] border-l border-t border-border bg-surface"
-        :style="{ left: `${caret - 5}px` }"
-        aria-hidden="true"
-      ></span>
     </div>
+
+    <!-- The point: a diamond straddling the panel's top edge, aimed at the chip
+         it dropped from — the same select's pointer the host picker has. It is
+         drawn after the panel so its body covers the border line it stands on,
+         rather than being cut by it. -->
+    <span
+      class="absolute -top-[5px] z-10 h-2.5 w-2.5 rotate-45 rounded-[2px] border-l border-t border-border bg-surface"
+      :style="{ left: `${caret - 5}px` }"
+      aria-hidden="true"
+    ></span>
   </div>
 </template>

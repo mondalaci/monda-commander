@@ -43,7 +43,7 @@ import {
   type PaneMenuRequest
 } from '@renderer/lib/paneMenu'
 import { defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
-import type { MountMenuAnchor } from '@renderer/lib/mountMenu'
+import type { MountMenuRequest } from '@renderer/lib/mountMenu'
 import { COMMIT_KEY } from '@shared/git'
 import {
   archiveDisplay,
@@ -1157,7 +1157,7 @@ function restoreFocus(): void {
   // the keyboard back from it when the window is focused again.
   if (docEdit.value !== null) return
   if (paneMenu.value !== null) return
-  if (mountMenu.value !== null) return
+  if (mountMenu.value?.focused) return
   if (findOpen.value) return
   if (dialogOpen.value || foregroundTasks.value.length > 0) return
   if (!focusIsUnclaimed()) return
@@ -1564,6 +1564,9 @@ async function openTargetPicker(
   // A connect is in flight and owns the list's progress; asking for another host
   // would reset the steps and the bar under it.
   if (pickerConnecting.value) return
+  // The host picker and the filesystems menu are each other's competition: only
+  // one popover is up at a time.
+  mountMenu.value = null
   // The same widget clicked again is the list's own toggle — a select closes
   // when its control is pressed a second time, and so does this one.
   if (targetPickerOpen.value && pickerScope.value === scope && pickerSide.value === side) {
@@ -2708,47 +2711,73 @@ function choosePaneMenuItem(choice: PaneMenuChoice): void {
 }
 
 /**
- * The filesystems dropdown, while one is up: the pane that asked, the chip corner
- * it hangs from, and the directory that pane is in — the mount list is read for
- * that path, so the mount the pane is on is always offered. The menu is the app's,
- * as the row menu is: it is a surface the keyboard model has to know about.
+ * The filesystems dropdown, while one is up: the pane that asked, the chip it
+ * hangs from, and the directory that pane is in — the mount list is read for that
+ * path, so the mount the pane is on is always offered. `focused` is whether the
+ * menu engaged the keyboard (a click) or is only peeking under the pointer (a
+ * hover). The menu is the app's, as the row menu is: it is a surface the keyboard
+ * model has to know about.
  */
 const mountMenu = ref<{
   side: PanelSide
-  anchor: MountMenuAnchor
+  anchor: MountMenuRequest['anchor']
   path: string
   current: string | null
+  focused: boolean
 } | null>(null)
 
-/** The menu as a component, for the one question the app has to ask it: whose key is this. */
+/** The menu as a component, for the two questions the app has to ask it. */
 const mountMenuRef = ref<InstanceType<typeof MountMenu> | null>(null)
 
-function openMountMenu(side: PanelSide, anchor: MountMenuAnchor): void {
+function openMountMenu(side: PanelSide, request: MountMenuRequest): void {
+  const open = mountMenu.value
+  if (open !== null && open.side === side) {
+    // A click while this menu is up escalates it: a hover peek takes the
+    // keyboard on the first click, and a second click puts the menu away.
+    if (!request.focus) return
+    if (open.focused) {
+      closeMountMenu()
+      return
+    }
+    open.focused = true
+    mountMenuRef.value?.focusPanel()
+    return
+  }
   const pane = paneOf(side)
-  setActive(side)
+  // The two popovers are each other's competition: only one is up at a time.
+  targetPickerOpen.value = false
   mountMenu.value = {
     side,
-    anchor,
+    anchor: request.anchor,
     path: pane.state.path,
-    current: pane.state.disk?.mount ?? null
+    current: pane.state.disk?.mount ?? null,
+    focused: request.focus
   }
 }
 
-function closeMountMenu(): void {
-  if (mountMenu.value === null) return
+/**
+ * Put the menu away. `returnFocus` is the gestures that were the menu's own —
+ * Escape, or the chip clicked a second time — which hand the keyboard back to the
+ * command line. A press elsewhere, or a pointer that has left a hover peek, must
+ * not: the press is about to land on something that claims the keyboard itself.
+ */
+function closeMountMenu(returnFocus = true): void {
+  const menu = mountMenu.value
+  if (menu === null) return
   mountMenu.value = null
-  focusPanes()
+  if (returnFocus && menu.focused) focusPanes()
 }
 
 /**
  * A pick is a place: the asking pane goes there. The menu goes first, so the
- * pane's own wait is not drawn under it, and the navigation claims no keyboard —
- * the focus model restores the command line when the removal drops the focus.
+ * pane's own wait is not drawn under it, and the pick makes that pane the active
+ * one — a hover peek can open on the pane that is not under the keyboard.
  */
 function chooseMount(mount: string): void {
   const menu = mountMenu.value
   if (menu === null) return
   mountMenu.value = null
+  setActive(menu.side)
   void paneOf(menu.side).navigateTo(mount)
 }
 
@@ -3854,18 +3883,20 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
-  // The filesystems dropdown holds the keyboard while it is up, as the row menu
-  // does: Escape closes it, and the arrows and Enter are its own because it is
-  // what is focused. Any other key is dropped here rather than left to drive the
-  // pane behind a menu that is supposed to be the only thing listening.
+  // The filesystems dropdown holds the keyboard only when it was engaged — a
+  // click. A hover peek opens under the pointer without taking the keyboard from
+  // the shell, so only Escape (its dismissal) is claimed; every other key is the
+  // shell's, as it was before the menu peeked out.
   if (mountMenu.value !== null) {
     if (event.key === 'Escape') {
       consume(event)
       closeMountMenu()
       return
     }
-    if (!mountMenuRef.value?.ownsKey(event.target)) consume(event)
-    return
+    if (mountMenu.value.focused) {
+      if (!mountMenuRef.value?.ownsKey(event.target)) consume(event)
+      return
+    }
   }
 
   // The discard dialog sits over the viewer, so it is answered before the
@@ -4837,8 +4868,9 @@ onBeforeUnmount(() => {
       :api="mountMenu.side === 'left' ? left.api : right.api"
       :path="mountMenu.path"
       :current="mountMenu.current"
+      :focused="mountMenu.focused"
       @choose="chooseMount"
-      @close="closeMountMenu"
+      @close="closeMountMenu(false)"
     />
 
     <!-- Find file (Alt+?): the commander's own dialog, asked of the active pane's

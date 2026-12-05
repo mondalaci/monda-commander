@@ -37,7 +37,7 @@ import {
 } from '@renderer/lib/pdf'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import type { PaneMenuRequest } from '@renderer/lib/paneMenu'
-import type { MountMenuAnchor } from '@renderer/lib/mountMenu'
+import type { MountMenuRequest } from '@renderer/lib/mountMenu'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import {
   dotStyle,
@@ -217,12 +217,12 @@ const emit = defineEmits<{
    */
   (event: 'change-host'): void
   /**
-   * The title bar's occupancy chip was clicked: the app drops the machine's
-   * mounted filesystems down from it. The menu is the app's — one more surface
-   * the keyboard model has to know about — and the anchor is the chip's own
-   * bottom-right corner, in client coordinates.
+   * The title bar's occupancy chip was asked for the machine's filesystems — by a
+   * click, which engages the menu, or by a hover, which only peeks. The menu is
+   * the app's — one more surface the keyboard model has to know about — and the
+   * request carries the chip's own box and which of the two gestures it was.
    */
-  (event: 'mounts', anchor: MountMenuAnchor): void
+  (event: 'mounts', request: MountMenuRequest): void
 }>()
 
 // The target this pane lives on, so a preview reads the file where it actually

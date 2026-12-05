@@ -717,16 +717,20 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   browse — a listing reads a directory and searches it, so `/boot/efi` is not
   offered to the user who would only get a permission error — is left out rather
   than offered, and the list is sorted by mount point. The menu itself is the app's
-  (`MountMenu.vue`, opened and closed by `App.vue` like the row menu, because it is
-  one more surface the keyboard model has to know about): the arrows and Enter pick
-  a row, Escape or a press outside dismisses it, and a pick navigates the asking
-  pane there. The row marked `current` is the mount the chip is showing, and each
-  row carries what it is and where it comes from (`ext4 · /dev/nvme0n1p2`) in the
-  tile itself rather than in a hover text — a menu is read at a glance, and a
-  tooltip would cover the rows below it. It hangs under the chip with a point
-  aimed at it, as the host picker's does. The chip is the pointer door (it keeps
-  the plain meter, with no arrow), and its hover text carries the reading, the
-  mount point and the way to the others.
+  (`MountMenu.vue`, opened and closed by `App.vue`, because it is one more surface
+  the keyboard model has to know about), and it is a popover rather than a layer: a
+  press elsewhere dismisses it and still lands where it was aimed. A **click**
+  engages it — it takes the keyboard, the arrows and Enter pick, and a second click
+  puts it away — while a **hover** only peeks: after a quarter of a second it opens
+  under the pointer, follows the pointer out (with a grace across the gap, since
+  the pointer has to cross from the chip to the panel), and leaves the keyboard on
+  the shell. Escape dismisses either, and a pick navigates the asking pane there
+  and makes it the active one. The row marked `current` is the mount the chip is
+  showing, and each row carries what it is and where it comes from (`ext4 ·
+  /dev/nvme0n1p2`) in the tile itself rather than in a hover text — a menu is read
+  at a glance, and a tooltip would cover the rows below it. It hangs under the chip
+  with a point aimed at it, as the host picker's does. The chip keeps the plain
+  meter, with no arrow and no hover text: its menu is the hover text.
 
 ### Git status
 
