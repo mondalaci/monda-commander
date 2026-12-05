@@ -49,7 +49,8 @@ src/main/tar.ts          the tar reader a packed stream is consumed with: GNU
                          headers, L/K long names, no PAX
 src/main/imageSize.ts    header-only image dimensions (PNG/JPEG+EXIF/GIF/BMP/ICO/WebP/SVG)
 src/main/entry.ts        the one directory-entry reader: lstat, a symlink followed for
-                         kind/size/mode, owner/group; used by a listing and by find
+                         kind/size/mode/times/links, owner/group; used by a listing
+                         and by find
 src/main/find.ts         the local host-side Find file walk: name/content, batched
                          hits, cancellation, the shared limit
 src/main/identity.ts     an entry's owner and group: uid/gid -> names from
@@ -542,8 +543,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   pinned to the right edge of the header (shown on hover), or a right-click
   anywhere on the header bar puts the pane's
   `columnEdit` mode on: each header becomes one bordered, rounded capsule holding
-  a grip, a `<select>` of column types — Name, Size, Modified, Mode, Mode (num),
-  User, Group — and a remove button (hairline dividers between the three), with an
+  a grip, a `<select>` of column types — Name, Size, Modified, Accessed, Changed,
+  Mode, Mode (num), User, Group, Links — and a remove button (hairline dividers
+  between the three), with an
   add button *outside* the capsule in every gap (before each column and after the
   last), outlined like the capsule it stands beside. The name
   column cannot be removed. Adding opens the new column's picker (a `showPicker`
@@ -571,6 +573,15 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   claims the arrows/Home/End to move it, Enter to open its picker, Insert to add
   after it, Delete to drop it, and Alt+Left/Right to re-order it. Reasoning in
   [`docs/design.md`](docs/design.md).
+- **Every column is a sort key, and the set is the orthodox one.** `COLUMN_TYPES`
+  is Name, Size, Modified, Accessed, Changed, Mode, Mode (num), User, Group and
+  Links, each drawn from the entry's own metadata and each ordering the listing
+  (`SortKey`): showing and sorting are the same questions. Accessed and Changed
+  are the access and change times (`ls -lu`, `ls -lc`) and Links the hard-link
+  count (`ls -li`), read by main's `readEntry` and by the relay's `statExtra` (a
+  file per platform, since the stat spells the times differently), and null where
+  the source keeps none (an archive's entries, a quick cd bookmark): the cell
+  stays blank and the sort reads zero.
 - **The pane's row list must contain only entries.** The status notice is a
   sibling of the `<ul>`, never an `<li>` (an extra `<li>` shifts every index). The
   notice travels (`styles/notice.css`) and is keyed by its text.
@@ -1047,7 +1058,7 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   elapsed time, with a band travelling along the row's bottom edge. The title says
   nothing while the walk runs and carries the final count once it ends. The
   relay's `relayVersion` and `RELAY_VERSION` move together, and the bundled relay
-  is rebuilt with them (they are at 28 now). Reasoning in
+  is rebuilt with them (they are at 30 now). Reasoning in
   [`docs/design.md`](docs/design.md), "Find file is a host-side walk, and its
   results are the pane".
 
@@ -1946,8 +1957,11 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   opening with a `•` as a list item whose mark hangs outside wrapped text, a blank
   line as a second block, `(Ctrl+S)` / `Alt+Z` / `(Esc)` as key caps, and a lone
   path or timestamp in the mono face — so a call site only has to get the wording
-  right. Reasoning in [`docs/design.md`](docs/design.md), "A hover text is the
-  app's own chip".
+  right. A `<select>`'s open list is not its control: the picker is drawn in the
+  top layer, so a chip for the control would come up behind it with its edges round
+  the menu. A pointer on the list still lifts the control's `title` — the platform's
+  own tip over a menu is worse — but starts no chip (`overOpenPicker`). Reasoning
+  in [`docs/design.md`](docs/design.md), "A hover text is the app's own chip".
 
 ## Conventions
 

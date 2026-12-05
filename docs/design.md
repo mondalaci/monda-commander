@@ -346,6 +346,18 @@ order rather than whatever order the read happened to return. When the column
 the old folders-then-name order. The `..` row is prepended rather than sorted in,
 so no column — a size, a time — can move the way up out of first place.
 
+The set of columns is the orthodox one — the name, the size, the three times a
+listing is read for (`modified`, `accessed`, `changed`), the mode drawn two ways,
+the owner and the group, and the hard-link count — and every one of them is
+a sort key: a column a reader can show is a question the listing can answer, so
+showing and sorting are one list, not two that could drift apart. The access and
+change times and the link count are the identical numbers `ls -lu`, `ls -lc` and
+`ls -li` print, read by the same entry reader as the size and the modification
+time, so a remote pane's extra columns cost no extra round trip. A source that
+keeps none of them — an archive's entries are not files of any filesystem, a quick
+cd bookmark is a path — answers null: the cell stays blank and the sort reads
+zero, which is the same "nothing to say" the blank already means.
+
 The columns can also be dragged into another order. `columnOrder` in the pane is
 the single source both the header and the rows' cells read, so a dropped header
 can never put a column in one and not the other; the name column carries the
@@ -441,8 +453,10 @@ before its own paint arrives: it flashed light for a moment as it opened under a
 dark page, and nothing in the page could style it or time that frame. With
 `base-select` the list is part of the page — the app's menu in surface, hairline,
 the tooltip's lift and 24px rows, the current type carrying the platform's
-checkmark, a type another column already shows greyed — and it is still a real
-`<select>`, so the keyboard, a screen reader and type-ahead remain the platform's.
+checkmark, a type another column already shows greyed, and its left border on the
+capsule's own rather than on the select's (the grip's 16px and the capsule's 1px
+border are pulled back) — and it is still a real `<select>`, so the keyboard, a
+screen reader and type-ahead remain the platform's.
 The one thing it asks of the app is its keys: because the list is in the page they
 reach the app's capture handlers, so `onKeydown` in App.vue steps aside for a key
 aimed at an `:open` `.column-select` — the editor's arrows would otherwise move
@@ -3296,7 +3310,13 @@ second from the moment the pointer arrives on it, and moving to another anchor
 starts the wait over — so crossing a listing, or a toolbar on the way to one
 button, shows nothing. It is fixed to the window (no scroll box can clip it), takes
 no pointer (it can never swallow the click it describes), and goes away on a press,
-a wheel, a scroll, a resize, a blur, a key, or the anchor leaving the document.
+a wheel, a scroll, a resize, a blur, a key, or the anchor leaving the document. An
+open `<select>`'s list is a surface of its own, not the control: its rows are not
+anchors, so a pointer on one starts no chip. A chip for the control would be drawn
+behind the list — the `::picker(select)` is in the top layer, above every
+`z-index` — and would show as a box's edges round the menu. The control's `title`
+is lifted all the same: left in place, the platform's own tip would come up over
+the menu, which is worse than the chip it replaces.
 
 ## Archives
 

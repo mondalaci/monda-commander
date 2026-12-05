@@ -46,12 +46,15 @@ select.column-select::picker-icon {
 }
 
 /* The list: the app's menu — surface, hairline, the tooltip's lift — hung just
-   below the column. Its width is the platform's, but never narrower than the
-   widest type it offers (the current type is one of them), so it keeps its box
-   while the pointer moves over the rows.
+   below the column, its left border standing on the capsule's own rather than on
+   the select's. The grip beside the select is 16px and the capsule's border is a
+   pixel, so the picker is pulled back by both: the menu reads as the column's,
+   not as the picker segment's. Its width is the platform's, but never narrower
+   than the widest type it offers (the current type is one of them), so it keeps
+   its box while the pointer moves over the rows.
 
-   A scrollbar is never wanted here: the list is the seven column types, at most
-   `7 × 24px + 6px` tall, which fits every window the app opens in. Left to
+   A scrollbar is never wanted here: the list is the column types, at most
+   `10 × 24px + 6px` tall, which fits every window the app opens in. Left to
    itself, the platform reserves its own 15px scrollbar while the picker is first
    open and drops it once the pointer enters the list, so the whole list narrowed
    by a scrollbar's width under the pointer. `scrollbar-width: none` takes the bar
@@ -60,6 +63,7 @@ select.column-select::picker-icon {
 select.column-select::picker(select) {
   appearance: base-select;
   margin-top: 3px;
+  margin-left: -17px;
   padding: 3px 0;
   border: 1px solid var(--color-border);
   border-radius: 6px;

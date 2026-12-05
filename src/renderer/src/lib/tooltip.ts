@@ -195,6 +195,16 @@ function pick(target: EventTarget | null): Element | null {
 }
 
 /**
+ * Whether a pointer is on a `<select>`'s open list rather than on the control.
+ * The list is a surface of its own — drawn in the top layer, above every
+ * `z-index` — so a chip for the control would come up behind it, showing as a
+ * box's edges round the menu: the rows say nothing and no chip follows them.
+ */
+function overOpenPicker(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('select:open') !== null
+}
+
+/**
  * Read the text a hover is about. A `title` is taken off its element here, the
  * moment the pointer arrives: the platform draws its own after about a second, so
  * a title left in place until the chip appeared could show twice.
@@ -404,6 +414,10 @@ function onPointerOver(event: PointerEvent): void {
 
   const source = readSource(element)
   if (source === null) return
+  // A select's open list is the control's own surface, not the control. The title
+  // is lifted all the same — the platform's own tip over a menu is worse than
+  // none — but no chip follows it, so the rows are left alone.
+  if (overOpenPicker(event.target)) return
   current = source
   // Every hover waits the settle out, and the wait starts over with each new
   // anchor: a chip is the reward for stopping, never for passing over.
