@@ -45,6 +45,7 @@ import {
 } from '@renderer/lib/paneMenu'
 import { defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
 import type { MountMenuRequest } from '@renderer/lib/mountMenu'
+import { NEW_WORKSPACE_KEY, PANE_HOST_KEY } from '@renderer/lib/hostPicker'
 import type { TileScaleMenuRequest } from '@renderer/lib/tileScaleMenu'
 import { COMMIT_KEY } from '@shared/git'
 import {
@@ -1623,6 +1624,15 @@ const pickerTitle = computed(() =>
   pickerScope.value === 'pane'
     ? `Host for the ${pickerSide.value} pane`
     : 'New workspace'
+)
+
+/**
+ * The key that opens this list, named in its own top-right corner: the picker
+ * opened by a click still says how to reach it from the keyboard, and each scope
+ * has its own door — Alt+H re-points a pane, Ctrl+T asks for a tab.
+ */
+const pickerKey = computed(() =>
+  pickerScope.value === 'pane' ? PANE_HOST_KEY : NEW_WORKSPACE_KEY
 )
 
 /**
@@ -4732,7 +4742,17 @@ onBeforeUnmount(() => {
         :style="{ left: `${pickerAnchor.caret - 5}px` }"
         aria-hidden="true"
       ></span>
-      <div class="mb-1.5 text-fg-bright">{{ pickerTitle }}</div>
+      <!-- The heading says what the list is for; the chip in its top-right corner
+           says how it was asked for, so the keyboard's own door is on the surface
+           the key opens — as the filesystems menu does with Alt+M. -->
+      <div class="mb-1.5 flex items-center justify-between gap-2">
+        <span class="text-fg-bright">{{ pickerTitle }}</span>
+        <kbd
+          class="shrink-0 rounded border border-border bg-bg-alt px-1 py-0.5 font-mono text-2xs leading-none text-fg-dim"
+        >
+          {{ pickerKey }}
+        </kbd>
+      </div>
       <input
         ref="pickerInput"
         v-model="pickerQuery"

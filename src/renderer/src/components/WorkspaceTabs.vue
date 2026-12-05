@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { ref } from 'vue'
+import { NEW_WORKSPACE_KEY } from '@renderer/lib/hostPicker'
 
 /**
  * The workspace tab strip, rendered inside the title bar so it costs no extra
@@ -176,7 +177,7 @@ function onDrop(event: DragEvent): void {
       data-host-anchor="workspace"
       type="button"
       class="flex h-5 w-5 shrink-0 items-center justify-center rounded text-fg-dim transition-colors hover:bg-hover hover:text-fg"
-      title="New terminal (Ctrl+T)"
+      :title="`New terminal (${NEW_WORKSPACE_KEY})`"
       @click="emit('create')"
     >
       <svg

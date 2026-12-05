@@ -7,6 +7,7 @@ import { TRANSFER_PILLS_LABEL } from '@shared/transfer'
 import { VIEW_MODE_KEY } from '@shared/viewMode'
 import type { PreviewKind } from '@renderer/lib/preview'
 import { MOUNT_MENU_KEY } from '@renderer/lib/mountMenu'
+import { NEW_WORKSPACE_KEY, PANE_HOST_KEY } from '@renderer/lib/hostPicker'
 
 /**
  * The F1 help is not a manual. It annotates the surface that is on screen:
@@ -253,7 +254,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
     wide: true,
     hints: [
       key(['click'], 'switch'),
-      key(['Ctrl+T'], 'new tab'),
+      key([NEW_WORKSPACE_KEY], 'new tab'),
       key(['Ctrl+W'], 'close tab'),
       key(['Ctrl+PgUp', 'Ctrl+PgDn'], 'step tabs'),
       key(['drag'], 'reorder')
@@ -363,7 +364,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
   // offered there.
   const asking = ctx.quickCd || ctx.findActive || ctx.commitList
   const titleHints: HelpHint[] = [
-    key(asking ? ['Alt+H'] : ['click', 'Alt+H'], 'change this pane’s host')
+    key(asking ? [PANE_HOST_KEY] : ['click', PANE_HOST_KEY], 'change this pane’s host')
   ]
   if (ctx.commitList) {
     titleHints.push(key(['click', COMMIT_KEY], 'commit the marked entries'))
