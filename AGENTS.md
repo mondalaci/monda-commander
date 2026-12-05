@@ -37,7 +37,7 @@ src/main/ipc/fs.ts       IPC: fs:home, fs:list, fs:stat-entries, fs:dir-size,
                          fs:dir-size-cancel, fs:read, fs:write, fs:read-image,
                          fs:image-size, fs:open, fs:open-external, fs:reveal,
                          fs:hide-add, fs:hide-remove, fs:mkdir, fs:extract,
-                         fs:compress, fs:cross-copy, fs:cross-move
+                         fs:compress, fs:cross-copy, fs:cross-move, fs:relink
 src/main/crossTransfer.ts  a copy between two targets, run by the app: each end as
                          a TransferEndpoint (this machine's fs, or the relay's
                          chunk ops), measure, tree copy/move, collisions, stop,
@@ -993,6 +993,19 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   name span (`nameClass`); `text-selected` overrides it on the cursor-over-mark row.
 - **A broken symlink's target is red** — `kind` is `symlink` only when `stat`
   through the link failed; only the target span takes the color.
+- **A symlink is retargeted, never written through.** `Shift+F4` puts an input on
+  the row's `→ target` span (`state.relinking`), seeded with the raw `readlink`
+  text — relative stays relative, a dangling target is allowed, nothing is trimmed
+  or resolved there. Enter is `fs:relink`, which replaces the link atomically (a
+  temp symlink in the link's own directory, renamed over it), so a failure leaves
+  the old link and there is never a moment with none. It is offered for anything
+  with `isSymlink` — a link to a folder is a `directory` row and a broken one is a
+  `symlink` row — while F4 keeps its usual meaning of editing the file behind the
+  link, and the row menu names its View/Edit items "View target"/"Edit target"
+  there. On a row that is not a link the pane says so in its notice; the menu
+  cannot shadow the chord (Shift is otherwise allowed to be ignored there), and
+  the exact shifted item is tried before its bare key. Never route it through
+  `fs:write`: a write follows the link and would edit the target file.
 - **A runnable file is run on `Enter`, in the panes' own shell.** `shouldExecute`
   is the green rule less a `.desktop`; `runInShell` types the quoted path and
   submits it, so it echoes and reaches history. The terminal is shown for as long
@@ -1095,7 +1108,7 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   elapsed time, with a band travelling along the row's bottom edge. The title says
   nothing while the walk runs and carries the final count once it ends. The
   relay's `relayVersion` and `RELAY_VERSION` move together, and the bundled relay
-  is rebuilt with them (they are at 30 now). Reasoning in
+  is rebuilt with them (they are at 31 now). Reasoning in
   [`docs/design.md`](docs/design.md), "Find file is a host-side walk, and its
   results are the pane".
 

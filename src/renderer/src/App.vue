@@ -3098,22 +3098,42 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     return items
   }
 
+  const insideArchive = isArchivePath(pane.state.path)
   const folder = entry.kind === 'directory'
   const media = !folder && previewTargetFor(entry) !== null
 
   const reading: PaneMenuItem[] = []
   if (!folder) {
+    // A row that is a link to a file is shown by what it points at, so these two
+    // say so: the target file is what F3/F4 open, not the link.
     reading.push({
       kind: 'action',
-      label: 'View',
+      label: entry.isSymlink ? 'View target' : 'View',
       key: 'F3',
       run: () => void openViewer(pane, entry.path, 'view')
     })
     reading.push({
       kind: 'action',
-      label: 'Edit',
+      label: entry.isSymlink ? 'Edit target' : 'Edit',
       key: 'F4',
       run: () => void openViewer(pane, entry.path, 'edit')
+    })
+  }
+  // A link to a folder is a `directory` row and a broken link is a `symlink` row,
+  // so this is offered before that kind split: those rows are exactly the ones
+  // F3/F4 never reach. A find result's folder is somewhere else and an archive is
+  // read-only, so neither is the place an in-place write can land.
+  if (
+    entry.isSymlink &&
+    entry.symlinkTarget !== null &&
+    pane.state.find === null &&
+    !insideArchive
+  ) {
+    reading.push({
+      kind: 'action',
+      label: 'Edit link…',
+      key: 'Shift+F4',
+      run: () => pane.beginRelink()
     })
   }
   if (media) {
@@ -3132,7 +3152,6 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
   // row itself (View, Edit, Rename, the mark) keep naming the row.
   const targets = pane.selectionTargets()
   const several = targets.length > 1
-  const insideArchive = isArchivePath(pane.state.path)
 
   // An archive file in a real folder is a container the row itself can empty in
   // one gesture — the only extraction a real folder offers. It has no key of its
@@ -3479,7 +3498,7 @@ function handlePaneKey(event: KeyboardEvent): void {
   // An in-place rename hands the keyboard to its input, exactly like search:
   // printable characters, Backspace and the arrow keys edit the text, and
   // Enter/Escape are the input's to commit or cancel.
-  if (pane.state.renaming !== null) return
+  if (pane.state.renaming !== null || pane.state.relinking !== null) return
 
   // The quick cd list is a mode of the pane, and the incremental search is opened
   // with it: the rows can be filtered the moment the mode comes on. The arrows
@@ -3854,6 +3873,10 @@ function handlePaneKey(event: KeyboardEvent): void {
     case 'F4': {
       consume(event)
       const entry = pane.current()
+      if (event.shiftKey) {
+        if (entry && !entry.isParent) pane.beginRelink()
+        break
+      }
       if (entry && !entry.isParent && entry.kind === 'file') {
         void openViewer(pane, entry.path, 'edit')
       }
@@ -3987,9 +4010,32 @@ function onKeydown(event: KeyboardEvent): void {
       closePaneMenu()
       return
     }
-    const shortcut = paneMenuItems.value.find(
-      (item): item is PaneMenuChoice => item.kind === 'action' && shortcutMatches(event, item.key)
+    // Shift+F4 is the link gesture and has no loose reading here: a link row
+    // carries the exact item, while every other row must still be the gesture and
+    // its "not a link" notice rather than the plain F4 edit that the loose Shift
+    // rule would otherwise let F4 answer. A pick is closed without the menu's
+    // hand-back, because the gesture opens an in-place input that claims focus.
+    if (
+      event.shiftKey &&
+      !event.ctrlKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      event.key === 'F4'
+    ) {
+      consume(event)
+      const pane = paneOf(paneMenu.value.side)
+      paneMenu.value = null
+      pane.beginRelink()
+      return
+    }
+    const choices = paneMenuItems.value.filter(
+      (item): item is PaneMenuChoice => item.kind === 'action'
     )
+    // The exact shifted chord is tried before the loose reading, so the menu's
+    // `Shift+F6` rename is not shadowed by its own `F6` move.
+    const shortcut =
+      choices.find((item) => shortcutMatches(event, item.key, true)) ??
+      choices.find((item) => shortcutMatches(event, item.key))
     if (shortcut) {
       consume(event)
       choosePaneMenuItem(shortcut)

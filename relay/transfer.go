@@ -11,10 +11,12 @@ package main
 // See docs/design.md, "A copy between two hosts proxies its bytes".
 
 import (
+	"fmt"
 	"io"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 // The most one chunk carries. The app reads and writes one of these at a time,
@@ -282,6 +284,58 @@ func readlinkPath(input string) (string, error) {
 	}
 	link, err := os.Readlink(target)
 	if err != nil {
+		return "", err
+	}
+	return link, nil
+}
+
+// relinkPath replaces what an existing symlink points at. The target is kept
+// exactly as typed — relative means the link's own directory, and a dangling
+// target is the user's to choose — so unlike symlinkPath it is not made
+// absolute. A temp symlink in the same directory is renamed over the old one,
+// which is the atomic replacement: a failure before the rename leaves the old
+// link in place, and there is never a moment with no link at all.
+func relinkPath(input, target string) (string, error) {
+	link, err := filepath.Abs(input)
+	if err != nil {
+		return "", err
+	}
+	if target == "" || strings.ContainsRune(target, 0) {
+		return "", fsError("EINVAL", "A symbolic link needs a target")
+	}
+	info, err := os.Lstat(link)
+	if err != nil {
+		return "", err
+	}
+	if info.Mode()&os.ModeSymlink == 0 {
+		return "", fsError("EINVAL", fmt.Sprintf("%q is not a symbolic link", filepath.Base(link)))
+	}
+	existing, err := os.Readlink(link)
+	if err != nil {
+		return "", err
+	}
+	if existing == target {
+		return link, nil
+	}
+
+	temp, err := os.CreateTemp(filepath.Dir(link), ".mclink-*")
+	if err != nil {
+		return "", err
+	}
+	tempName := temp.Name()
+	if err := temp.Close(); err != nil {
+		os.Remove(tempName)
+		return "", err
+	}
+	// CreateTemp made a regular file; the symlink needs the name, not the file.
+	if err := os.Remove(tempName); err != nil {
+		return "", err
+	}
+	if err := os.Symlink(target, tempName); err != nil {
+		return "", err
+	}
+	if err := os.Rename(tempName, link); err != nil {
+		os.Remove(tempName)
 		return "", err
 	}
 	return link, nil

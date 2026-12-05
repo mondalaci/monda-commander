@@ -61,8 +61,11 @@ const KEY_NAMES: Record<string, string> = {
  * them, and Meta is refused outright, since no item is written with it. Shift is
  * required where the item names it and otherwise left alone: on most layouts `+`
  * is only reachable with it, and an `F5` typed as `Shift+F5` is still the copy.
+ * `exactShift` is for the lookup that has to tell a shifted chord from its bare
+ * key when both are in the same list — `Shift+F6` the rename and `F6` the move —
+ * so the shifted item is tried first instead of being shadowed by the loose one.
  */
-export function shortcutMatches(event: KeyboardEvent, key: string): boolean {
+export function shortcutMatches(event: KeyboardEvent, key: string, exactShift = false): boolean {
   // A lone `+` is the key rather than a separator, so it cannot be split on.
   const parts = key === '+' ? ['+'] : key.split('+')
   const name = parts.pop() ?? ''
@@ -71,7 +74,11 @@ export function shortcutMatches(event: KeyboardEvent, key: string): boolean {
   if (event.ctrlKey !== modifiers.has('Ctrl')) return false
   if (event.altKey !== modifiers.has('Alt')) return false
   if (event.metaKey) return false
-  if (modifiers.has('Shift') && !event.shiftKey) return false
+  if (modifiers.has('Shift')) {
+    if (!event.shiftKey) return false
+  } else if (exactShift && event.shiftKey) {
+    return false
+  }
 
   const wanted = (KEY_NAMES[name] ?? name).toLowerCase()
   return event.key.toLowerCase() === wanted

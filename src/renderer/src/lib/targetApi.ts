@@ -237,6 +237,8 @@ function remoteFs(target: Target): McFsApi {
     },
     rename: async (source, next) =>
       toResult<string>(await request(id, 'fs:rename', { source, target: next })),
+    relink: async (link, next) =>
+      toResult<string>(await request(id, 'fs:relink', { path: link, target: next })),
     mkdir: async (dir, name) => toResult<string>(await request(id, 'fs:mkdir', { dir, name })),
     copy: async (_id, sources, destination, baseDir) =>
       toResult<CopyOutcome>(await request(id, 'fs:copy', { sources, destination, baseDir })),

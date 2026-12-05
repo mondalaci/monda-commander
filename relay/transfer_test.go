@@ -227,3 +227,31 @@ func TestSymlinkAndRemove(t *testing.T) {
 		t.Fatalf("tree survived removal: %v", statErr)
 	}
 }
+
+func TestRelinkReplacesTarget(t *testing.T) {
+	dir := t.TempDir()
+	link := filepath.Join(dir, "link")
+	if err := os.Symlink("before", link); err != nil {
+		t.Skipf("cannot make a symlink here: %v", err)
+	}
+	if _, err := relinkPath(link, "../after"); err != nil {
+		t.Fatal(err)
+	}
+	// The text is stored as written: a relative target stays relative to the
+	// link's own folder, which is what the gesture edits.
+	text, err := readlinkPath(link)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text != "../after" {
+		t.Fatalf("link text after relink: got %q", text)
+	}
+
+	file := filepath.Join(dir, "file")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := relinkPath(file, "target"); err == nil {
+		t.Fatal("relinked a regular file")
+	}
+}

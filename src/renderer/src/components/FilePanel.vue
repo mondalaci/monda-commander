@@ -6220,6 +6220,54 @@ function onRenameBlur(): void {
   // blur that still sees an edit in progress is a real cancellation.
   if (props.controller.state.renaming !== null) props.controller.cancelRename()
 }
+
+/**
+ * The link target input is the same shape as rename's: a draft the input is
+ * bound to, so a re-render patches it with the text it already holds instead of
+ * resetting the caret. It is seeded from the row's raw `symlinkTarget`, because
+ * that is the text stored in the link — a relative target stays relative.
+ */
+let relinkInput: HTMLInputElement | null = null
+const relinkDraft = ref('')
+
+function setRelinkInput(el: Element | ComponentPublicInstance | null): void {
+  relinkInput = el instanceof HTMLInputElement ? el : null
+}
+
+watch(
+  () => props.controller.state.relinking,
+  async (relinking) => {
+    if (!relinking) return
+    relinkDraft.value =
+      props.controller.state.entries.find((entry) => entry.path === relinking)?.symlinkTarget ?? ''
+    await nextTick()
+    const input = relinkInput
+    if (!input) return
+    input.focus()
+    // The whole target is replaced by typing — this is not a name whose extension
+    // should survive.
+    input.select()
+  }
+)
+
+function onRelinkKey(event: KeyboardEvent): void {
+  if (event.key === 'Enter') {
+    event.preventDefault()
+    const input = event.target as HTMLInputElement
+    void props.controller.commitRelink(input.value)
+    return
+  }
+  if (event.key === 'Escape') {
+    event.preventDefault()
+    props.controller.cancelRelink()
+  }
+}
+
+function onRelinkBlur(): void {
+  // Commit cleared `relinking` before the input could lose focus; a blur that
+  // still sees one in progress is a real cancellation.
+  if (props.controller.state.relinking !== null) props.controller.cancelRelink()
+}
 </script>
 
 <template>
@@ -7293,8 +7341,23 @@ function onRenameBlur(): void {
                 >
                   · {{ row.entry.findDir }}
                 </span>
+                <input
+                  v-if="controller.state.relinking === row.entry.path"
+                  :ref="setRelinkInput"
+                  type="text"
+                  class="min-w-0 flex-1 rounded border border-accent-strong bg-bg px-1 font-mono text-ui text-fg outline-none"
+                  aria-label="Link target"
+                  v-model="relinkDraft"
+                  spellcheck="false"
+                  autocomplete="off"
+                  @keydown="onRelinkKey"
+                  @blur="onRelinkBlur"
+                  @mousedown.stop
+                  @click.stop
+                  @dblclick.stop
+                />
                 <span
-                  v-if="row.entry.isSymlink && row.entry.symlinkTarget"
+                  v-else-if="row.entry.isSymlink && row.entry.symlinkTarget"
                   class="min-w-0 shrink truncate text-ui-sm"
                   :class="symlinkTargetClass(row.index)"
                   :title="row.entry.symlinkTarget"

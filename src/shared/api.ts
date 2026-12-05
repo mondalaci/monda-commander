@@ -238,6 +238,14 @@ export interface McFsApi {
   reveal(target: string): Promise<void>
   rename(source: string, target: string): Promise<Result<string>>
   /**
+   * Replace the target of an existing symbolic link (Shift+F4). `target` is the
+   * text stored in the link, kept exactly as typed — a relative target resolves
+   * from the link's own folder, as it always did — and the link is replaced
+   * atomically, so a failure leaves the old one in place. The target itself is
+   * never touched: this is the one write that must not follow the link.
+   */
+  relink(link: string, target: string): Promise<Result<string>>
+  /**
    * Make a directory (F7). `name` is what the user typed — a folder name, or a
    * path: absolute, or relative to `dir`, which is the pane the gesture was made
    * in. Not recursive, so an existing name and a missing parent each come back as

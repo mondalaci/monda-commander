@@ -2379,6 +2379,71 @@ export function registerFsHandlers(): void {
   )
 
   /**
+   * Replace the target of an existing symlink (Shift+F4).
+   *
+   * `target` is text stored in the link, not a path resolved here: a relative
+   * target means the link's own folder, and the user may also be writing a
+   * dangling one on purpose. So it is not trimmed, not made absolute and not
+   * checked for existence — the listing's own red `→ target` says whether it
+   * resolves afterwards.
+   *
+   * The write is one symlink and one rename in the link's own directory: the
+   * rename replaces the link atomically, so a failure before it leaves the old
+   * link untouched, and there is never a moment with no link at all. Clearing
+   * the path with `unlink` first would give both up.
+   *
+   * This is the one write that must not go through `fs:write`: a write follows
+   * the link and would edit the target file instead.
+   */
+  ipcMain.handle(
+    'fs:relink',
+    async (_event, link: string, target: string): Promise<Result<string>> => {
+      try {
+        if (typeof link !== 'string' || typeof target !== 'string') {
+          return { ok: false, error: { code: 'EINVAL', message: 'Invalid link arguments' } }
+        }
+        if (target.length === 0 || target.includes('\0')) {
+          return { ok: false, error: { code: 'EINVAL', message: 'A symbolic link needs a target' } }
+        }
+        if (isArchivePath(link)) {
+          return {
+            ok: false,
+            error: { code: 'ENOTSUP', message: 'Editing links inside an archive is not supported' }
+          }
+        }
+
+        const linkPath = path.resolve(link)
+        const stats = await fs.lstat(linkPath)
+        if (!stats.isSymbolicLink()) {
+          return {
+            ok: false,
+            error: {
+              code: 'EINVAL',
+              message: `"${path.basename(linkPath)}" is not a symbolic link`
+            }
+          }
+        }
+
+        if ((await fs.readlink(linkPath)) === target) return { ok: true, data: linkPath }
+
+        const temp = path.join(path.dirname(linkPath), `.mclink-${randomUUID()}`)
+        try {
+          // The target is the raw text, unlike a copy's `fs:symlink` caller,
+          // which turns a source path into a target of its own.
+          await fs.symlink(target, temp)
+          await fs.rename(temp, linkPath)
+        } catch (error) {
+          await fs.rm(temp, { force: true }).catch(() => {})
+          throw error
+        }
+        return { ok: true, data: linkPath }
+      } catch (error) {
+        return { ok: false, error: toFsError(error) }
+      }
+    }
+  )
+
+  /**
    * Make a directory for the pane the gesture was made in (F7). The name is
    * whatever the user typed: a plain folder name, or a path — absolute, or
    * relative to the pane's directory, exactly as the transfer dialogs resolve

@@ -362,6 +362,12 @@ export interface PaneState {
    */
   renaming: string | null
   /**
+   * Path of the symlink whose target is being edited in place, or null. Like
+   * `renaming`, the row keys off this to swap the `→ target` span for an input;
+   * it is null whenever the pane is not editing.
+   */
+  relinking: string | null
+  /**
    * Paths a refresh just found new or changed. Membership alone drives the
    * row's transient highlight, and the set is emptied shortly after each batch
    * (and on navigation) so a later change replays the animation.
@@ -550,6 +556,9 @@ export interface PaneController {
   beginRename(): void
   cancelRename(): void
   commitRename(name: string): Promise<void>
+  beginRelink(): void
+  cancelRelink(): void
+  commitRelink(target: string): Promise<void>
   beginSelfChange(): void
   endSelfChange(): void
 }
@@ -950,6 +959,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     opening: null,
     copying: null,
     renaming: null,
+    relinking: null,
     fresh: new Set<string>(),
     disk: null,
     git: null,
@@ -1237,6 +1247,87 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // Land the cursor on the renamed entry rather than the path it used to
     // have, which no longer exists.
     await navigateTo(state.path, result.data)
+  }
+
+  /**
+   * Start editing a symlink's target in place (Shift+F4). Gate on `isSymlink`
+   * before the kind split: a link to a folder is a `directory` row and a broken
+   * link is a `symlink` row, and those are exactly the ones F3/F4 cannot reach.
+   * The row needs the listing it stands in, so the modes whose rows came from
+   * somewhere else are refused exactly as rename refuses them.
+   */
+  function beginRelink(): void {
+    if (state.quickCd) return
+    if (state.commit !== null) {
+      state.error = 'Leave the commit list to edit a link'
+      return
+    }
+    if (state.find !== null) {
+      state.error = 'Leave the find results to edit a link in place'
+      return
+    }
+    if (refuseInArchive()) return
+    const entry = current()
+    if (!entry || entry.isParent) return
+    if (!entry.isSymlink) {
+      state.error = `EINVAL: "${entry.name}" is not a symbolic link`
+      return
+    }
+    if (entry.symlinkTarget === null) {
+      state.error = 'EACCES: The link target could not be read'
+      return
+    }
+    if (state.searchActive) closeSearch()
+    state.relinking = entry.path
+  }
+
+  function cancelRelink(): void {
+    state.relinking = null
+  }
+
+  /**
+   * Commit the edited link target. The argument is the text the user typed — the
+   * target exactly as it is stored, relative or absolute as they wrote it — not
+   * a path to resolve here: a relative target means the link's own folder, and
+   * main makes the atomic replacement. Nothing is trimmed; a leading space is a
+   * legal part of a target.
+   */
+  async function commitRelink(target: string): Promise<void> {
+    if (refuseInArchive()) {
+      state.relinking = null
+      return
+    }
+    const source = state.relinking
+    state.relinking = null
+    if (!source) return
+
+    if (target === '') {
+      state.error = 'EINVAL: A symbolic link needs a target'
+      return
+    }
+
+    const entry = state.allRows.find((row) => row.path === source)
+    if (entry && entry.symlinkTarget === target) {
+      state.error = null
+      return
+    }
+
+    const result = await api.fs.relink(source, target)
+    if (!result.ok) {
+      state.error = `${result.error.code}: ${result.error.message}`
+      return
+    }
+
+    state.error = null
+    // The entry is the link itself, so its path does not move; the re-list is
+    // what makes the `→ target` span — and its red for a broken one — tell the
+    // truth, and the self-change keeps it from flashing as if someone else wrote.
+    beginSelfChange()
+    try {
+      await refresh(source)
+    } finally {
+      endSelfChange()
+    }
   }
 
   /**
@@ -1705,6 +1796,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     state.searchQuery = ''
     state.selected.clear()
     state.renaming = null
+    state.relinking = null
     sizeRun += 1
     state.dirSizes.clear()
     state.sizing.clear()
@@ -2292,6 +2384,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     state.searchQuery = ''
     state.selected.clear()
     state.renaming = null
+    state.relinking = null
     state.scrollAlign = 'nearest'
     state.animateScroll = false
     state.error = null
@@ -2468,6 +2561,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     state.searchQuery = ''
     state.selected = new Set(entries.map((entry) => entry.path))
     state.renaming = null
+    state.relinking = null
     state.scrollAlign = 'nearest'
     state.animateScroll = false
     state.error = null
@@ -3349,6 +3443,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     beginRename,
     cancelRename,
     commitRename,
+    beginRelink,
+    cancelRelink,
+    commitRelink,
     beginSelfChange,
     endSelfChange
   }

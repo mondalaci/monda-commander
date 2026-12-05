@@ -1182,6 +1182,36 @@ is what `~/.steampath` is. Only the target takes the color; the name goes on
 reading as the name, and the span is its own under the cursor and on a marked row
 too (`symlinkTargetClass` in `FilePanel.vue`).
 
+### A symlink is retargeted, never written through
+
+`Shift+F4` puts an input on the row's `→ target` span, seeded with the raw
+`readlink` text, and Enter replaces the link. It is offered for anything with
+`isSymlink` rather than for a `file` row: a link to a folder is a `directory` row
+and a dangling link is a `symlink` row, and those are exactly the rows F3/F4
+cannot reach. F4 keeps its usual meaning — edit the file behind the link — because
+a link to a config file is normally edited *through* it; the menu says so, naming
+its View/Edit items "View target"/"Edit target" on such a row, and puts "Edit
+link…" beside them. The row menu cannot shadow the chord: Shift+F4 is claimed by
+the pane before its item list is read, because Shift is otherwise allowed to be
+ignored there (`Shift+F5` is still the copy) and the loose rule would let the
+plain F4 edit answer first. Over a row that is not a link the gesture is still the
+link one, and says so in the pane's notice rather than editing the file.
+
+The text is the link, not a path resolved at the gesture: a relative target means
+the link's own folder, and a dangling one may be intended, so nothing is trimmed,
+made absolute or checked for existence. The listing's own red `→ target` is what
+says whether the new value resolves.
+
+The write must not go through `fs:write`: a write follows the link and would edit
+the target file, which is the one destructive mistake this gesture exists to avoid.
+`fs:relink` makes a temporary symlink in the link's own directory and renames it
+over the link, which is the atomic replacement — a failure before the rename leaves
+the old link in place, and there is never a moment with no link at all. Clearing
+the old path with `unlink` first would give up both. Ownership and times become the
+process's, exactly as `ln -sfn` takes them. The entry does not move, so the pane
+re-lists itself in place (a self-change, so the row does not flash) and the re-read
+`symlinkTarget` is what the span shows.
+
 ### A file the user can run is run on Enter, in the shell the panes already have
 
 `shouldExecute` (`lib/executable.ts`) is the green rule less a `.desktop` — that

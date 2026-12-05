@@ -96,6 +96,15 @@ by default and `Alt+Z` turns that off (the header's **Wrap** button is the same
 gesture by pointer); the choice is the app's for the session, so a file opened
 after switching it off opens unwrapped too,
 
+`Shift+F4` edits a symlink itself: the `→ target` beside the row becomes an input
+holding the link's raw text, so a relative target stays relative to the link's own
+folder and a dangling one may be written on purpose. Enter replaces the link
+(atomically, so a failure leaves the old one) and Escape cancels. It is offered
+for every symlink row — a link to a folder and a broken one included — and F4 on
+such a row still edits the file the link points at; on a row that is not a link
+the pane says so in its notice rather than editing anything. Inside an archive the
+gesture is absent, since the entries are read-only,
+
 `Insert` marks the current entry and moves down, `*` marks every file in the pane
 — or unmarks them when they are all marked, so one key answers both, and only
 files either way: a folder is marked by hand when it is wanted, since a key that

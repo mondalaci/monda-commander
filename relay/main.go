@@ -20,7 +20,7 @@ import (
 // operation to the protocol is what bumps it — and so is a change in what an
 // existing request takes or what its answer means, since a stale daemon answering
 // the old way would be taken as current.
-const relayVersion = 30
+const relayVersion = 31
 
 type HelloInfo struct {
 	Version      int    `json:"version"`
@@ -274,6 +274,10 @@ func handle(conn *Conn, req Request, id uint32) {
 	case "fs:readlink":
 		link, err := readlinkPath(req.Path)
 		respond(link, err)
+
+	case "fs:relink":
+		resolved, err := relinkPath(req.Path, req.Target)
+		respond(resolved, err)
 
 	case "fs:removePath":
 		resolved, err := removePath(req.Path)
