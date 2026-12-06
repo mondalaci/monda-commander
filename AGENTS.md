@@ -77,9 +77,12 @@ src/main/pdf.ts          poppler-backed PDF pages: page count and every page's
 src/main/ipc/watch.ts    IPC: fs:watch, fs:unwatch; pushes fs:changed
 src/main/ipc/git.ts      IPC: git:status, git:file-base, git:watch, git:unwatch,
                          git:commit, git:push, git:restore; pushes git:changed (one
-                         watcher per work tree). The writes are local-only (ENOTSUP
+                         watcher per work tree) and git:progress (the phase a commit
+                         or push is in, with a push's own object percentage read from
+                         its --progress stderr). The writes are local-only (ENOTSUP
                          from the relay); commit stages the paths it is handed
-                         (add -A -- <paths>) and pushes with GIT_TERMINAL_PROMPT=0;
+                         (add -A -- <paths>, leaving a deletion already in the
+                         index to the commit) and pushes with GIT_TERMINAL_PROMPT=0;
                          restore reads the status once and puts deleted paths back
                          from the index or HEAD
 src/main/gitStatus.ts    the `status --porcelain=v2` reader (pure: no Electron)

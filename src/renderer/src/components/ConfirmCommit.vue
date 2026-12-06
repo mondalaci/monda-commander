@@ -1,5 +1,7 @@
 <script setup lang="ts">
-import { computed, nextTick, onMounted, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import type { GitWriteProgress } from '@shared/types'
+import { formatDuration } from '@renderer/lib/format'
 
 const props = defineProps<{
   /** The work tree's root, shown so the scope is never in doubt. */
@@ -26,6 +28,11 @@ const props = defineProps<{
   conflicted: number
   /** A commit or push is in flight; every control is held. */
   running: boolean
+  /**
+   * What that write is doing: the phase it is in, the paths it has staged and the
+   * percentage a push reports. Null before it starts and after it ends.
+   */
+  progress: GitWriteProgress | null
   /** Why the last attempt failed, shown in place rather than as a pane notice. */
   error: string | null
 }>()
@@ -55,6 +62,76 @@ const canCommit = computed(
 )
 
 const actionLabel = computed(() => (push.value ? 'Commit & push' : 'Commit'))
+
+/**
+ * What the write is doing, said in the footer beside its clock. The line below
+ * carries the bar; this carries the word, the count and the percentage.
+ */
+const phaseText = computed(() => {
+  const progress = props.progress
+  if (progress?.phase === 'pushing') {
+    return progress.fraction === null
+      ? 'Pushing'
+      : `Pushing ${Math.round(progress.fraction * 100)}%`
+  }
+  if (progress?.phase === 'staging' && progress.done > 0 && progress.total > 0) {
+    return `Staging ${progress.done.toLocaleString()} of ${progress.total.toLocaleString()}`
+  }
+  return progress?.phase === 'committing' ? 'Committing' : 'Staging'
+})
+
+/**
+ * The line is determinate only where there is a number behind it. Staging counts
+ * the paths whose batch has landed — a `done` of zero is the first batch still in
+ * flight, and a line at nothing would look stuck — a push counts the objects git
+ * reports writing, and the commit itself has nothing to divide by: its hooks may
+ * run for as long as they like.
+ */
+const barFraction = computed<number | null>(() => {
+  const progress = props.progress
+  if (!progress) return null
+  if (progress.phase === 'staging') {
+    return progress.done > 0 && progress.total > 0
+      ? Math.min(1, progress.done / progress.total)
+      : null
+  }
+  if (progress.phase === 'pushing') return progress.fraction
+  return null
+})
+
+/**
+ * The dialog's own clock while the write runs: a commit's hooks can sit silent
+ * for a minute, and a second ticking is what says the dialog is not stuck.
+ */
+const startedAt = ref(0)
+const now = ref(Date.now())
+let ticker: number | null = null
+
+const elapsed = computed(() =>
+  formatDuration(Math.max(0, (now.value - startedAt.value) / 1000))
+)
+
+function stopTicker(): void {
+  if (ticker !== null) {
+    window.clearInterval(ticker)
+    ticker = null
+  }
+}
+
+watch(
+  () => props.running,
+  (running) => {
+    if (!running) {
+      stopTicker()
+      return
+    }
+    startedAt.value = Date.now()
+    now.value = Date.now()
+    if (ticker === null) ticker = window.setInterval(() => (now.value = Date.now()), 500)
+  }
+)
+
+onBeforeUnmount(stopTicker)
 
 onMounted(() => {
   push.value = canPush.value
@@ -241,8 +318,11 @@ function onKey(event: KeyboardEvent): void {
       </div>
 
       <div class="flex items-center justify-end gap-2 border-t border-border-subtle px-4 py-3">
-        <span v-if="running" class="mr-auto text-ui-sm text-fg-dim">
-          {{ push ? 'Committing and pushing…' : 'Committing…' }}
+        <span
+          v-if="running"
+          class="mr-auto min-w-0 truncate text-ui-sm text-fg-dim"
+        >
+          {{ phaseText }} <span class="tabular-nums">· {{ elapsed }}</span>
         </span>
         <button
           ref="cancelButton"
@@ -262,6 +342,24 @@ function onKey(event: KeyboardEvent): void {
         >
           {{ actionLabel }}
         </button>
+      </div>
+
+      <!-- The write's own progress, as the card's bottom edge: a hairline that
+           fills where there is a number and sweeps where there is not. -->
+      <div
+        v-if="running"
+        class="relative h-0.5 w-full shrink-0 overflow-hidden bg-accent-strong/15"
+        aria-hidden="true"
+      >
+        <div
+          v-if="barFraction === null"
+          class="transfer-bar-running absolute inset-y-0 left-0 w-1/3 bg-accent-strong"
+        ></div>
+        <div
+          v-else
+          class="absolute inset-y-0 left-0 w-full origin-left bg-accent-strong transition-transform duration-200 ease-out"
+          :style="{ transform: `scaleX(${barFraction})` }"
+        ></div>
       </div>
     </div>
   </div>

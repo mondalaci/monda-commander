@@ -9,9 +9,11 @@ import type {
   GitChangeEvent,
   GitCommitResult,
   GitFileBase,
+  GitFileStatus,
   GitPushResult,
   GitRestoreResult,
   GitStatus,
+  GitWriteProgress,
   Result
 } from '@shared/types'
 import { isUnmerged } from '@shared/git'
@@ -129,6 +131,48 @@ async function gitWith(args: string[], timeoutMs: number): Promise<string> {
   })
   return stdout
 }
+
+/**
+ * The same call, with what git says while it runs. `git push --progress` writes
+ * its transfer percentages to stderr as objects go out — the only quantitative
+ * progress a push can offer, since the objects are counted as the remote
+ * negotiates them — so stderr is watched rather than only collected at the end.
+ * The error keeps the whole stderr either way, so `toGitError` reads a failure
+ * exactly as it did before.
+ */
+function gitWatchingStderr(
+  args: string[],
+  timeoutMs: number,
+  onStderr: (text: string) => void
+): Promise<string> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(
+      GIT,
+      args,
+      {
+        env: GIT_ENV,
+        timeout: timeoutMs,
+        maxBuffer: MAX_BUFFER,
+        windowsHide: true,
+        encoding: 'utf8'
+      },
+      (error, stdout, stderr) => {
+        if (error) {
+          // `execFile` sets these itself; assigning them keeps `toGitError`'s
+          // one reader honest whatever shape the error arrived in.
+          ;(error as { stderr?: string }).stderr = stderr
+          reject(error)
+          return
+        }
+        resolve(stdout)
+      }
+    )
+    child.stderr?.on('data', (chunk: string | Buffer) => onStderr(chunk.toString()))
+  })
+}
+
+/** One step of the commit gesture, as main reports it to the dialog that asked. */
+type ProgressReporter = (progress: Omit<GitWriteProgress, 'root'>) => void
 
 /**
  * Whether a `git` binary can be run at all, asked once and remembered. A machine
@@ -509,11 +553,35 @@ function noteRepoWritten(root: string): void {
 const ADD_BATCH = 1000
 
 /**
+ * The paths whose deletion is already in the index and gone from the work tree.
+ * `git add -A` cannot be pointed at one — it matches no index entry and no file,
+ * so git refuses the whole batch with `pathspec ... did not match any files` —
+ * and nothing needs staging for it either: the commit takes the deletion from the
+ * index. A path's last status record wins, as it does in the pane's own view, so
+ * a deleted file that has since been written again is not one of these (its
+ * untracked record is what the row shows). The paths are git's own,
+ * forward-slashed and relative, which is how a spec is looked up.
+ */
+function stagedDeletedPaths(status: GitStatus): Set<string> {
+  const latest = new Map<string, GitFileStatus>()
+  for (const file of status.files) latest.set(file.path, file)
+
+  const paths = new Set<string>()
+  for (const [path, file] of latest) {
+    if (file.index === 'D' && file.worktree === '.') paths.add(path)
+  }
+  return paths
+}
+
+/**
  * Stage the entries the user picked and commit them, in one gesture. The commit
  * list on the pane is what picks them: every path handed here was a changed
  * entry the user left marked, so `add -A` is run against exactly those paths
  * rather than the whole tree. `-A` is what lets a selected deletion and a
  * selected new folder be staged by the same call as an ordinary modification.
+ * A path whose deletion is already staged is left out of the add — `git add`
+ * refuses a pathspec that matches no index entry and no file — and the commit
+ * takes that deletion from the index, which is where it already is.
  *
  * The paths are turned into work-tree-relative ones because that is what git
  * prints and what its pathspec is written in on every platform; a path outside
@@ -529,7 +597,8 @@ const ADD_BATCH = 1000
 async function commitPaths(
   root: string,
   message: string,
-  paths: string[]
+  paths: string[],
+  report: ProgressReporter
 ): Promise<Result<GitCommitResult>> {
   if (!(await gitAvailable())) return notARepo<GitCommitResult>()
 
@@ -552,12 +621,37 @@ async function commitPaths(
   }
 
   try {
-    for (let at = 0; at < specs.length; at += ADD_BATCH) {
-      await gitWith(
-        ['-C', root, 'add', '-A', '--', ...specs.slice(at, at + ADD_BATCH)],
-        COMMIT_TIMEOUT_MS
-      )
+    // A deletion that is already staged has nothing left for `git add` to take —
+    // naming it would fail the whole batch with `pathspec ... did not match any
+    // files` — so it is left to the commit, which takes it from the index. The
+    // status is the git answer to "is it still in the index", so nothing here has
+    // to guess from the filesystem.
+    const staged = await statusFor(root)
+    const alreadyStaged = staged.ok ? stagedDeletedPaths(staged.data) : new Set<string>()
+    const toAdd = specs.filter((spec) => !alreadyStaged.has(spec.split(sep).join('/')))
+
+    // A staged path is the one count this gesture can honestly report: the add
+    // batches are known, and the commit after them has nothing to divide by. A
+    // deletion already in the index counts as done — it needs no add. A `done` of
+    // zero says the first batch is still in flight, so the dialog shows motion
+    // rather than a determinate line that has not moved.
+    const doneBefore = specs.length - toAdd.length
+    if (toAdd.length > 0) {
+      report({ phase: 'staging', done: doneBefore, total: specs.length, fraction: null })
+      for (let at = 0; at < toAdd.length; at += ADD_BATCH) {
+        await gitWith(
+          ['-C', root, 'add', '-A', '--', ...toAdd.slice(at, at + ADD_BATCH)],
+          COMMIT_TIMEOUT_MS
+        )
+        report({
+          phase: 'staging',
+          done: doneBefore + Math.min(at + ADD_BATCH, toAdd.length),
+          total: specs.length,
+          fraction: null
+        })
+      }
     }
+    report({ phase: 'committing', done: specs.length, total: specs.length, fraction: null })
     await gitWith(['-C', root, 'commit', '-m', message], COMMIT_TIMEOUT_MS)
     const oid = (await gitWith(['-C', root, 'rev-parse', 'HEAD'], TIMEOUT_MS)).trim()
     noteRepoWritten(root)
@@ -670,18 +764,40 @@ async function restorePaths(root: string, paths: string[]): Promise<Result<GitRe
  * guess at them. `GIT_TERMINAL_PROMPT=0` means a credential that is not already
  * cached fails fast instead of hanging on a prompt nobody can answer.
  */
-async function pushBranch(root: string): Promise<Result<GitPushResult>> {
+async function pushBranch(root: string, report: ProgressReporter): Promise<Result<GitPushResult>> {
   if (!(await gitAvailable())) return notARepo<GitPushResult>()
 
   try {
     const branch = (
       await gitWith(['-C', root, 'rev-parse', '--abbrev-ref', 'HEAD'], TIMEOUT_MS)
     ).trim()
-    await gitWith(['-C', root, 'push'], PUSH_TIMEOUT_MS)
+    report({ phase: 'pushing', done: 0, total: 0, fraction: null })
+    // git rewrites one stderr line with `\r` as objects go out, so the last
+    // "Writing objects: N%" in what has been said is the one in flight. Until it
+    // says anything the push has no number, and the dialog shows motion.
+    let said = ''
+    let fraction: number | null = null
+    await gitWatchingStderr(['-C', root, 'push', '--progress'], PUSH_TIMEOUT_MS, (chunk) => {
+      said += chunk
+      const matches = [...said.matchAll(/Writing objects:\s*(\d+)%/g)]
+      const last = matches[matches.length - 1]
+      if (!last) return
+      const percent = Number(last[1])
+      if (!Number.isFinite(percent) || percent < 0) return
+      const next = Math.min(1, percent / 100)
+      if (fraction !== null && next <= fraction) return
+      fraction = next
+      report({ phase: 'pushing', done: 0, total: 0, fraction })
+    })
     noteRepoWritten(root)
     return { ok: true, data: { branch } }
   } catch (error) {
-    return { ok: false, error: toGitError(error) }
+    // A push that failed part-way through still has its progress updates on
+    // stderr, written as carriage-return lines. The diagnosis is what the user
+    // needs, so those are dropped before git's words reach the dialog.
+    const failure = error as { stderr?: string }
+    if (typeof failure.stderr === 'string') failure.stderr = failure.stderr.replace(/[^\n]*\r/g, '')
+    return { ok: false, error: toGitError(failure) }
   }
 }
 
@@ -726,7 +842,7 @@ export function registerGitHandlers(): void {
   ipcMain.handle(
     'git:commit',
     (
-      _event,
+      event,
       root: string,
       message: string,
       paths: string[]
@@ -748,15 +864,23 @@ export function registerGitHandlers(): void {
           error: { code: 'EINVAL', message: 'Select at least one changed entry to commit' }
         })
       }
-      return commitPaths(root, text, paths)
+      return commitPaths(root, text, paths, (progress) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('git:progress', { root, ...progress })
+        }
+      })
     }
   )
 
   ipcMain.handle(
     'git:push',
-    (_event, root: string): Promise<Result<GitPushResult>> => {
+    (event, root: string): Promise<Result<GitPushResult>> => {
       if (typeof root !== 'string' || root.length === 0) return Promise.resolve(notARepo<GitPushResult>())
-      return pushBranch(root)
+      return pushBranch(root, (progress) => {
+        if (!event.sender.isDestroyed()) {
+          event.sender.send('git:progress', { root, ...progress })
+        }
+      })
     }
   )
 

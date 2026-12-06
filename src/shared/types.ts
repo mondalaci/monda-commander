@@ -286,6 +286,32 @@ export interface GitPushResult {
 }
 
 /**
+ * A step of the commit gesture a write can be in: staging the marked paths
+ * through `git add`, making the commit itself (whose hooks may run for as long
+ * as they like), or pushing it. A commit has no count to divide by, so these are
+ * named phases rather than one fraction.
+ */
+export type GitWritePhase = 'staging' | 'committing' | 'pushing'
+
+/**
+ * Progress of a commit or push in flight, pushed to the dialog that started it.
+ * While staging, `done` and `total` count the paths handed to `git add` and a
+ * batch has just landed — `done` of zero means the batch in flight has not
+ * reported yet, so the dialog shows motion rather than a bar sitting at nothing.
+ * A push carries the transfer percentage git printed for it in `fraction`, when
+ * it printed one; the phases around it have no count at all.
+ */
+export interface GitWriteProgress {
+  /** The work tree, so a dialog only takes news about its own repository. */
+  root: string
+  phase: GitWritePhase
+  done: number
+  total: number
+  /** A push's own transfer completion, 0–1; null where git reports none. */
+  fraction: number | null
+}
+
+/**
  * What a restore wrote back. `restored` is the absolute paths the pane asked
  * for — a deleted file, or the folder whose contents it restores.
  */

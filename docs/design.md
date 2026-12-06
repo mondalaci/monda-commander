@@ -2073,7 +2073,12 @@ message of what is still marked. That dialog lists nothing: the entries are on t
 pane behind it, where they were marked, and the form says only how many paths it
 will take. Confirming stages exactly those paths (`git add -A -- <paths>`, so a
 selected deletion and a selected new folder go the same way as a modification) and
-commits the index. The marks are a staging set only *while the list is up*, which is
+commits the index. A deletion that is *already* staged is left out of the add: the
+path matches no index entry and no file, so git would refuse the whole batch with
+`pathspec ... did not match any files` — the case a retried commit hits after an
+earlier attempt staged the deletion and then failed in its hooks. The commit still
+takes that deletion from the index, which is where it already is. The marks are a
+staging set only *while the list is up*, which is
 what keeps the old objection to reusing them intact: on a listing a mark still means
 "this is what F5/F6/F8 acts on", and in the commit list the file operations are
 refused rather than given that second meaning — the row menu offers Commit, Mark and
@@ -2115,6 +2120,23 @@ Both writes tell the panes the same way a directory write does (`noteRepoWritten
 drop the cached status, notify every watcher), so the chip's count and drift and the
 rows' dots refresh without the renderer doing anything — though the `.git` watcher
 would usually have caught it anyway.
+
+The dialog is not a still form while it writes. Main reports the gesture's phase as
+it runs (`git:progress`), and the footer says what it is doing — `Staging 312 of
+1,200 · 0:12`, `Committing · 0:19`, `Pushing 45% · 0:23` — while a 2px line along
+the card's bottom edge carries the bar. The line fills only where there is a
+number behind it. Staging counts the paths whose `git add` batch has landed; a
+`done` of zero is the first batch still in flight, and the line sweeps rather than
+sitting at nothing, so a selection of fewer than a batch is never a contradiction
+on screen. The commit itself has nothing to divide by — its hooks may run for as
+long as the user's own scripts like — so the line sweeps. A push is the one phase
+git will quantify for itself: `git push --progress` writes the percentages to
+stderr as the remote takes the objects, main reads that stream and reports the last
+`Writing objects: N%` as the line's fill, and the phases before it (enumerating,
+counting, compressing) stay motion. The clock beside the phase counts the seconds,
+so a silent hook still reads as working rather than as a hang. The events go only
+to the window whose dialog asked, and only the local machine writes repository
+history, so a remote target never emits one.
 
 ## The preview footer
 

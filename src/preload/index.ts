@@ -23,6 +23,7 @@ import type {
   GitPushResult,
   GitRestoreResult,
   GitStatus,
+  GitWriteProgress,
   HideOutcome,
   ImagePreview,
   ModelData,
@@ -253,6 +254,11 @@ const api: McApi = {
       const listener = (_event: IpcRendererEvent, payload: GitChangeEvent) => handler(payload)
       ipcRenderer.on('git:changed', listener)
       return () => ipcRenderer.off('git:changed', listener)
+    },
+    onProgress: (handler: (event: GitWriteProgress) => void) => {
+      const listener = (_event: IpcRendererEvent, payload: GitWriteProgress) => handler(payload)
+      ipcRenderer.on('git:progress', listener)
+      return () => ipcRenderer.off('git:progress', listener)
     }
   },
   targets: {

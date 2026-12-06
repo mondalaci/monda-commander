@@ -408,7 +408,10 @@ function remoteGit(target: Target): McGitApi {
         if (event.targetId !== id || event.type !== 'git:changed') return
         if (typeof event.path === 'string') handler({ root: event.path })
       })
-    }
+    },
+    // Nothing on a host writes repository history through the app, so nothing
+    // reports progress for it.
+    onProgress: () => () => {}
   }
 }
 

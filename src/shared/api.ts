@@ -23,6 +23,7 @@ import type {
   GitPushResult,
   GitRestoreResult,
   GitStatus,
+  GitWriteProgress,
   HideOutcome,
   ImagePreview,
   MeasureProgress,
@@ -515,6 +516,14 @@ export interface McGitApi {
   watch(root: string): Promise<void>
   unwatch(root: string): Promise<void>
   onChanged(handler: (event: GitChangeEvent) => void): () => void
+  /**
+   * The progress of a commit or push this window asked for: which step the
+   * gesture is in and what it has staged, so the commit dialog can show a bar
+   * rather than a still form. Only the local machine writes repository history,
+   * so a remote target never emits one; the dialog only takes the events that
+   * name its own work tree.
+   */
+  onProgress(handler: (event: GitWriteProgress) => void): () => void
 }
 
 /**

@@ -79,6 +79,7 @@ import type {
   FileContent,
   FindOptions,
   FsError,
+  GitWriteProgress,
   PaneEditor,
   PanelSide
 } from '@shared/types'
@@ -2587,6 +2588,8 @@ const commitJob = ref<{
 /** A commit or push in flight, and why the last one failed. */
 const commitRunning = ref(false)
 const commitError = ref<string | null>(null)
+/** What that write is doing, as main reports it; null when nothing is running. */
+const commitProgress = ref<GitWriteProgress | null>(null)
 
 /**
  * Ctrl+G — and the pane title bar's git chip — is the commit gesture, in two
@@ -2667,41 +2670,58 @@ async function confirmCommit(message: string, push: boolean): Promise<void> {
 
   commitRunning.value = true
   commitError.value = null
-
-  const committed = await job.api.commit(
-    job.root,
-    message,
-    job.entries.map((entry) => entry.path)
-  )
-  if (!committed.ok) {
-    commitError.value = `${committed.error.code}: ${committed.error.message}`
-    commitRunning.value = false
-    return
+  // The dialog shows the gesture's progress. The first phase is known before the
+  // add's first round trip lands, so the bar is up at once rather than after it.
+  commitProgress.value = {
+    root: job.root,
+    phase: 'staging',
+    done: 0,
+    total: job.entries.length,
+    fraction: null
   }
+  const stopProgress = job.api.onProgress((event) => {
+    if (event.root === job.root) commitProgress.value = event
+  })
 
-  // The commit landed, so the list of changed entries it was built from is spent:
-  // the pane goes back to its listing, where the git dots refresh from the
-  // watcher's own read. A partial commit leaves the rest there to ask for again.
-  job.pane.leaveCommit()
-  // The listing's marks were the commit's scope — `beginCommit` narrowed the list
-  // to them — and a commit spends what it took: the rows come back unmarked, so a
-  // gold band cannot linger over an entry whose question has just been answered.
-  job.pane.clearSelection()
-
-  if (push) {
-    const pushed = await job.api.push(job.root)
-    if (!pushed.ok) {
+  try {
+    const committed = await job.api.commit(
+      job.root,
+      message,
+      job.entries.map((entry) => entry.path)
+    )
+    if (!committed.ok) {
+      commitError.value = `${committed.error.code}: ${committed.error.message}`
       commitRunning.value = false
-      commitJob.value = null
-      job.pane.state.error = `Committed, but the push failed — ${pushed.error.message}`
-      focusPanes()
       return
     }
-  }
 
-  commitRunning.value = false
-  commitJob.value = null
-  focusPanes()
+    // The commit landed, so the list of changed entries it was built from is spent:
+    // the pane goes back to its listing, where the git dots refresh from the
+    // watcher's own read. A partial commit leaves the rest there to ask for again.
+    job.pane.leaveCommit()
+    // The listing's marks were the commit's scope — `beginCommit` narrowed the list
+    // to them — and a commit spends what it took: the rows come back unmarked, so a
+    // gold band cannot linger over an entry whose question has just been answered.
+    job.pane.clearSelection()
+
+    if (push) {
+      const pushed = await job.api.push(job.root)
+      if (!pushed.ok) {
+        commitRunning.value = false
+        commitJob.value = null
+        job.pane.state.error = `Committed, but the push failed — ${pushed.error.message}`
+        focusPanes()
+        return
+      }
+    }
+
+    commitRunning.value = false
+    commitJob.value = null
+    focusPanes()
+  } finally {
+    stopProgress()
+    commitProgress.value = null
+  }
 }
 
 watch(
@@ -5261,6 +5281,7 @@ onBeforeUnmount(() => {
       :default-message="commitJob.defaultMessage"
       :conflicted="commitJob.conflicted"
       :running="commitRunning"
+      :progress="commitProgress"
       :error="commitError"
       @confirm="confirmCommit"
       @cancel="cancelCommit"
