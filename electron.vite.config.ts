@@ -43,7 +43,10 @@ export default defineConfig({
     plugins: [vue(), tailwindcss()],
     build: {
       rollupOptions: {
-        input: { index: resolve(root, 'src/renderer/index.html') }
+        input: {
+          index: resolve(root, 'src/renderer/index.html'),
+          picker: resolve(root, 'src/renderer/picker.html')
+        }
       }
     }
   }

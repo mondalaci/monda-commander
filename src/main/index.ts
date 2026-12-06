@@ -1,6 +1,6 @@
-import { existsSync } from 'node:fs'
 import { join } from 'node:path'
 import { app, BrowserWindow } from 'electron'
+import { APP_BACKGROUND, APP_ICON, resolvePreload } from './appPaths'
 import { registerFsHandlers } from './ipc/fs'
 import { registerRemoteHandlers } from './ipc/remote'
 import { targetRegistry } from './relay/registry'
@@ -10,7 +10,11 @@ import { registerQuickCdHandlers } from './ipc/quickCd'
 import { killAllSessions, registerPtyHandlers } from './ipc/pty'
 import { closeAllWatchers, registerWatchHandlers } from './ipc/watch'
 import { registerWindowHandlers } from './ipc/window'
+import { registerPortalHandlers } from './ipc/portal'
 import { restoreWindowState, trackWindowState } from './windowState'
+import { cancelAllPickers } from './portal/picker'
+import { startPortalBackend, stopPortalBackend } from './portal/backend'
+import { installPortalIntegration, uninstallPortalIntegration } from './portal/install'
 import {
   killAllPdfRenders,
   registerPdfHandlers
@@ -39,15 +43,27 @@ import { clearPreviewCopies, registerRemotePreviewHandlers } from './remotePrevi
 // safer trade — a preview must not be able to take the window down with it.
 app.commandLine.appendSwitch('disable-accelerated-video-decode')
 
-const APP_BACKGROUND = '#1e1e1e'
-const APP_ICON = join(import.meta.dirname, '..', '..', 'resources', 'icon.png')
+/**
+ * A launch the portal's D-Bus activation made (`Exec=… --portal`): serve the file
+ * dialog and nothing else. An application asking for a file must not be answered
+ * by a whole file manager opening behind its dialog — and when activation is what
+ * started this process, there is no file manager up to open. Such a launch owns
+ * no workspace window and quits when its dialog is done.
+ */
+const portalOnly = process.argv.includes('--portal')
 
-function resolvePreload(): string {
-  const candidates = ['index.mjs', 'index.js'].map((file) =>
-    join(import.meta.dirname, '..', 'preload', file)
-  )
-  return candidates.find((candidate) => existsSync(candidate)) ?? candidates[1]!
-}
+/**
+ * How long a portal-only launch waits for the request that activated it before
+ * giving up. Activation and the call arrive together; a request cancelled in
+ * between must not leave an invisible app on the bus for ever.
+ */
+const PORTAL_IDLE_MS = 30_000
+
+/**
+ * The workspace window. Picker windows are not it: a second launch must raise
+ * the browser, not a dialog that happened to be open.
+ */
+let mainWindow: BrowserWindow | null = null
 
 function createWindow(): BrowserWindow {
   const restored = restoreWindowState()
@@ -77,6 +93,11 @@ function createWindow(): BrowserWindow {
   if (restored.maximized) window.maximize()
 
   trackWindowState(window)
+
+  mainWindow = window
+  window.on('closed', () => {
+    if (mainWindow === window) mainWindow = null
+  })
 
   window.once('ready-to-show', () => window.show())
 
@@ -109,6 +130,7 @@ registerGitHandlers()
 registerPtyHandlers()
 registerWatchHandlers()
 registerWindowHandlers()
+registerPortalHandlers()
 registerRemoteHandlers()
 registerRemotePreviewHandlers()
 registerPdfHandlers()
@@ -117,15 +139,48 @@ registerModelHandlers()
 registerThumbnailHandlers()
 registerDocImageHandlers()
 
-const gotLock = app.requestSingleInstanceLock()
+/**
+ * Installing or removing the portal integration is a small file operation, not a
+ * run of the app: it must work while Commander is running, so it takes no
+ * single-instance lock and opens no window.
+ */
+const integrationMode = process.argv.includes('--install-portal')
+  ? 'install'
+  : process.argv.includes('--uninstall-portal')
+    ? 'uninstall'
+    : null
+
+const gotLock = integrationMode === null ? app.requestSingleInstanceLock() : true
 if (!gotLock) {
   app.quit()
+} else if (integrationMode !== null) {
+  void app.whenReady().then(() => {
+    const result =
+      integrationMode === 'install' ? installPortalIntegration() : uninstallPortalIntegration()
+    for (const path of result.written) console.log(`wrote   ${path}`)
+    for (const path of result.removed) console.log(`removed ${path}`)
+    for (const command of result.manual) console.log(`run     ${command}`)
+    console.log(result.note)
+    app.quit()
+  })
 } else {
-  app.on('second-instance', () => {
-    const [existing] = BrowserWindow.getAllWindows()
-    if (!existing) return
-    if (existing.isMinimized()) existing.restore()
-    existing.focus()
+  app.on('second-instance', (_event, argv) => {
+    // Another launch is not necessarily a second Commander: the portal starts a
+    // `--portal` process when it finds the backend's name unowned, and a running
+    // app should take the name rather than let an activation fail.
+    void startPortalBackend()
+
+    // A portal-only launch has no workspace window, but it can still be asked for
+    // one: opening Commander while an activated process is serving a dialog must
+    // bring the browser up, not silently exit. A second `--portal` launch has
+    // nothing to raise.
+    if (portalOnly && argv.includes('--portal')) return
+    if (mainWindow === null) {
+      createWindow()
+      return
+    }
+    if (mainWindow.isMinimized()) mainWindow.restore()
+    mainWindow.focus()
   })
 
   void app.whenReady().then(() => {
@@ -135,10 +190,20 @@ if (!gotLock) {
     clearPreviewCopies()
     registerMediaProtocol()
     void targetRegistry.init()
-    createWindow()
+    if (!portalOnly) createWindow()
+    void startPortalBackend()
+
+    if (portalOnly) {
+      // Activation and the request that caused it arrive together. If the
+      // request was cancelled in that gap there is nothing to show and nothing
+      // to wait for.
+      setTimeout(() => {
+        if (BrowserWindow.getAllWindows().length === 0) app.quit()
+      }, PORTAL_IDLE_MS)
+    }
 
     app.on('activate', () => {
-      if (BrowserWindow.getAllWindows().length === 0) createWindow()
+      if (mainWindow === null && !portalOnly) createWindow()
     })
   })
 
@@ -147,6 +212,10 @@ if (!gotLock) {
   })
 
   app.on('before-quit', () => {
+    // A dialog whose app is going away is cancelled, not left hanging: the
+    // asking application gets its answer instead of a dead request.
+    cancelAllPickers()
+    stopPortalBackend()
     killAllSessions()
     closeAllWatchers()
     closeAllGitWatchers()

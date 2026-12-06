@@ -107,6 +107,19 @@ src/main/remotePreview.ts  the bytes a local reader needs from a host: a cached
 src/main/ipc/remote.ts   IPC: targets:list/add/remove, remote:request/retry and
                          remote:open-copy; broadcasts the relays' events
 src/main/ipc/window.ts   IPC: window:minimize/toggle-maximize/close/is-maximized
+src/main/portal/backend.ts  the file chooser the portal calls: the impl interface
+                         on the session bus, one held-open call per dialog,
+                         cancelled through the Request object at the handle
+src/main/portal/protocol.ts  the portal's options in and its results out (pure:
+                         the vardict unwrapped, paths as NUL-terminated bytes,
+                         filters as the listing's own globs)
+src/main/portal/picker.ts  the dialog window: one per request, placed over the app
+                         that asked (its x11 XID, through xwininfo), its answer
+                         and cancellation, and the close from under it
+src/main/portal/install.ts  the `.portal` file, the D-Bus `.service` and the
+                         `portals.conf` line that make this the file chooser —
+                         user-level, written by `--install-portal`
+src/main/ipc/portal.ts   IPC: portal:current, portal:answer, portal:cancel
 src/main/ipc/hide.ts     IPC: hide:get, hide:set
 src/main/hideMode.ts     hide mode persisted in userData/hide-mode.json
 src/main/ipc/quickCd.ts  IPC: quickcd:get, quickcd:set
@@ -125,6 +138,10 @@ src/main/docImage.ts     a picture a document addresses by URL: fetched by main
 src/preload/index.ts     contextBridge -> window.mc (implements McApi)
 src/shared/types.ts      DirEntry/DirListing/Result/ImagePreview/PixelSize/Pty* types
 src/shared/api.ts        McApi interface (the preload contract)
+src/shared/portal.ts     the portal's file dialog as the picker sees it: the
+                         request (mode, title, accept label, multiple/directory,
+                         filters, choices, the suggested folder and name) and the
+                         answer (paths, chosen options, the filter used)
 src/shared/image.ts      extension -> previewable image MIME map
 src/shared/pdf.ts        the one PDF extension the panes render in-app, and its MIME
 src/shared/doc.ts        the documents the app typesets itself: markdown and mermaid
@@ -165,6 +182,13 @@ src/main/compress.ts     the 7z-backed archive writer (pure: no Electron): one
                          read from the rewritten stdout line, and the two-pass
                          tar.gz (tar, then gzip) with a monotonic bar
 src/renderer/src/App.vue global keyboard model, workspace stack, layout, focus
+src/renderer/src/picker/main.ts  the picker window's entry (`picker.html`): mounts
+                                 Picker.vue instead of App.vue, sharing the preload
+                                 and the styles — no workspace, no shell
+src/renderer/src/picker/Picker.vue  the dialog: a drag header, one FilePanel, and
+                                 the accept/cancel footer; Enter answers on a file
+                                 and Escape cancels (keys are its own — see
+                                 docs/keybindings.md)
 src/renderer/src/components/TitleBar.vue       frameless title bar, window controls and
                                                the help button (F1's pointer door);
                                                hosts the workspace tab strip
@@ -311,6 +335,18 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **`ELECTRON_RUN_AS_NODE` is set in this shell environment.** Unset it when
   launching Electron directly, or it runs as plain Node:
   `env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron .`
+- **The file chooser is a D-Bus service living in main, and `--portal` is how it
+  starts.** `dbus-next` stays an external dependency (electron-builder ships it),
+  so `out/main/index.js` imports it by name; the backend holds the portal's method
+  calls open, so its reply *is* the dialog's answer, and a `Request.Close` is the
+  dialog's dismissal. `--install-portal` writes the `.service` and the
+  `portals.conf` line under `$XDG_DATA_HOME` / `$XDG_CONFIG_HOME`, and the
+  `.portal` file under `$XDG_DATA_HOME` too — except on a portal older than
+  1.20.1, which reads backends only from `/usr/share`, where the installer prints
+  the one root command instead of writing a file nothing reads. A `--portal`
+  launch opens no workspace window and quits with its dialog (or after 30 s with
+  none); the single-instance lock means a second launch of the app raises the
+  window instead.
 
 ### Window and shell
 

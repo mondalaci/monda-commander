@@ -1,5 +1,6 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 import type { McApi, McRemoteEvent, RelayProgress } from '@shared/api'
+import type { PickerAnswer } from '@shared/portal'
 import type { CompressFormat } from '@shared/archive'
 import type {
   ConflictChoice,
@@ -286,6 +287,11 @@ const api: McApi = {
       ipcRenderer.on('remote:event', listener)
       return () => ipcRenderer.off('remote:event', listener)
     }
+  },
+  portal: {
+    current: () => ipcRenderer.invoke('portal:current'),
+    answer: (answer: PickerAnswer) => ipcRenderer.invoke('portal:answer', answer),
+    cancel: () => ipcRenderer.invoke('portal:cancel')
   }
 }
 

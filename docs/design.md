@@ -4286,3 +4286,85 @@ dialog resolves there, not on the source's machine. The door is
 target-scoped API can only speak for its own host; main reaches both through the
 target registry.
 
+
+## The file picker
+
+**The portal is the only place a file dialog can be replaced, and the dialog is
+drawn by whoever owns the interface.** On X11/Cinnamon there is no system-wide
+file-dialog setting: a GTK app draws `GtkFileChooserDialog` in its own process and
+a Qt app draws `QFileDialog`. What can be swapped is `xdg-desktop-portal`'s
+`FileChooser` backend — the process that draws the dialog when an application
+asks the portal for one. Cinnamon's own backend (`xapp`) does not implement it, so
+today the GTK one does, and the dialog is the GTK dialog in another process.
+
+**A backend is a D-Bus service that holds a method call open.** The portal's
+frontend returns a request handle to the application at once, then calls the
+backend's `OpenFile(handle, app_id, parent_window, title, options)` and waits;
+that reply *is* the answer. The backend exports a `Request` object at the handle
+path so the portal can cancel — the application's Close, or the application going
+away, arrives there — and answers `(1, {})` when it does. So `backend.ts` exports
+the Request before it opens anything (a fast Close must not land on a missing
+object) and maps the Close onto the window's own dismissal. `app_id` arrived in
+portal 1.20; older frontends send four arguments, so the call is split by length.
+
+**The backend lives in the Electron main process.** The dialog is one of the app's
+windows, so the alternative is a helper process and a socket protocol between
+them — a second IPC surface, a version constant, and the helper needing to know
+where the app's binary is (an AppImage's path is not stable). `dbus-next` is pure
+JavaScript and its method handlers may return a promise, which is exactly the
+held-open call; the dependency stays external in the build and one module deep, so
+moving it later is a rewrite of `backend.ts` alone, not of the app.
+
+**One window per request, and never the workspace window put into a mode.** A
+picker belongs to the application that asked, has to sit over that application's
+window, and must not disturb what the user was browsing in Commander. A queue
+would leave the second asking app's dialog missing while it waits, so two apps
+asking at once are two dialogs. The window is frameless and taskbar-less, centred
+on the parent's box (asked of `xwininfo` from the `x11:<XID>` the portal passes;
+a parent it cannot name centres it on the pointer's display), and it is a second
+renderer entry (`picker.html`) rather than `App.vue` with a flag: it has no
+workspace, no shell and no second pane, and the keyboard model it needs is three
+keys long.
+
+**The pane is always the local machine's.** The asking application can only open a
+local file, so a path on a host would be meaningless to it — the picker builds its
+pane on `createTargetApi`'s local branch and offers no host switch. Everything else
+is the app's own listing: marks, sorting, the thumbnail wall, type-ahead search,
+quick cd, the mounts menu, the footer preview. That reuse is why the dialog is
+worth replacing at all. What the keys mean is the one difference: `Enter` answers
+on a file rather than previewing it, and `Escape` cancels. `Backspace` is not a
+way up — Commander has no such gesture, and the key belongs to whatever text field
+has focus — so the `..` row stays the way out of a folder, exactly as in a pane.
+
+**A request can start the app, and it must not start a file manager.** D-Bus
+activation launches the `.service` file's `Exec` when the name has no owner, so
+that Exec is the app with `--portal`: serve the dialog, open no workspace window,
+and quit when the dialog is done. A launch that was activated but whose request
+was cancelled must not linger — a portal-only launch with no window quits after
+thirty seconds. The single-instance lock means a second launch of the *app* is
+the ordinary "raise the window" case, and a running app that finds the name
+unowned (a stale activation) takes it rather than letting the activation fail.
+
+**Enabling it is three files, and which of them may need root is the portal's
+version.** D-Bus reads services from `$XDG_DATA_HOME/dbus-1/services` and
+`$XDG_CONFIG_HOME/xdg-desktop-portal/portals.conf` names the one interface the
+backend owns, both per-user. The `.portal` file is different: 1.20.1 added
+`$XDG_DATA_HOME` and `$XDG_DATA_DIRS` to the search for backends, and 1.20.0 —
+which Linux Mint 22.3 ships — reads only the compiled-in datadir, so on it that
+one file has to be copied into `/usr/share/xdg-desktop-portal/portals` as root
+(the installer prints the command rather than asking for a password itself).
+The `portals.conf` line — `org.freedesktop.impl.portal.FileChooser=monda` —
+leaves every other portal where the desktop put it. The `.portal` file's basename is the name
+`portals.conf` matches, and its `Interfaces=` is what makes the backend eligible.
+`--install-portal` writes them from the running app, so the `Exec` path is the
+app's own (the AppImage's, when there is one); `--uninstall-portal` takes them
+back out, including its line from `portals.conf`, leaving the rest of that file
+untouched.
+
+**The portal's filters are the listing's own globs, and a filter may hide
+nothing.** A filter is a list of glob/MIME entries; the globs are compiled with
+the same `compileMask` a mark dialog uses (`*.tar.gz` is a dot, not a regex
+"any"). MIME entries are not mapped to names — that is a database's job and the
+spec lets the user pick a file no filter matches — so a filter made only of MIME
+types hides nothing. "All files" is always offered, which is the same rule from
+the other side.

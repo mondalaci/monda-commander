@@ -466,3 +466,16 @@ While it is collapsed, printable characters go to the shell and navigation keys
 still drive the panels; `Enter` runs the typed line, or activates the panel entry
 when the line is empty. `Backspace` is left alone so it edits the line, and
 reaching the parent is the `..` row's job.
+
+## The file picker
+
+The dialog another application asked Commander to show is a window of its own, and
+its keys are the listing's without the shell's: `↑`/`↓`, `Home`/`End` and
+`PgUp`/`PgDn` move the cursor, `Enter` descends into a folder or answers with the
+file under the cursor, and `Escape` cancels. A double-click is `Enter`. `Backspace`
+is not a way up — Commander has no such gesture, and the key belongs to whatever
+text field has focus — so the `..` row is the parent, exactly as it is in a pane.
+
+The picker's pane is always this machine's: the application that asked can only
+open a local file, so there is no host switch, no terminal and no second pane.
+`docs/design.md`, "The file picker", has the reasoning.

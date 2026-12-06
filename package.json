@@ -17,6 +17,8 @@
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json",
     "postinstall": "electron-builder install-app-deps",
+    "portal:install": "npm run build && env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --install-portal",
+    "portal:uninstall": "env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --uninstall-portal",
     "dist:linux": "npm run build:relay && npm run build && electron-builder --linux"
   },
   "dependencies": {
@@ -25,6 +27,7 @@
     "@shikijs/themes": "^4.6.0",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
+    "dbus-next": "^0.10.2",
     "dompurify": "^3.5.0",
     "js-yaml": "^5.5.0",
     "marked": "^18.3.0",

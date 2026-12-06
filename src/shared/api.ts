@@ -1,5 +1,6 @@
 import type { Target } from './target'
 import type { CompressFormat } from './archive'
+import type { PickerAnswer, PickerRequest } from './portal'
 import type {
   ConflictChoice,
   CopyOutcome,
@@ -516,6 +517,21 @@ export interface McGitApi {
   onChanged(handler: (event: GitChangeEvent) => void): () => void
 }
 
+/**
+ * The file dialog the system portal asked the app to show, from the picker
+ * window's side. One window, one request: it asks which one it was opened for and
+ * sends the one answer it can send. Closing the window is a cancellation and
+ * needs no call — main hears it go.
+ */
+export interface McPortalApi {
+  /** The request this window is showing, or null if it was not opened for one. */
+  current(): Promise<PickerRequest | null>
+  /** The user's choice. The window is closed by main once it lands. */
+  answer(answer: PickerAnswer): Promise<void>
+  /** The user backed out: Escape, the close button, or the dialog's Cancel. */
+  cancel(): Promise<void>
+}
+
 export interface McApi {
   fs: McFsApi
   pty: McPtyApi
@@ -526,6 +542,7 @@ export interface McApi {
   git: McGitApi
   targets: McTargetsApi
   remote: McRemoteApi
+  portal: McPortalApi
 }
 
 /**
