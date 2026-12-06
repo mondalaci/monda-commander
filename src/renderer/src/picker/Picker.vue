@@ -36,6 +36,14 @@ const pane: PaneController = useDirectory('left', {
   run: async () => 'The file dialog does not run files'
 })
 
+/**
+ * The pane's view, for the same reason `App.vue` holds one: the switch between
+ * the listing and the thumbnail wall is the pane's own gesture (it hides the
+ * model wall's canvas and runs the change in a view transition), so it is asked
+ * of the component rather than of the controller.
+ */
+const panel = ref<InstanceType<typeof FilePanel> | null>(null)
+
 const title = computed(() => request.value?.title ?? 'Open File')
 const acceptLabel = computed(() => request.value?.acceptLabel ?? 'Open')
 
@@ -43,6 +51,9 @@ const acceptLabel = computed(() => request.value?.acceptLabel ?? 'Open')
 const pendingPath = computed(() => {
   const wanted = request.value
   if (wanted === null) return ''
+  // Quick cd replaces the rows with bookmarks — places to go, not an entry to
+  // answer with — so the dialog has nothing to offer while it is on.
+  if (pane.state.quickCd) return ''
   if (wanted.directory) return pane.state.path
   const marked = wanted.multiple ? [...pane.state.selected] : []
   if (marked.length > 1) return `${marked.length} items`
@@ -105,20 +116,83 @@ function activateRow(): void {
 }
 
 /**
+ * The pane's own gestures that are not the cursor: `Alt+S` opens the incremental
+ * search (its input takes the keyboard, and typing filters the rows) and closes
+ * it again, `Alt+T` switches between the listing and the thumbnail wall, and
+ * `Alt+C` puts the quick cd bookmarks in the pane's rows. They are mc's keys for
+ * the same things — Search, ChangeListingFormat, and the panel list — and no
+ * shell is behind them here to want them first, as readline does in the browser.
+ */
+function onAltKey(event: KeyboardEvent): boolean {
+  if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
+  if (event.code === 'KeyT') {
+    event.preventDefault()
+    panel.value?.toggleView()
+    return true
+  }
+  if (event.code === 'KeyS') {
+    event.preventDefault()
+    if (pane.state.searchActive) pane.closeSearch()
+    else pane.openSearch()
+    return true
+  }
+  if (event.code === 'KeyC') {
+    event.preventDefault()
+    pane.toggleQuickCd()
+    return true
+  }
+  return false
+}
+
+/**
+ * The wall's zoom, on the panes' own ladder and only where there is a wall to
+ * size: `Ctrl+=`, `Ctrl+-` and `Ctrl+0`. In the listing the keys are left alone,
+ * exactly as the browser leaves them.
+ */
+function onTileZoomKey(event: KeyboardEvent): boolean {
+  if (!event.ctrlKey || event.altKey || event.metaKey) return false
+  if (pane.state.viewMode !== 'thumbnails') return false
+  // The character, not the physical key: `=` is Shift+7 on the Hungarian layout,
+  // where `event.code` would never say `Equal`.
+  const key = event.key
+  if (key !== '=' && key !== '+' && key !== '-' && key !== '0') return false
+  event.preventDefault()
+  if (key === '0') pane.resetTileScale()
+  else if (key === '-') pane.stepTileScale(-1)
+  else pane.stepTileScale(1)
+  return true
+}
+
+/**
  * The listing's keys, minus the shell's. Commander has no Backspace-to-parent
  * gesture — the `..` row is the way up — so Backspace keeps whatever text field
- * the pane put it in, exactly as it does in the browser.
+ * the pane put it in, exactly as it does in the browser. Escape leaves the
+ * search first and the dialog second, as it leaves a filter before the listing.
  */
 function onKey(event: KeyboardEvent): void {
+  if (onAltKey(event)) return
+  if (onTileZoomKey(event)) return
   if (event.ctrlKey || event.metaKey || event.altKey) return
+  // The wall is a grid: up and down are a row, which is what `cellsPerRow` holds,
+  // and left and right are a cell.
+  const wall = pane.state.viewMode === 'thumbnails'
+  const row = wall ? Math.max(1, pane.state.cellsPerRow) : 1
   switch (event.key) {
     case 'ArrowDown':
       event.preventDefault()
-      pane.moveCursor(1)
+      pane.moveCursor(row)
       return
     case 'ArrowUp':
       event.preventDefault()
-      pane.moveCursor(-1)
+      pane.moveCursor(-row)
+      return
+    case 'ArrowLeft':
+    case 'ArrowRight':
+      // Sideways is a cell in the wall. The listing has no clip of its own to
+      // scrub here, and while a search is open the arrows edit its field.
+      if (!wall || pane.state.searchActive) return
+      event.preventDefault()
+      pane.moveCursor(event.key === 'ArrowLeft' ? -1 : 1)
       return
     case 'PageDown':
       event.preventDefault()
@@ -142,7 +216,11 @@ function onKey(event: KeyboardEvent): void {
       return
     case 'Escape':
       event.preventDefault()
-      cancel()
+      // The modes leave before the dialog does: quick cd is the pane's own list
+      // (with its filter), and the search is the filter over the rows drawn.
+      if (pane.state.quickCd) pane.toggleQuickCd()
+      else if (pane.state.searchActive) pane.closeSearch()
+      else cancel()
       return
     default:
       return
@@ -196,7 +274,13 @@ onBeforeUnmount(() => {
     </header>
 
     <main class="flex min-h-0 flex-1">
-      <FilePanel :controller="pane" :tab-target="target" active @activate="activateRow" />
+      <FilePanel
+        ref="panel"
+        :controller="pane"
+        :tab-target="target"
+        active
+        @activate="activateRow"
+      />
     </main>
 
     <footer

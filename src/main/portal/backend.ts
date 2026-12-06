@@ -111,19 +111,26 @@ export async function startPortalBackend(): Promise<void> {
   }
 
   try {
+    // Exported before the name is asked for: activation hands the caller a name
+    // the moment it is owned, and a call that arrives in the instant between
+    // owning it and exporting the interface would be answered `UnknownMethod`.
+    chooser = new FileChooser()
+    connection.export(PORTAL_PATH, chooser)
+
     const reply = await connection.requestName(
       PORTAL_NAME,
       dbus.NameFlag.ALLOW_REPLACEMENT | dbus.NameFlag.DO_NOT_QUEUE
     )
     if (reply !== dbus.RequestNameReply.PRIMARY_OWNER) {
+      connection.unexport(PORTAL_PATH, chooser)
+      chooser = null
       connection.disconnect()
       return
     }
-    chooser = new FileChooser()
-    connection.export(PORTAL_PATH, chooser)
     bus = connection
   } catch (error) {
     console.error('[portal] could not become the file-chooser backend:', error)
+    chooser = null
     try {
       connection.disconnect()
     } catch {

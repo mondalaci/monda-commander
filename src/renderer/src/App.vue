@@ -4714,23 +4714,20 @@ function onKeydown(event: KeyboardEvent): void {
   // is in `shared/viewMode.ts` and the grid animates toward the rung. The panes'
   // own key, claimed only where there is a wall to size — in the listing Ctrl+= is
   // left alone.
+  //
+  // The *character* is what is matched, not the physical key: on the Hungarian
+  // layout `=` is Shift+7 and `+` is Shift+3, so `event.code` would say `Digit7`
+  // for a chord the user typed as `Ctrl+=`. The numpad's own keys report the same
+  // characters, so nothing is lost by leaving the codes behind.
+  const tileZoom = event.ctrlKey && !event.altKey && !event.metaKey ? event.key : null
   const isTileZoomKey =
-    event.ctrlKey &&
-    !event.altKey &&
-    !event.metaKey &&
-    (event.code === 'Equal' ||
-      event.code === 'NumpadAdd' ||
-      event.code === 'Minus' ||
-      event.code === 'NumpadSubtract' ||
-      event.code === 'Digit0' ||
-      event.code === 'Numpad0')
+    tileZoom === '=' || tileZoom === '+' || tileZoom === '-' || tileZoom === '0'
 
   if (isTileZoomKey && activePane.value.state.viewMode === 'thumbnails') {
     consume(event)
-    if (event.code === 'Digit0' || event.code === 'Numpad0') activePane.value.resetTileScale()
-    else if (event.code === 'Minus' || event.code === 'NumpadSubtract') {
-      activePane.value.stepTileScale(-1)
-    } else activePane.value.stepTileScale(1)
+    if (tileZoom === '0') activePane.value.resetTileScale()
+    else if (tileZoom === '-') activePane.value.stepTileScale(-1)
+    else activePane.value.stepTileScale(1)
     return
   }
 

@@ -475,6 +475,14 @@ its keys are the listing's without the shell's: `↑`/`↓`, `Home`/`End` and
 file under the cursor, and `Escape` cancels. A double-click is `Enter`. `Backspace`
 is not a way up — Commander has no such gesture, and the key belongs to whatever
 text field has focus — so the `..` row is the parent, exactly as it is in a pane.
+`Alt+S` opens the incremental search over the listing: its field takes the
+keyboard, typing filters the rows, and `Escape` closes the search before it closes
+the dialog. `Alt+T` switches between the listing and the thumbnail wall; in the
+wall the arrows follow the grid (`↑`/`↓` a row, `←`/`→` a cell) and
+`Ctrl+=`/`Ctrl+-`/`Ctrl+0` size the tiles. `Alt+C` puts the quick cd bookmarks in
+the pane's rows, where `Enter` goes to one and `Escape` comes back to the listing.
+All of them are the pane's own gestures, and no shell is behind them here to want
+them first.
 
 The picker's pane is always this machine's: the application that asked can only
 open a local file, so there is no host switch, no terminal and no second pane.

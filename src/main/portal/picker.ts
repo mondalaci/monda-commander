@@ -3,6 +3,7 @@ import { join } from 'node:path'
 import { BrowserWindow, screen, type Rectangle } from 'electron'
 import type { PickerAnswer, PickerRequest } from '@shared/portal'
 import { APP_BACKGROUND, APP_ICON, resolvePreload } from '../appPaths'
+import { pinPageZoom } from '../pageZoom'
 
 /**
  * The window a portal request is shown in: one pane, no shell, no tabs — the
@@ -113,6 +114,7 @@ export function openPicker(request: PickerRequest, parentWindow: string): Picker
   }
 
   pickers.set(id, { request, finish })
+  pinPageZoom(window)
 
   // The window is closed from under the dialog — the WM's close, or a quit.
   window.on('closed', () => {
@@ -146,9 +148,15 @@ export function openPicker(request: PickerRequest, parentWindow: string): Picker
  * that box, inside the display's work area. A parent the system cannot name — a
  * Wayland handle, an empty string, an id that has gone — centres it on the
  * display the pointer is on, which is where the asking app's window usually is.
+ *
+ * `xwininfo` answers in *device* pixels while Electron's screen and window
+ * geometry are in DIPs, so the box is converted before it is used: a HiDPI
+ * session otherwise puts the parent's centre past the end of the work area, and
+ * the clamp lands the dialog in the bottom-right corner.
  */
 async function placeOverParent(window: BrowserWindow, parentWindow: string): Promise<void> {
-  const parent = await parentBounds(parentWindow)
+  const pixels = await parentBounds(parentWindow)
+  const parent = pixels === null ? null : toDips(pixels)
   const work = parent
     ? screen.getDisplayMatching(parent).workArea
     : screen.getDisplayNearestPoint(screen.getCursorScreenPoint()).workArea
@@ -161,6 +169,13 @@ async function placeOverParent(window: BrowserWindow, parentWindow: string): Pro
   const x = Math.round(clamp(centre.x - width / 2, work.x, work.x + work.width - width))
   const y = Math.round(clamp(centre.y - height / 2, work.y, work.y + work.height - height))
   window.setBounds({ x, y, width, height })
+}
+
+/** Device pixels, as `xwininfo` prints them, to the DIPs Electron works in. */
+function toDips(rect: Rectangle): Rectangle {
+  const from = screen.screenToDipPoint({ x: rect.x, y: rect.y })
+  const to = screen.screenToDipPoint({ x: rect.x + rect.width, y: rect.y + rect.height })
+  return { x: from.x, y: from.y, width: to.x - from.x, height: to.y - from.y }
 }
 
 function parentBounds(parentWindow: string): Promise<Rectangle | null> {

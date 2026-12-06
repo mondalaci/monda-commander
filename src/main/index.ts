@@ -1,5 +1,5 @@
 import { join } from 'node:path'
-import { app, BrowserWindow } from 'electron'
+import { app, BrowserWindow, Menu } from 'electron'
 import { APP_BACKGROUND, APP_ICON, resolvePreload } from './appPaths'
 import { registerFsHandlers } from './ipc/fs'
 import { registerRemoteHandlers } from './ipc/remote'
@@ -12,6 +12,7 @@ import { closeAllWatchers, registerWatchHandlers } from './ipc/watch'
 import { registerWindowHandlers } from './ipc/window'
 import { registerPortalHandlers } from './ipc/portal'
 import { restoreWindowState, trackWindowState } from './windowState'
+import { pinPageZoom } from './pageZoom'
 import { cancelAllPickers } from './portal/picker'
 import { startPortalBackend, stopPortalBackend } from './portal/backend'
 import { installPortalIntegration, uninstallPortalIntegration } from './portal/install'
@@ -93,6 +94,19 @@ function createWindow(): BrowserWindow {
   if (restored.maximized) window.maximize()
 
   trackWindowState(window)
+  pinPageZoom(window)
+
+  // The application menu went with its zoom accelerators, `Ctrl+Shift+I`
+  // included. In development the devtools stay one gesture away, on the window
+  // itself; the built app registers nothing.
+  if (!app.isPackaged) {
+    window.webContents.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return
+      if (!input.control || !input.shift || input.key.toLowerCase() !== 'i') return
+      event.preventDefault()
+      window.webContents.toggleDevTools()
+    })
+  }
 
   mainWindow = window
   window.on('closed', () => {
@@ -184,6 +198,16 @@ if (!gotLock) {
   })
 
   void app.whenReady().then(() => {
+    // Electron installs a default application menu whenever the app does not set
+    // one, and a frameless window does not make it inert: its accelerators act on
+    // the focused window. Its View entries are `Ctrl+Plus`, `Ctrl+-` and `Ctrl+0`,
+    // which scale the whole interface — and `Ctrl+=` is not one of them, which is
+    // why that key alone did nothing while `Ctrl+-` and `Ctrl++` resized the app.
+    // The panes' `Ctrl+=` ladder is the app's own zoom, and it means the thumbnail
+    // wall's tiles. The menu is invisible here anyway; macOS keeps it, the menu bar
+    // being the only way to quit.
+    if (process.platform !== 'darwin') Menu.setApplicationMenu(null)
+
     // A copy left by a run that did not quit cleanly is not worth keeping; the
     // current run starts its own tree.
     clearOpenCopies()
