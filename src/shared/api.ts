@@ -20,6 +20,7 @@ import type {
   GitCommitResult,
   GitFileBase,
   GitPushResult,
+  GitRestoreResult,
   GitStatus,
   HideOutcome,
   ImagePreview,
@@ -493,6 +494,16 @@ export interface McGitApi {
    * git's own message.
    */
   push(root: string): Promise<Result<GitPushResult>>
+  /**
+   * Put deleted paths back as git has them. `root` is the `GitStatus.root`; every
+   * path is absolute and inside that work tree, and a folder restores everything
+   * deleted under it. A path the index still holds is restored from the index, so
+   * a staged modification that was then deleted comes back with its content; one
+   * the index already marks deleted is restored from HEAD on both sides. A
+   * conflicted path is refused — restoring is not a resolution. Local only: the
+   * relay has no restore op, so `remoteGit` answers `ENOTSUP`.
+   */
+  restore(root: string, paths: string[]): Promise<Result<GitRestoreResult>>
   /**
    * Watch a work tree for changes to what git thinks. `root` is the
    * `GitStatus.root`, not an arbitrary directory, because a pane keeps one

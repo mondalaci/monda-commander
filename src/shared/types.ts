@@ -286,6 +286,14 @@ export interface GitPushResult {
 }
 
 /**
+ * What a restore wrote back. `restored` is the absolute paths the pane asked
+ * for — a deleted file, or the folder whose contents it restores.
+ */
+export interface GitRestoreResult {
+  restored: string[]
+}
+
+/**
  * What HEAD holds for one path, read for the viewer's changed-line gutter. `text`
  * is the blob decoded as UTF-8; `exists` is false when HEAD has no such path at
  * all — a file that is new, untracked or ignored — in which case `text` is empty

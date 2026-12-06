@@ -76,10 +76,12 @@ src/main/pdf.ts          poppler-backed PDF pages: page count and every page's
                          -bbox-layout), all probed and cached
 src/main/ipc/watch.ts    IPC: fs:watch, fs:unwatch; pushes fs:changed
 src/main/ipc/git.ts      IPC: git:status, git:file-base, git:watch, git:unwatch,
-                         git:commit, git:push; pushes git:changed (one watcher per
-                         work tree). The two writes are local-only (ENOTSUP from
-                         the relay); commit stages the paths it is handed
-                         (add -A -- <paths>) and pushes with GIT_TERMINAL_PROMPT=0
+                         git:commit, git:push, git:restore; pushes git:changed (one
+                         watcher per work tree). The writes are local-only (ENOTSUP
+                         from the relay); commit stages the paths it is handed
+                         (add -A -- <paths>) and pushes with GIT_TERMINAL_PROMPT=0;
+                         restore reads the status once and puts deleted paths back
+                         from the index or HEAD
 src/main/gitStatus.ts    the `status --porcelain=v2` reader (pure: no Electron)
 src/main/ipc/pty.ts      IPC: pty:create/write/resize/kill/state; pushes pty:data,
                          pty:exit, pty:state (the local path; a remote shell's pty
@@ -258,7 +260,8 @@ src/renderer/src/lib/shikiLanguages.ts  generated: a lazy grammar import per Shi
 src/renderer/src/lib/fileIcon.ts      per-entry icon: name/extension -> 24x24 svg
                                       (FILENAME_ICONS, EXTENSION_ICONS, fallback text)
 src/renderer/src/lib/gitMark.ts       git status -> per-row marks, folder roll-ups,
-                                      and the palette they are drawn in
+                                      the deleted paths a listing adds as struck
+                                      rows, and the palette they are drawn in
 src/renderer/src/lib/commit.ts        a pane's git view -> the commit list's changed
                                       paths and the branch it names
 src/renderer/src/lib/diff.ts          the viewer's changed-line view: a line diff
@@ -861,9 +864,53 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   target and gold is a mark. Git's two status characters are what the colour, the
   kind and the rank are *read* from, and are not drawn.
 - **A folder shows the best of what is under it.** `buildGitView` rolls up every
-  ancestor at build time, so a row's mark is a `Map.get`. A deleted file has no
-  row at all (its path left the listing), so the roll-up is the only place it can
-  appear.
+  ancestor at build time, so a row's mark is a `Map.get`. A deletion has a
+  struck-through row of its own (below), but the roll-up is still what says so
+  from the folder that holds it — and what can say anything at all about a
+  deletion deeper than the folder being shown.
+- **A deletion keeps its row until it is committed.** The listing *is* the
+  directory, so a deleted path has no entry to draw; `deletedPaths` in
+  `lib/gitMark.ts` derives one from the status instead — every *tracked* path git
+  reports under the pane's directory that the listing no longer holds, plus one
+  row for the shallowest missing ancestor, so deleting a whole folder leaves a
+  struck-through folder row at its parent instead of nothing. The rows are built
+  from git, never stored, so a commit, a restore or a restart changes them for the
+  same reason; `buildRows` merges them into the listing, and `loadGit` rebuilds
+  the rows only when the set of deleted paths actually changed (`syncGhostRows`,
+  with the rows a mode is holding rebuilt on the way out —
+  `ghostsStale`/`restoreListing`). A ghost row is `absent` (blank metadata, no
+  preview or tile read), drawn with its name struck through and dim
+  (`nameClass`) and the status's own dot; the hide mode covers a name there as it
+  does a listing row. An untracked path is never one: nothing about it is pending.
+- **A deleted row carries two gestures and refuses the rest.** `refuseDeleted`
+  (the cursor) is called by `Enter`/`activateRow`, `F3`/`F4`/`Shift+F4`, rename,
+  link-edit and the four operations whose target set is empty — a mark is a
+  promise about F5/F6/F8 and a deleted path has no bytes — so the copy, move,
+  delete and compress dialogs open only when there are real targets (marks always
+  beat the cursor). Marks skip the row (`markable`), except in the commit list,
+  where a deletion is exactly what a mark is for. Its row menu is **Restore**
+  (`R`, local only) and **Commit…** (`Ctrl+G`), and the F1 card for the row says
+  those two instead of the gestures it refuses.
+- **Restore is `git:restore`, and it undoes the deletion rather than writing over
+  it.** Main reads the status once and restores each record from the index when
+  the index still holds it — a modification that was staged and then deleted comes
+  back with the staged content, and an unstaged deletion comes back as HEAD had it
+  — or from HEAD on both sides when the index already says deleted (which undoes a
+  staged deletion too). An unmerged path is refused: restoring is not a
+  resolution. A folder row restores everything deleted under it in one gesture.
+  Local only, like commit (`remoteGit` answers `ENOTSUP`); the pane re-lists onto
+  the restored path, so the cursor lands on the entry that came back.
+- **The commit list strikes its deletions through too.** It already kept them
+  until commit as `absent` rows; `nameClass` is the one place the strike is drawn,
+  for the listing, the wall and the list, so the three cannot disagree. The list's
+  rows are `unread` until `hydrateCommitRows` answers, so the strike appears when a
+  path is *known* gone rather than while its metadata is still being read.
+- **The delete dialog tells the truth in a work tree.** `ConfirmDelete` takes the
+  `git` flag captured with the targets: tracked entries stay struck through until
+  committed and can be restored until then, while untracked ones cannot be undone.
+  There is deliberately **no "git delete" checkbox**: F8 already *is* a git
+  deletion, and `Ctrl+G` stages and commits it (`git add -A`), while `git rm`
+  would refuse a modified file without `-f` and give the one dialog two meanings.
 - **A wholly untracked directory is one `/`-suffixed record**, not a listing of
   its files, so a pane *inside* one has nothing of its own — `GitView.untracked`
   plus `untrackedAbove` walks the path up to the work tree's root to answer `??`
@@ -916,7 +963,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   folder carries every change under it — so the marks made on the listing are the
   commit's scope; a selection with no changed entry in it is refused with the
   pane's notice (`The selection contains no changes to commit`) rather than
-  opening an empty list. The list's marks are the staging
+  opening an empty list. A commit that lands **spends that scope**: the listing
+  comes back unmarked (`leaveCommit`, then `clearSelection`), so a gold band cannot
+  linger over an entry whose question has just been answered; leaving the list with
+  Escape, or failing to commit, keeps the marks. The list's marks are the staging
   set, so `F5`/`F6`/`F8` and the row menu's copy/move/delete are refused there
   rather than acting on it, and the row menu offers Commit/Mark/View instead. The
   pane's preview strip stays functional in the list (`previewTarget` only stands

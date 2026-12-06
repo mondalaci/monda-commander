@@ -316,6 +316,14 @@ const discardName = computed(() => baseName(viewerPath.value ?? docEdit.value?.p
 const deleteTargets = ref<PaneEntry[]>([])
 
 /**
+ * Whether the pane the delete was asked in is inside a work tree, captured with
+ * the targets. It is what the dialog's wording turns on: a deletion git tracks
+ * leaves a struck-through row until it is committed, and can be restored until
+ * then, while one git knows nothing about is gone for good.
+ */
+const deleteInRepo = ref(false)
+
+/**
  * F5 stages the active pane's targets and the other pane's directory here. Like
  * the delete dialog, a non-null value is what "the copy dialog is open" means.
  * The destination is only the field's initial value: the dialog can edit it,
@@ -640,6 +648,7 @@ const helpContext = computed(() => {
     // A commit is a local write, and the relay has no commit op: the chip — and
     // so the key the help offers — exists only on a pane this app can write.
     hasGit: pane.state.git !== null && pane.api.target.kind === 'local',
+    cursorDeleted: pane.state.commit === null && pane.current()?.absent === true,
     hasDisk: pane.state.disk !== null,
     previewKind: preview?.kind ?? null,
     displayActive: stageSide.value !== null,
@@ -774,6 +783,11 @@ function activateRow(side: PanelSide, again: boolean, force = false): void {
     void pane.activate(force)
     return
   }
+
+  // A row git reports as deleted is not something to open: there are no bytes
+  // behind it. The one gesture it has is its menu's Restore, and the notice says
+  // so rather than handing a missing path to the display or the system.
+  if (pane.refuseDeleted()) return
 
   // Shift+Enter is the escape hatch from every native handling: the file goes to
   // the system default application whether the app would have displayed it,
@@ -2035,7 +2049,13 @@ function requestDelete(): void {
   // Capture the targets now: the pane can refresh under the dialog, but what is
   // shown (and what is deleted on confirm) must be what was highlighted.
   const targets = activePane.value.deletionTargets()
-  if (targets.length === 0) return
+  if (targets.length === 0) {
+    // A delete with nothing to take is a deleted row under the cursor, which says
+    // so rather than doing nothing; marks always take precedence over the cursor.
+    activePane.value.refuseDeleted()
+    return
+  }
+  deleteInRepo.value = activePane.value.state.git !== null
   deleteTargets.value = targets
 }
 
@@ -2049,7 +2069,9 @@ function cancelDelete(): void {
  * transfer's own progress dialog: a folder of many files can take a while, so it
  * is watchable and can be parked in the title bar rather than blocking the
  * window. A delete has no destination, so the tooltip's `To` is left off, and a
- * stop leaves whatever it already removed removed — nothing can put it back.
+ * stop leaves whatever it already removed removed — a path git tracks is still
+ * restorable from its struck-through row until the deletion is committed, but
+ * nothing else can put it back.
  */
 async function confirmDelete(): Promise<void> {
   const pane = activePane.value
@@ -2077,6 +2099,16 @@ async function confirmDelete(): Promise<void> {
 }
 
 /**
+ * Put a deleted row back as git has it: the row menu's Restore, and the only
+ * gesture a struck-through row carries. The menu has already moved the cursor to
+ * the row and closed itself; the pane re-lists onto the restored path, so the
+ * cursor lands on the entry that came back rather than on its neighbour.
+ */
+async function restoreDeleted(pane: PaneController): Promise<void> {
+  if (await pane.restoreDeleted()) focusPanes()
+}
+
+/**
  * F5 copies into the other pane, so the source is the active pane and the
  * destination is the inactive one. Capture both now: the dialog is modal, but
  * the panes can still refresh under it.
@@ -2085,7 +2117,11 @@ function requestCopy(): void {
   if (inCommitList(activePane.value)) return
   const targets = activePane.value.selectionTargets()
   const destination = inactivePane.value.state.path
-  if (targets.length === 0 || !destination) return
+  if (targets.length === 0) {
+    activePane.value.refuseDeleted()
+    return
+  }
+  if (!destination) return
   copyJob.value = { entries: targets, source: activePane.value.state.path, destination }
 }
 
@@ -2166,7 +2202,11 @@ function requestMove(): void {
   if (inCommitList(activePane.value)) return
   const targets = activePane.value.selectionTargets()
   const destination = inactivePane.value.state.path
-  if (targets.length === 0 || !destination) return
+  if (targets.length === 0) {
+    activePane.value.refuseDeleted()
+    return
+  }
+  if (!destination) return
   moveJob.value = { entries: targets, source: activePane.value.state.path, destination }
 }
 
@@ -2363,7 +2403,10 @@ function requestCompress(pane: PaneController = activePane.value): void {
   if (pane.api.target.kind !== 'local' || !archiveSupported.value) return
   if (isArchivePath(pane.state.path) || pane.state.quickCd) return
   const targets = pane.selectionTargets()
-  if (targets.length === 0) return
+  if (targets.length === 0) {
+    pane.refuseDeleted()
+    return
+  }
   compressJob.value = {
     entries: targets,
     dir: pane.state.path,
@@ -2649,6 +2692,10 @@ async function confirmCommit(message: string, push: boolean): Promise<void> {
   // the pane goes back to its listing, where the git dots refresh from the
   // watcher's own read. A partial commit leaves the rest there to ask for again.
   job.pane.leaveCommit()
+  // The listing's marks were the commit's scope — `beginCommit` narrowed the list
+  // to them — and a commit spends what it took: the rows come back unmarked, so a
+  // gold band cannot linger over an entry whose question has just been answered.
+  job.pane.clearSelection()
 
   if (push) {
     const pushed = await job.api.push(job.root)
@@ -3087,7 +3134,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
         run: () => pane.setSelected(entry.path, !pane.isSelected(entry))
       }
     ]
-    if (entry.kind !== 'directory') {
+    if (entry.kind !== 'directory' && !entry.absent) {
       items.push({
         kind: 'action',
         label: 'View',
@@ -3095,6 +3142,31 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
         run: () => void openViewer(pane, entry.path, 'view')
       })
     }
+    return items
+  }
+
+  // A path git reports as deleted is on the listing only to be seen: it has no
+  // bytes to read, transfer, rename or delete, and F5/F6/F8 refuse it by name.
+  // The menu is therefore the two things that can move it on — put it back as git
+  // has it, or take the commit list where the deletion is committed — and nothing
+  // that would act on a file that is not there.
+  if (entry.absent) {
+    const items: PaneMenuItem[] = []
+    if (pane.api.target.kind === 'local') {
+      items.push({
+        kind: 'action',
+        label: 'Restore',
+        key: 'R',
+        run: () => void restoreDeleted(pane)
+      })
+      items.push({ kind: 'separator' })
+    }
+    items.push({
+      kind: 'action',
+      label: 'Commit…',
+      key: COMMIT_KEY,
+      run: () => requestCommitFrom(menu.side)
+    })
     return items
   }
 
@@ -3864,6 +3936,7 @@ function handlePaneKey(event: KeyboardEvent): void {
     }
     case 'F3': {
       consume(event)
+      if (pane.refuseDeleted()) break
       const entry = pane.current()
       if (!entry) break
       if (entry.isParent || entry.kind === 'directory') void pane.activate()
@@ -3872,6 +3945,7 @@ function handlePaneKey(event: KeyboardEvent): void {
     }
     case 'F4': {
       consume(event)
+      if (pane.refuseDeleted()) break
       const entry = pane.current()
       if (event.shiftKey) {
         if (entry && !entry.isParent) pane.beginRelink()
@@ -5204,6 +5278,7 @@ onBeforeUnmount(() => {
     <ConfirmDelete
       v-if="deleteTargets.length > 0"
       :entries="deleteTargets"
+      :git="deleteInRepo"
       @confirm="confirmDelete"
       @cancel="cancelDelete"
     />

@@ -13,3 +13,16 @@ export const COMMIT_KEY = 'Ctrl+G'
 
 /** What the title bar's git chip says. */
 export const COMMIT_TOOLTIP = `Commit changes… (${COMMIT_KEY})`
+
+/**
+ * Porcelain's unmerged pairs — every combination of "both added", "both deleted"
+ * and "one side has the other's file". A pair, not a character: `AU` is a conflict
+ * while `A ` is a staged addition, so the whole pair is what decides. It is read
+ * by the renderer's marks and by main's restore, which are the only two places a
+ * status pair is judged rather than merely drawn.
+ */
+const UNMERGED_PAIRS = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'])
+
+export function isUnmerged(index: string, worktree: string): boolean {
+  return UNMERGED_PAIRS.has(`${index}${worktree}`)
+}

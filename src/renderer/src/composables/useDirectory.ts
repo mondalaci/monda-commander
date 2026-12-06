@@ -8,7 +8,7 @@ import {
 import { archiveSupported } from '@renderer/lib/archive'
 import { hideMode } from '@renderer/composables/useHideMode'
 import { quickCdDirs, homeDir, quickCdLabel, moveQuickCdTo } from '@renderer/composables/useQuickCd'
-import { buildGitView, type GitView } from '@renderer/lib/gitMark'
+import { buildGitView, deletedPaths, type GhostPath, type GitView } from '@renderer/lib/gitMark'
 import {
   commitBranchLabel,
   commitEntries,
@@ -54,6 +54,12 @@ export type PaneEntry = DirEntry & {
    * showing zeros.
    */
   absent?: boolean
+  /**
+   * For a commit-list row that has not had its metadata read yet: the columns are
+   * blank for the moment the read takes, but the path is not known to be gone, so
+   * the row is not drawn as a deletion until the answer says so.
+   */
+  unread?: boolean
 }
 
 /**
@@ -550,6 +556,19 @@ export interface PaneController {
   moveEntries(destination: string, transferId?: string, into?: PaneController): Promise<TransferOutcome>
   createDirectory(name: string): Promise<string | null>
   deleteEntries(transferId?: string): Promise<TransferOutcome>
+  /**
+   * Refuse the gesture when the row under the cursor is a path git reports as
+   * deleted and the directory does not hold: it has no bytes to open, copy, move,
+   * rename or delete, and its own menu is where Restore lives. Answers whether it
+   * refused, so a key handler can say so and stop. The commit list is exempt.
+   */
+  refuseDeleted(): boolean
+  /**
+   * Put the row under the cursor back as git has it — the one gesture a deleted
+   * row carries, and only on this machine (the relay has no restore op). Answers
+   * whether anything was written.
+   */
+  restoreDeleted(): Promise<boolean>
   openSearch(): void
   updateSearch(query: string): boolean
   closeSearch(): void
@@ -841,7 +860,10 @@ function diffEntries(before: PaneEntry[], after: PaneEntry[]): Set<string> {
 
   const changed = new Set<string>()
   for (const row of after) {
-    if (row.isParent) continue
+    // A deleted path's row is not an entry that arrived: it is the one that left,
+    // still on screen because git still has to be told about it. There are no
+    // bytes behind it to have changed, so it takes no sweep.
+    if (row.isParent || row.absent) continue
     const old = seen.get(row.path)
     if (!old || old.size !== row.size || old.mtimeMs !== row.mtimeMs || old.kind !== row.kind) {
       changed.add(row.path)
@@ -1026,10 +1048,64 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
+   * The deleted paths the rows last carried, and the key they made. A mark is a
+   * promise about F5/F6/F8, and a deleted path has nothing to copy or remove, so
+   * the first set is what `setSelected` and `pruneSelection` refuse. The key is
+   * how a status read that changed only a deletion is told from one that changed
+   * a modification: only the former needs the rows rebuilt.
+   */
+  let ghostPathSet = new Set<string>()
+  let ghostKeySeen = ''
+
+  /**
+   * Whether a status read that landed while a mode was showing left the rows
+   * behind it out of date. Leaving the mode then rebuilds the listing rather than
+   * giving back a snapshot that still shows a committed deletion.
+   */
+  let ghostsStale = false
+
+  /**
+   * Rebuild the listing's rows when a status read changed which paths are ghosts.
+   * The marks, filter and cursor are kept as they are; only the deletions that
+   * arrived or left move the rows. A status read for a work tree that changed
+   * nothing about a deletion is not a reason to rebuild a 10,000-row listing.
+   */
+  function syncGhostRows(): void {
+    const key = ghostPathsNow()
+      .map((ghost) => ghost.path)
+      .join('\n')
+    if (key === ghostKeySeen) return
+
+    if (state.quickCd || state.find !== null || state.commit !== null) {
+      ghostsStale = true
+      return
+    }
+
+    rebuildGhostRows()
+  }
+
+  /** Re-derive the listing's rows in place, its cursor settled as a re-list would. */
+  function rebuildGhostRows(): void {
+    ghostsStale = false
+    const before = state.entries
+    const previous = current()
+    state.allRows = buildRows()
+    applyFilter(resolveAnchor(filteredRows(), before, previous, undefined))
+    pruneSelection()
+  }
+
+  /**
    * The rows for the directory in hand, with the hide mode applied: the entries
    * whose names the folder's `.mchide` file lists are left out while the mode is
    * on. Built from `allEntries` rather than from a fresh read, so switching the
    * mode costs a filter and nothing else.
+   *
+   * The rows also include whatever git reports as deleted under this directory
+   * and the listing no longer holds (`deletedPaths`). A deletion leaves no entry
+   * of its own — the directory is what a listing lists — so the status is the only
+   * source for it; those rows are marked `absent`, drawn struck through, and are
+   * the ones the row menu can restore. They are derived, never stored: the next
+   * status read takes them away the moment the deletion is committed or restored.
    */
   function buildRows(): PaneEntry[] {
     const names = state.hideNames
@@ -1037,7 +1113,52 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       hideMode.value && names.size > 0
         ? state.allEntries.filter((entry) => !names.has(entry.name))
         : state.allEntries
-    return toRows(entries, state.parent, state.sortKey, state.sortDir, state.dirSizes)
+    const ghosts = ghostPathsNow()
+    // What the rows say about deletions, kept for the paths the gestures have to
+    // refuse a mark on — and for knowing whether a status read changed anything.
+    ghostPathSet = new Set(ghosts.map((ghost) => ghost.path))
+    ghostKeySeen = ghosts.map((ghost) => ghost.path).join('\n')
+    return toRows(
+      [...entries, ...ghosts.map(ghostRow)],
+      state.parent,
+      state.sortKey,
+      state.sortDir,
+      state.dirSizes
+    )
+  }
+
+  /**
+   * The deleted paths of the pane's own directory, as git last reported it. The
+   * hide mode covers a name there as it does a listing's row, so a `.mchide` name
+   * that was deleted keeps its one answer.
+   */
+  function ghostPathsNow(): GhostPath[] {
+    const view = state.git
+    if (view === null || state.path === '') return []
+    const present = new Set(state.allEntries.map((entry) => entry.path))
+    return deletedPaths(view, state.path, present).filter(
+      (ghost) => !(hideMode.value && state.hideNames.has(ghost.name))
+    )
+  }
+
+  /** A deleted path as a row: no metadata, and `absent` is what every reader asks. */
+  function ghostRow(ghost: GhostPath): PaneEntry {
+    return {
+      name: ghost.name,
+      path: ghost.path,
+      kind: ghost.directory ? 'directory' : 'file',
+      isSymlink: false,
+      symlinkTarget: null,
+      size: 0,
+      mtimeMs: 0,
+      atimeMs: null,
+      ctimeMs: null,
+      links: null,
+      mode: 0,
+      owner: null,
+      group: null,
+      absent: true
+    }
   }
 
   /**
@@ -1072,7 +1193,12 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    */
   function pruneSelection(): void {
     if (state.selected.size === 0) return
-    const visible = new Set(state.allRows.map((row) => row.path))
+    // A path git reports as deleted is on screen but not on disk: a mark on it
+    // would make F5/F6/F8 a promise about bytes that are not there. The mark a
+    // delete leaves behind is dropped here, exactly as one for a row that left.
+    const visible = new Set(
+      state.allRows.filter((row) => !ghostPathSet.has(row.path)).map((row) => row.path)
+    )
     for (const path of [...state.selected]) {
       if (!visible.has(path)) state.selected.delete(path)
     }
@@ -1195,6 +1321,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       return
     }
     if (refuseInArchive()) return
+    if (refuseDeleted()) return
     const entry = current()
     if (!entry || entry.isParent) return
     if (state.searchActive) closeSearch()
@@ -1267,6 +1394,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       return
     }
     if (refuseInArchive()) return
+    if (refuseDeleted()) return
     const entry = current()
     if (!entry || entry.isParent) return
     if (!entry.isSymlink) {
@@ -1534,6 +1662,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
 
     applyGit(result.ok ? result.data : null)
     watchCurrentRepo()
+    // A deletion that was committed, restored or made from a terminal moves the
+    // rows and not only the dots: the listing's ghosts are re-derived here, and
+    // only when the set of them actually changed.
+    syncGhostRows()
   }
 
   /**
@@ -1783,6 +1915,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // Shift+Space's size order was about the directory being left; the new one
     // gets the sort the pane had before that gesture.
     restoreSizeSort()
+    // The status comes before the rows: a deletion's row is git's, not the
+    // directory's, so the listing cannot be built without the answer it brings.
+    takeListingGit(result.data.git, result.data.gitPending)
     const rows = buildRows()
     state.allRows = rows
     state.entries = rows
@@ -1805,7 +1940,6 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     sizePrior.clear()
     clearFresh()
     watchCurrent()
-    takeListingGit(result.data.git, result.data.gitPending)
   }
 
   function indexOfPath(rows: PaneEntry[], target: string): number {
@@ -1873,6 +2007,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // `?? null` covers an answer from a relay that predates the field, so a host
     // still running an older daemon shows no meter rather than an empty one.
     state.disk = result.data.disk ?? null
+    // The status is taken before the rows are built, because a deletion's row is
+    // git's rather than the directory's: a re-list is exactly where a file the
+    // pane deleted a moment ago becomes the struck-through row it now is.
+    takeListingGit(result.data.git, result.data.gitPending)
     const rows = buildRows()
     state.allRows = rows
     applyFilter(resolveAnchor(filteredRows(), beforeVisible, previous, focusPath))
@@ -1886,7 +2024,6 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     pruneSelection()
     markFresh(diffEntries(before, rows))
     watchCurrent()
-    takeListingGit(result.data.git, result.data.gitPending)
   }
 
   function reconnect(): Promise<void> {
@@ -2145,6 +2282,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     state.selected = held.selected
     state.scrollAlign = 'nearest'
     state.animateScroll = false
+    // A status read that landed while the mode was up could not rebuild the rows
+    // it was covering; now that the listing is back, its deletions are re-derived,
+    // so a commit of one is not still on screen as a ghost.
+    if (ghostsStale) rebuildGhostRows()
   }
 
   /**
@@ -2444,7 +2585,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       mode: 0,
       owner: null,
       group: null,
-      absent: true
+      absent: true,
+      unread: true
     }))
   }
 
@@ -2465,8 +2607,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     const rows = state.allRows.map((row) => {
       const stat = stats.get(row.path)
       // The list's own relative path is what the row is called, and the git dot
-      // is read from the pane's view, so the stat fills the metadata only.
-      if (!stat) return { ...row, absent: true }
+      // is read from the pane's view, so the stat fills the metadata only. A path
+      // the read did not find is a deletion, and that is now known: `unread` goes,
+      // and the row takes the strike-through a deleted row is drawn with.
+      if (!stat) return { ...row, absent: true, unread: false }
       return { ...stat, name: row.name, absent: false }
     })
 
@@ -2804,14 +2948,17 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     if (!entry) return false
 
     if (entry.isParent) {
-      const folders = state.allRows.filter((row) => !row.isParent && row.kind === 'directory')
+      const folders = state.allRows.filter(
+        (row) => !row.isParent && !row.absent && row.kind === 'directory'
+      )
       if (folders.length === 0) return false
       for (const folder of folders) startSizeWalk(folder.path)
       if (sortBySize) sortBySizeDescending()
       return true
     }
 
-    if (entry.kind !== 'directory') return false
+    // A deleted folder is not there to walk; the key is the shell's space again.
+    if (entry.kind !== 'directory' || entry.absent) return false
 
     startSizeWalk(entry.path)
     moveCursor(1)
@@ -2827,7 +2974,19 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // Marks are the directory listing's; a bookmark row shows none, so the list
     // can never display a mark that a transfer would then act on.
     if (state.quickCd) return false
-    return !entry.isParent && state.selected.has(entry.path)
+    return markable(entry) && state.selected.has(entry.path)
+  }
+
+  /**
+   * Whether a row can carry a mark. In a listing a mark is a promise about what
+   * F5/F6/F8 act on, and a path git reports as deleted has nothing on disk to
+   * copy or remove — it is committed or restored from its own menu instead. In
+   * the commit list the marks *are* the staging set, and a deletion is exactly
+   * what they are for, so the mode is the one place an absent row is a target.
+   */
+  function markable(entry: PaneEntry): boolean {
+    if (entry.isParent) return false
+    return state.commit !== null || !entry.absent
   }
 
   function selectedCount(): number {
@@ -2866,13 +3025,22 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // A right-press on a quick cd row is the menu, never a mark: the list is not
     // a selection of things to transfer.
     if (state.quickCd) return
+    // The same promise `isSelected` keeps: a path the listing has only as a
+    // deletion cannot be marked in a listing. The commit list is the exception —
+    // there a deletion's mark is the decision to commit it.
+    if (value && state.commit === null && ghostPathSet.has(path)) return
     if (value) state.selected.add(path)
     else state.selected.delete(path)
   }
 
   function toggleSelection(): void {
     const entry = current()
-    if (!entry || entry.isParent) return
+    if (!entry || !markable(entry)) {
+      // A deleted row is not a thing to mark, but the key still walks down the
+      // listing: it is the same key whether the row under it can be taken or not.
+      if (entry && !entry.isParent) moveCursor(1)
+      return
+    }
 
     if (state.selected.has(entry.path)) state.selected.delete(entry.path)
     else state.selected.add(entry.path)
@@ -2900,7 +3068,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * is, so a filter can never hide a mark from the actions.
    */
   function toggleSelectAll(): void {
-    const files = state.allRows.filter((row) => !row.isParent && row.kind !== 'directory')
+    const files = state.allRows.filter(
+      (row) => !row.isParent && row.kind !== 'directory' && markable(row)
+    )
     if (files.length === 0) return
 
     const allMarked = files.every((row) => state.selected.has(row.path))
@@ -2933,7 +3103,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
 
     const matches = compileMask(mask, options.caseSensitive)
     for (const row of state.allRows) {
-      if (row.isParent) continue
+      if (!markable(row)) continue
       if (options.filesOnly && row.kind === 'directory') continue
       if (!matches(row.name)) continue
       if (select) state.selected.add(row.path)
@@ -2951,7 +3121,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       return state.allRows.filter((row) => !row.isParent && state.selected.has(row.path))
     }
     const entry = current()
-    return entry && !entry.isParent ? [entry] : []
+    return entry !== undefined && markable(entry) ? [entry] : []
   }
 
   function deletionTargets(): PaneEntry[] {
@@ -3197,6 +3367,51 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
+   * Put the row under the cursor back as git has it. This is the one gesture a
+   * deleted row carries — its menu's Restore — and it is deliberately the same
+   * row the struck-through path is on, so the entry comes back where the user was
+   * looking rather than in a commit list they would have to find it in.
+   *
+   * The deletion is undone rather than merely written over: a path the index
+   * still holds is restored from the index (so a staged modification that was
+   * then deleted comes back with its staged content), while one the index has
+   * already marked deleted is restored from HEAD on both sides. Main reads the
+   * status and decides per path, which is also what lets a folder row restore
+   * everything under it in one gesture. A conflicted path is refused there:
+   * restoring is not a resolution.
+   *
+   * The cursor lands on the restored entry, as an in-place rename's does, and the
+   * status is re-read on the way (main says the repository was written), so the
+   * ghost cannot linger over the file it just brought back.
+   */
+  async function restoreDeleted(): Promise<boolean> {
+    const entry = current()
+    if (!entry?.absent || state.commit !== null) {
+      state.error = 'No deleted entry to restore'
+      return false
+    }
+    const view = state.git
+    if (view === null) {
+      state.error = 'Not a git repository'
+      return false
+    }
+    if (api.target.kind !== 'local') {
+      state.error = 'Restoring is done on the local machine only'
+      return false
+    }
+
+    const result = await api.git.restore(view.root, [entry.path])
+    if (!result.ok) {
+      state.error = `${result.error.code}: ${result.error.message}`
+      return false
+    }
+
+    state.error = null
+    await refresh(entry.path)
+    return true
+  }
+
+  /**
    * The run an open belongs to. A second open started before the first arrives
    * owns the row's hairline and the notice; the older run then drops its answer
    * rather than clearing or overwriting what the newer one is saying.
@@ -3248,9 +3463,31 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     }
   }
 
+  /**
+   * Whether a gesture has to refuse the row under the cursor because git reports
+   * it as deleted and the directory does not hold it. A deleted row has no bytes
+   * to open, copy, move, rename or delete — quietly letting F5/F8 act on one would
+   * report a missing file as a failed copy — and the one gesture it does have is
+   * its row menu's Restore. The commit list is exempt: an absent row there is a
+   * changed path like any other, and Enter reveals it as it always has.
+   *
+   * Answers whether it refused, so a key handler can say so and stop.
+   */
+  function refuseDeleted(): boolean {
+    if (state.commit !== null) return false
+    const entry = current()
+    if (!entry?.absent) return false
+    state.error =
+      api.target.kind === 'local'
+        ? 'Deleted in git — restore it from the row menu'
+        : 'Deleted in git — restore or commit it in the terminal on that host'
+    return true
+  }
+
   async function activate(force = false): Promise<void> {
     const entry = current()
     if (!entry) return
+    if (refuseDeleted()) return
 
     // A commit-list row is a changed path in the work tree, not something the pane
     // is showing: Enter reveals it — a file's folder with the file under the
@@ -3437,6 +3674,8 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     moveEntries,
     createDirectory,
     deleteEntries,
+    refuseDeleted,
+    restoreDeleted,
     openSearch,
     updateSearch,
     closeSearch,

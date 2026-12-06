@@ -1,4 +1,5 @@
 import type { EntryKind, GitStatus } from '@shared/types'
+import { isUnmerged as isConflicted } from '@shared/git'
 
 /**
  * How a row says what git thinks of it: a dot on the row's own icon, in the
@@ -66,17 +67,6 @@ export function sideColor(side: string): string {
     default:
       return PALETTE.none
   }
-}
-
-/**
- * Porcelain's unmerged pairs — every combination of "both added", "both deleted"
- * and "one side has the other's file". A pair, not a character: `AU` is a
- * conflict while `A ` is a staged addition, so the whole pair is what decides.
- */
-const CONFLICT_PAIRS = new Set(['DD', 'AU', 'UD', 'UA', 'DU', 'AA', 'UU'])
-
-export function isConflicted(index: string, worktree: string): boolean {
-  return CONFLICT_PAIRS.has(`${index}${worktree}`)
 }
 
 /**
@@ -398,6 +388,67 @@ export function markSummary(mark: GitMark, count: number, rollup: boolean): stri
   if (!rollup) return mark.short
   if (count <= 0) return `${mark.short} — whole folder`
   return count === 1 ? '1 change inside' : `${count} changes inside`
+}
+
+/** A path git still reports that the directory it sits in no longer holds. */
+export interface GhostPath {
+  /** Absolute, as the pane's rows are keyed. */
+  path: string
+  /** The entry's own name — the row's label. */
+  name: string
+  /** A folder the deletion emptied, shown once for everything under it. */
+  directory: boolean
+}
+
+/**
+ * The rows a listing has to *add* to tell the truth about deletions: every
+ * changed path git reports under `dir` that the directory no longer holds, plus
+ * the folder one level down when a whole subtree is gone.
+ *
+ * A deleted entry leaves no row of its own — the directory is what a listing
+ * lists — which is why the roll-up alone could say anything about it. Keeping it
+ * on screen until it is committed is the point of this: the status is git's, so
+ * the row is there after a restart and gone the moment the deletion is committed
+ * or restored, and the dot and title it already draws carry the rest.
+ *
+ * Only a *missing* path becomes a row: a path the listing still holds is a real
+ * entry whose change is already on its own row. A missing tracked path may be a
+ * committed one deleted, or an addition deleted again before it was ever
+ * committed — the dot's letter says which. `present` is the listing's unfiltered
+ * set, so a name the hide mode covers is not drawn twice. A path under a folder
+ * the directory still holds is that folder's own business: standing in it shows
+ * the ghost, exactly as standing in the listing does for a real entry.
+ */
+export function deletedPaths(view: GitView, dir: string, present: Set<string>): GhostPath[] {
+  const sep = dir.includes('\\') && !dir.includes('/') ? '\\' : '/'
+  const base = dir.length > 1 ? dir.replace(/[\\/]+$/, '') : dir
+  const prefix = base.endsWith(sep) ? base : `${base}${sep}`
+  const ghosts = new Map<string, GhostPath>()
+
+  for (const [path, mark] of view.files) {
+    // An ignored path is not a change, and an untracked one is a file git saw a
+    // moment ago rather than a deletion: only a path git tracks can be one.
+    if (mark.index === '!' || mark.index === '?' || !path.startsWith(prefix)) continue
+
+    const rest = path.slice(prefix.length)
+    if (rest === '') continue
+
+    const cut = rest.indexOf(sep)
+    if (cut < 0) {
+      if (!present.has(path)) ghosts.set(path, { path, name: rest, directory: false })
+      continue
+    }
+
+    // A record under a folder this directory no longer holds is one row for
+    // that folder — the deletions inside it are its contents, and its own roll-up
+    // carries the count. The first such row is the row; dedupe keeps it one.
+    const name = rest.slice(0, cut)
+    const ancestor = `${prefix}${name}`
+    if (present.has(ancestor) || ghosts.has(ancestor)) continue
+    ghosts.set(ancestor, { path: ancestor, name, directory: true })
+  }
+
+  return [...ghosts.values()]
 }
 
 /**

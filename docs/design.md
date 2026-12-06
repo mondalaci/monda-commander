@@ -1873,12 +1873,11 @@ repetition of what the dot already says.
 The pane does not ask per row. `buildGitView` turns one status into a `Map` of
 changed absolute paths and another of every folder holding one — rolled up in main's
 own terms at build time, so a row's mark is a `Map.get` and the window's thirty rows
-cost nothing. A folder's mark is the most interesting thing beneath it (a conflict
-before a staged change, a staged change before a deletion, which matters because a
-deletion's own row is *gone* — the path is no longer in the listing — so the folder
-is the only place it can ever appear), with the count in the title. Deleted files
-are the one status a listing cannot show as a row, and the roll-up is what makes
-them visible at all.
+cost nothing. A folder's mark is the most interesting thing beneath it — a conflict
+before a staged change, a staged change before a deletion — with the count in the
+title. A deletion's own row is there while the deletion is uncommitted (see the
+next note), but the roll-up is still what speaks for it from the folder that holds
+it, and the only thing that can say anything at all about a deletion further down.
 
 One case needed care: git reports a *wholly* untracked directory as a single
 `/`-suffixed record rather than listing the files in it, which is cheaper and is
@@ -1893,6 +1892,61 @@ The mark is read off the same window as the rows (`visibleRows`), so a status re
 landing re-renders exactly the rows it could mark, and the pane holds it raw
 (`markRaw`) because it is replaced whole and never edited — there is no reactive
 path inside it worth paying for.
+
+### A deletion keeps its row until it is committed
+
+A listing is the directory, which is exactly why a deleted file used to vanish the
+moment F8 removed it: there was no entry left to draw, and the folder's roll-up was
+the only trace a deletion had. That is a poor answer for the one status a file
+manager is most likely to produce — the user asked for the delete, and the pane
+should say what became of it — so the status also supplies rows now.
+
+`deletedPaths` turns git's records into the rows a listing lacks: every tracked
+path under the pane's directory that the directory no longer holds, and one row
+for the shallowest missing ancestor, because a deleted folder has no record of its
+own and would otherwise leave nothing at the parent but a roll-up ring. The row is
+the listing's own `PaneEntry` marked `absent` — the flag the commit list already
+used for a changed path with no metadata — so every reader that asks a row about
+its bytes (the preview, the tile, the size, the columns, the footer) answers
+nothing without being told again. What is new is the drawing: the name struck
+through and dimmed, in the listing and the wall, and the same strike in the commit
+list, which had kept its deletions all along without saying so.
+
+The rows are derived, never stored. `buildRows` merges them into the sort, so the
+cursor, the filter, the wall and the commit gesture's scope treat them as rows;
+`syncGhostRows` rebuilds the listing when a status read changes which paths are
+deleted, and only then — a status read that merely says a file was edited must not
+rebuild a ten-thousand-row listing. A mode holding the listing still (quick cd,
+find, the commit list) cannot take that rebuild, so `ghostsStale` carries the news
+and `restoreListing` re-derives the rows on the way out; a commit of a deletion
+therefore leaves no ghost behind.
+
+They are rows, not files, and every gesture that expects bytes refuses them by
+name (`refuseDeleted`): Enter, the three openers, rename, the link editor and the
+operations whose target set came up empty. A mark is a promise about what F5/F6/F8
+act on, so a deleted path is not markable in a listing — the one exception is the
+commit list, where the marks *are* the staging set and a deletion is precisely what
+they are for. The row's menu carries the two things it can do: commit it (the
+commit list, narrowed by whatever else is marked) and restore it.
+
+Restore is as much the point as the strike is: a mistaken F8 in a repository is
+undoable until it is committed. `git restore` is not one command for the case,
+because the content to put back depends on which side still holds it — the index
+when it has the path (a modification staged and then deleted comes back with the
+staged content, not HEAD's), HEAD on both sides when the index already says
+deleted. Main reads the status once and splits the records that way, which is also
+what lets one folder row restore a mixed tree. An unmerged path is refused rather
+than resolved, and a remote pane cannot restore at all — the relay has no such op,
+exactly as it has no commit — so there the row is the visibility and the terminal
+is the work.
+
+There is deliberately no checkbox on the delete dialog. F8 in a work tree already
+*is* a git deletion, and `Ctrl+G` stages and commits it with `git add -A`, so a
+checkbox could only pre-stage the same thing; `git rm` itself is a second
+semantics (it refuses a modified file without `-f`) inside a dialog that already
+asks one question. What the dialog does say, when its pane is in a work tree, is
+what the row will do: a tracked entry stays, struck through, and can come back
+until it is committed — while an untracked one is gone.
 
 ### The status bar says in words what a row's dot says in colour
 
@@ -1986,11 +2040,18 @@ with no changed entry in it does not open an empty list — it is refused with t
 pane's notice (`The selection contains no changes to commit`), which is the answer
 to "commit these" when none of them changed. The pane's path, watcher and shell sync
 go on meaning the directory behind the list; `Esc` gives that listing back exactly
-as it was. The list keeps
+as it was, marks included, because leaving a question is not answering it. A commit
+that *lands*, though, spends its scope: the listing is given back and then its
+marks are cleared (`leaveCommit`, then `clearSelection`), so a gold band cannot
+linger over an entry whose question has just been answered — and a push that fails
+after the commit does not put them back. The list keeps
 **the pane's own columns** and sorts by them: each changed path's metadata is read
 on entry through the listing's own reader (`fs:stat-entries`), in batches, so the
 size, date, mode and owner columns mean what they mean everywhere — a path git
-reports as deleted has none and its columns stay blank rather than showing zeros.
+reports as deleted has none, its columns stay blank rather than showing zeros, and
+its name is struck through as the listing's own deleted rows are. The row is
+`unread` until that metadata read answers, so the strike appears when the path is
+known gone rather than while the read is still out.
 It keeps the pane's **view mode** as well: `Alt+T` turns the list into the wall of
 thumbnails like any other set of rows, a changed image, clip or PDF drawn from its
 own file where one can be read and a path that is gone drawn as its icon, and

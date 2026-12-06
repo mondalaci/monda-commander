@@ -18,6 +18,7 @@ import type {
   GitChangeEvent,
   GitCommitResult,
   GitFileBase,
+  GitRestoreResult,
   GitStatus,
   HideOutcome,
   ImagePreview,
@@ -391,6 +392,10 @@ function remoteGit(target: Target): McGitApi {
     push: async () => ({
       ok: false,
       error: { code: 'ENOTSUP', message: 'Pushing is done on the local machine only' }
+    }),
+    restore: async (): Promise<Result<GitRestoreResult>> => ({
+      ok: false,
+      error: { code: 'ENOTSUP', message: 'Restoring is done on the local machine only' }
     }),
     watch: async (root) => {
       await request(id, 'git:watch', { path: root })

@@ -693,9 +693,15 @@ function cellClass(index: number): string {
   return `${base}${flash}`
 }
 
+/**
+ * The tile's name, in the green of a file that can be run — and struck through
+ * when git reports the path deleted, exactly as the details listing draws it: a
+ * committed deletion is the one thing a tile can show of a file that is not there.
+ */
 function nameClass(index: number): string {
   const entry = entries.value[index]
   if (!entry) return ''
+  if (entry.absent && entry.unread !== true) return 'line-through text-fg-dim'
   return isRunnable(entry) ? 'text-runnable' : ''
 }
 

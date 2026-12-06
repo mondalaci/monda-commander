@@ -59,6 +59,12 @@ export interface HelpContext {
   searchActive: boolean
   hideListed: boolean
   hasGit: boolean
+  /**
+   * Whether the cursor is on a path git reports as deleted — a struck-through row
+   * the directory no longer holds. Every ordinary cursor gesture refuses it, so
+   * the card says the two it does have rather than promising the rest.
+   */
+  cursorDeleted: boolean
   /** Whether the pane title carries the filesystem occupancy chip. */
   hasDisk: boolean
   previewKind: PreviewKind | null
@@ -84,6 +90,17 @@ function key(keys: string[], text: string): HelpHint {
 
 /** The hint groups the cursor row owns, trimmed of the ones a mode cannot use. */
 function rowHints(ctx: HelpContext): HelpHint[] {
+  // A deleted path has no bytes behind it, so opening, editing, renaming and the
+  // transfers are all refused by it; the two gestures it does carry are its
+  // row menu's Restore and the commit list that finishes the deletion.
+  if (ctx.cursorDeleted) {
+    return [
+      key([], 'Deleted in git — the path is not on disk.'),
+      key(['F2'], 'row menu — restore'),
+      key([COMMIT_KEY], 'commit the deletion')
+    ]
+  }
+
   // An archive is read-only, and its rows are not files its folder could be
   // moved or renamed in: there is nothing to edit, mark or transfer here. What
   // can be done with them is take them out — to the folder the archive is named
@@ -518,11 +535,18 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
             key(['Ctrl+=', 'Ctrl+-', 'Ctrl+0'], 'tile size'),
             key(['wheel'], 'grow / shrink tiles'),
             key(['Alt+T'], 'back to the listing'),
-            key(['Enter', 'double-click'], 'open'),
-            key(['F3'], 'view'),
-            key(['F4'], 'edit'),
-            key(['right-click'], 'mark'),
-            key(['Space'], 'play / size')
+            ...(ctx.cursorDeleted
+              ? [
+                  key(['F2'], 'row menu — restore'),
+                  key([COMMIT_KEY], 'commit the deletion')
+                ]
+              : [
+                  key(['Enter', 'double-click'], 'open'),
+                  key(['F3'], 'view'),
+                  key(['F4'], 'edit'),
+                  key(['right-click'], 'mark'),
+                  key(['Space'], 'play / size')
+                ])
           ]
     })
   } else {

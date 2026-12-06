@@ -20,6 +20,7 @@ import type {
   GitCommitResult,
   GitFileBase,
   GitPushResult,
+  GitRestoreResult,
   GitStatus,
   HideOutcome,
   ImagePreview,
@@ -243,6 +244,8 @@ const api: McApi = {
       ipcRenderer.invoke('git:commit', root, message, paths),
     push: (root: string): Promise<Result<GitPushResult>> =>
       ipcRenderer.invoke('git:push', root),
+    restore: (root: string, paths: string[]): Promise<Result<GitRestoreResult>> =>
+      ipcRenderer.invoke('git:restore', root, paths),
     watch: (root: string): Promise<void> => ipcRenderer.invoke('git:watch', root),
     unwatch: (root: string): Promise<void> => ipcRenderer.invoke('git:unwatch', root),
     onChanged: (handler: (event: GitChangeEvent) => void) => {

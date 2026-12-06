@@ -2,7 +2,7 @@
 import { computed, onMounted, ref } from 'vue'
 import type { PaneEntry } from '@renderer/composables/useDirectory'
 
-const props = defineProps<{ entries: PaneEntry[] }>()
+const props = defineProps<{ entries: PaneEntry[]; git: boolean }>()
 
 defineEmits<{
   (event: 'confirm'): void
@@ -72,7 +72,11 @@ function onKey(event: KeyboardEvent): void {
 
       <div class="flex flex-col gap-2 px-4 py-3">
         <p class="text-ui-sm text-fg-dim">
-          This cannot be undone.
+          <template v-if="git">
+            Tracked entries stay in the listing, struck through, until committed; untracked ones
+            cannot be undone.
+          </template>
+          <template v-else>This cannot be undone.</template>
           <template v-if="hasDirectory"> Directories are removed with everything in them.</template>
         </p>
       </div>

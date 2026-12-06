@@ -10,9 +10,11 @@ import type {
   GitCommitResult,
   GitFileBase,
   GitPushResult,
+  GitRestoreResult,
   GitStatus,
   Result
 } from '@shared/types'
+import { isUnmerged } from '@shared/git'
 import { parseStatus } from '../gitStatus'
 
 /**
@@ -566,6 +568,101 @@ async function commitPaths(
 }
 
 /**
+ * Put deleted paths back as git has them. Read by the pane's deleted row, whose
+ * one gesture this is: a path the index still holds is restored from the index
+ * (so a modification that was staged and then deleted comes back with the content
+ * that was staged), while one the index has already marked deleted is restored
+ * from HEAD on both sides — which undoes the staged deletion as well. A folder
+ * restores every deleted record under it, from the status this reads once, and an
+ * unmerged path is refused: restoring is not a resolution.
+ *
+ * The records are what decide, not the paths the user named, because a folder's
+ * deletions can be a mix of the two sides. A status that already matches the
+ * classification is the one that produced the row, so the answer is consistent
+ * with what the user was looking at; anything else under the path is left alone.
+ */
+async function restorePaths(root: string, paths: string[]): Promise<Result<GitRestoreResult>> {
+  if (!(await gitAvailable())) return notARepo<GitRestoreResult>()
+
+  const status = await statusFor(root)
+  if (!status.ok) return { ok: false, error: status.error }
+
+  // Work-tree-relative the way git prints them, so a status record and a path the
+  // user named can be compared the same way on every platform.
+  const wanted: string[] = []
+  for (const path of paths) {
+    const rel = relative(root, path)
+    if (rel === '' || rel === '..' || rel.startsWith(`..${sep}`)) {
+      return {
+        ok: false,
+        error: { code: 'EINVAL', message: `${path} is outside the work tree` }
+      }
+    }
+    wanted.push(rel.split(sep).join('/'))
+  }
+  const under = (rel: string): boolean =>
+    wanted.some((base) => rel === base || rel.startsWith(`${base}/`))
+
+  const fromHead: string[] = []
+  const fromIndex: string[] = []
+  const conflicted: string[] = []
+
+  for (const file of status.data.files) {
+    // A `/`-suffixed record is a wholly untracked directory, which is no deletion.
+    if (file.path.endsWith('/') || !under(file.path)) continue
+    const index = file.index === '.' ? ' ' : file.index
+    const worktree = file.worktree === '.' ? ' ' : file.worktree
+    if (isUnmerged(index, worktree)) conflicted.push(file.path)
+    else if (index === 'D') fromHead.push(file.path)
+    else if (worktree === 'D') fromIndex.push(file.path)
+  }
+
+  if (conflicted.length > 0) {
+    return {
+      ok: false,
+      error: {
+        code: 'EGIT',
+        message: `${conflicted[0]} is unmerged — resolve the conflict to restore it`
+      }
+    }
+  }
+  if (fromHead.length + fromIndex.length === 0) {
+    return {
+      ok: false,
+      error: { code: 'ENOENT', message: 'Nothing to restore — the path is not deleted' }
+    }
+  }
+
+  try {
+    for (let at = 0; at < fromHead.length; at += ADD_BATCH) {
+      await gitWith(
+        [
+          '-C',
+          root,
+          'restore',
+          '--source=HEAD',
+          '--staged',
+          '--worktree',
+          '--',
+          ...fromHead.slice(at, at + ADD_BATCH)
+        ],
+        COMMIT_TIMEOUT_MS
+      )
+    }
+    for (let at = 0; at < fromIndex.length; at += ADD_BATCH) {
+      await gitWith(
+        ['-C', root, 'restore', '--worktree', '--', ...fromIndex.slice(at, at + ADD_BATCH)],
+        COMMIT_TIMEOUT_MS
+      )
+    }
+    noteRepoWritten(root)
+    return { ok: true, data: { restored: paths } }
+  } catch (error) {
+    return { ok: false, error: toGitError(error) }
+  }
+}
+
+/**
  * Push the current branch to its upstream. No refspec is named: `git push` with
  * none is exactly "the branch I am on goes where it already goes", which is the
  * only thing the dialog offers. A branch with no upstream is the caller's to
@@ -660,6 +757,26 @@ export function registerGitHandlers(): void {
     (_event, root: string): Promise<Result<GitPushResult>> => {
       if (typeof root !== 'string' || root.length === 0) return Promise.resolve(notARepo<GitPushResult>())
       return pushBranch(root)
+    }
+  )
+
+  ipcMain.handle(
+    'git:restore',
+    (_event, root: string, paths: string[]): Promise<Result<GitRestoreResult>> => {
+      if (typeof root !== 'string' || root.length === 0) {
+        return Promise.resolve(notARepo<GitRestoreResult>())
+      }
+      if (
+        !Array.isArray(paths) ||
+        paths.length === 0 ||
+        paths.some((path) => typeof path !== 'string' || path.length === 0)
+      ) {
+        return Promise.resolve({
+          ok: false,
+          error: { code: 'EINVAL', message: 'Select a deleted entry to restore' }
+        })
+      }
+      return restorePaths(root, paths)
     }
   )
 }

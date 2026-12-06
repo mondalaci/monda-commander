@@ -158,7 +158,10 @@ list. `Ctrl+G` again (or a click on the title bar's git chip) asks
 for the message of what is still marked and commits exactly those paths, pushing
 the branch to its upstream when the dialog's box is ticked — a branch with no
 upstream, or a detached HEAD, has nothing to push to and says so. `Esc` gives the
-listing back. The commit list's marks are the staging set, so the file operations
+listing back with its marks as they were; a commit that *lands* spends them — the
+listing comes back unmarked, since the marks were the commit's scope and their
+question is answered. The commit list's marks are the staging set, so the file
+operations
 (`F5`/`F6`/`F8`) and the row menu's copy/move/delete are refused there; the row
 menu offers Commit, Mark and View instead, and the pane's preview strip keeps
 previewing the row under the cursor. It is a *local* gesture: a pane on a remote
@@ -167,6 +170,18 @@ keeps the dialog open with git's own message in it, so the message can be fixed;
 push that failed *after* the commit landed says so in the pane's notice.
 It is a chord rather than a function key because F5–F8 are the file operations and
 F9 is the menu bar in every orthodox file manager,
+
+a path git reports as deleted keeps its row until the deletion is committed: the
+listing draws it struck through and dimmed — a whole deleted folder as one struck
+folder row at its parent — with the status's dot, blank metadata and no preview.
+It is not a file any more, so `Enter`, `F3`/`F4`/`Shift+F4`, `Shift+F6` and
+`F5`/`F6`/`F8` say so in the pane's notice rather than acting on it, and `Insert`,
+`*`, `+`/`-` and `Space` leave it alone (a mark is a promise about the transfers,
+and there are no bytes behind the row), and its own menu — the right press, `F2` —
+is the two gestures it does have: `R` restores it from git, which is local-only and
+refused while a conflict is unresolved, and `Ctrl+G` takes the commit list where
+the deletion is committed. The commit list draws the same strike on its own
+deletions,
 
 `Ctrl+T` opens a new terminal — a fresh workspace (two panes at home plus a new
 shell) at the right of the tab strip, focused — `Ctrl+W` closes the active one

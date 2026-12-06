@@ -6062,10 +6062,16 @@ function rowClass(index: number): string {
  * lib/executable.ts). A marked row keeps it, the one under the cursor included —
  * that row carries the mark in its band (see `rowClass`), so nothing here has to
  * take the green away.
+ *
+ * A path git reports as deleted has no bytes behind it, so its name is struck
+ * through and dimmed instead: in the listing that is the row's own state, and in
+ * the commit list it is how a deletion reads before it is committed.
  */
 function nameClass(index: number): string {
   const entry = props.controller.state.entries[index]
   if (!entry) return ''
+  // A commit-list row that has not been read yet is blank, not known to be gone.
+  if (entry.absent && entry.unread !== true) return 'line-through text-fg-dim'
   return isRunnable(entry) ? 'text-runnable' : ''
 }
 
