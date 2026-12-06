@@ -882,15 +882,21 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   preview or tile read), drawn with its name struck through and dim
   (`nameClass`) and the status's own dot; the hide mode covers a name there as it
   does a listing row. An untracked path is never one: nothing about it is pending.
-- **A deleted row carries two gestures and refuses the rest.** `refuseDeleted`
-  (the cursor) is called by `Enter`/`activateRow`, `F3`/`F4`/`Shift+F4`, rename,
-  link-edit and the four operations whose target set is empty — a mark is a
-  promise about F5/F6/F8 and a deleted path has no bytes — so the copy, move,
-  delete and compress dialogs open only when there are real targets (marks always
-  beat the cursor). Marks skip the row (`markable`), except in the commit list,
-  where a deletion is exactly what a mark is for. Its row menu is **Restore**
-  (`R`, local only) and **Commit…** (`Ctrl+G`), and the F1 card for the row says
-  those two instead of the gestures it refuses.
+- **A deleted row is markable, and a mark that holds one is refused by the file
+  operations.** A mark on a deleted row is how the commit gesture is narrowed to
+  that deletion: `Insert` and the right press take it, `pruneSelection` keeps it
+  across a re-list (the row is on screen), and `Ctrl+G` then opens the commit list
+  holding only the changes picked. In a listing the sweeps keep their own rule —
+  `*` and `+` leave a deletion out when they mark, because a sweep there is for
+  things to transfer — while `*` and `-` take the mark away, so a set made for the
+  commit can always be put down; in the commit list a deletion is a target like
+  any other. `refuseDeleted('marks')` refuses F5/F6/F8/Compress when a marked row
+  is deleted: the whole gesture, rather than copying the present half and losing
+  the rest, because a mark is a promise about what those keys act on and the
+  footer and the menu count it. The cursor-scope `refuseDeleted()` is what
+  `Enter`/`activateRow`, `F3`/`F4`/`Shift+F4`, rename and link-edit use. The row's
+  menu is **Restore** (`R`, local only) and **Commit…** (`Ctrl+G`), and the F1
+  card says so.
 - **Restore is `git:restore`, and it undoes the deletion rather than writing over
   it.** Main reads the status once and restores each record from the index when
   the index still holds it — a modification that was staged and then deleted comes

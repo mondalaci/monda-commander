@@ -557,12 +557,15 @@ export interface PaneController {
   createDirectory(name: string): Promise<string | null>
   deleteEntries(transferId?: string): Promise<TransferOutcome>
   /**
-   * Refuse the gesture when the row under the cursor is a path git reports as
-   * deleted and the directory does not hold: it has no bytes to open, copy, move,
-   * rename or delete, and its own menu is where Restore lives. Answers whether it
-   * refused, so a key handler can say so and stop. The commit list is exempt.
+   * Refuse the gesture when what it would act on is a path git reports as deleted
+   * and the directory does not hold. `scope` is `'cursor'` for the gestures that
+   * take the row under the cursor (Enter, the openers, rename, link-edit) and
+   * `'marks'` for the transfers and Compress, which take the marks when there are
+   * any and the cursor otherwise — a marked set holding a deleted row is refused
+   * whole rather than losing it silently. Answers whether it refused, so a key
+   * handler can say so and stop. The commit list is exempt.
    */
-  refuseDeleted(): boolean
+  refuseDeleted(scope?: 'cursor' | 'marks'): boolean
   /**
    * Put the row under the cursor back as git has it — the one gesture a deleted
    * row carries, and only on this machine (the relay has no restore op). Answers
@@ -885,7 +888,9 @@ function diffEntries(before: PaneEntry[], after: PaneEntry[]): Set<string> {
  * when nothing before the departed entry survives does the cursor fall forward.
  *
  * This is the one rule for a vanished cursor, so `F8` needs no walk of its own:
- * the rows it deleted are simply absent from the listing handed back in.
+ * the rows it deleted are absent from the listing handed back in — or, in a
+ * repository, still there as the deletion's own struck-through row, which is
+ * where the cursor stays.
  */
 function resolveAnchor(
   rows: PaneEntry[],
@@ -1048,13 +1053,10 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
-   * The deleted paths the rows last carried, and the key they made. A mark is a
-   * promise about F5/F6/F8, and a deleted path has nothing to copy or remove, so
-   * the first set is what `setSelected` and `pruneSelection` refuse. The key is
-   * how a status read that changed only a deletion is told from one that changed
-   * a modification: only the former needs the rows rebuilt.
+   * The deleted paths the rows last carried, as one key: how a status read that
+   * changed which paths are deletions is told from one that changed only a
+   * modification — only the former needs the rows rebuilt.
    */
-  let ghostPathSet = new Set<string>()
   let ghostKeySeen = ''
 
   /**
@@ -1114,9 +1116,6 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
         ? state.allEntries.filter((entry) => !names.has(entry.name))
         : state.allEntries
     const ghosts = ghostPathsNow()
-    // What the rows say about deletions, kept for the paths the gestures have to
-    // refuse a mark on — and for knowing whether a status read changed anything.
-    ghostPathSet = new Set(ghosts.map((ghost) => ghost.path))
     ghostKeySeen = ghosts.map((ghost) => ghost.path).join('\n')
     return toRows(
       [...entries, ...ghosts.map(ghostRow)],
@@ -1189,16 +1188,12 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * Drop marks for rows that are no longer on screen — an entry that left the
    * directory, or one the hide mode is now covering. A mark is a promise about
    * what F5/F6/F8 act on, and an invisible one would make the footer's count
-   * disagree with what those keys do.
+   * disagree with what those keys do. A deleted row is on screen, so its mark
+   * stays: it is how the commit gesture is narrowed to that deletion.
    */
   function pruneSelection(): void {
     if (state.selected.size === 0) return
-    // A path git reports as deleted is on screen but not on disk: a mark on it
-    // would make F5/F6/F8 a promise about bytes that are not there. The mark a
-    // delete leaves behind is dropped here, exactly as one for a row that left.
-    const visible = new Set(
-      state.allRows.filter((row) => !ghostPathSet.has(row.path)).map((row) => row.path)
-    )
+    const visible = new Set(state.allRows.map((row) => row.path))
     for (const path of [...state.selected]) {
       if (!visible.has(path)) state.selected.delete(path)
     }
@@ -2649,12 +2644,13 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * marked to begin with: the gesture's common case is "commit what changed", and
    * the user then unmarks what should not go in — which is why the whole list
    * arrives as the selection rather than as a blank one. When the pane already has
-   * a selection, the list is the changes *it* holds — a marked folder including
-   * everything under it — so the marks made on the listing are the scope of the
-   * commit; a selection with no changed entry in it is refused with the pane's
-   * notice rather than opening an empty list. The pane's own directory is held
-   * aside exactly as quick cd's is, so leaving the mode is a restore, and the
-   * pane's columns are untouched: the list fills them as the files answer.
+   * a selection, the list is the changes *it* holds — a marked file is itself, a
+   * deleted row's mark is that deletion, a marked folder includes everything under
+   * it — so the marks made on the listing are the scope of the commit; a selection
+   * with no changed entry in it is refused with the pane's notice rather than
+   * opening an empty list. The pane's own directory is held aside exactly as quick
+   * cd's is, so leaving the mode is a restore, and the pane's columns are
+   * untouched: the list fills them as the files answer.
    */
   function beginCommit(): void {
     const view = state.git
@@ -2978,15 +2974,15 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
-   * Whether a row can carry a mark. In a listing a mark is a promise about what
-   * F5/F6/F8 act on, and a path git reports as deleted has nothing on disk to
-   * copy or remove — it is committed or restored from its own menu instead. In
-   * the commit list the marks *are* the staging set, and a deletion is exactly
-   * what they are for, so the mode is the one place an absent row is a target.
+   * Whether a row can carry a mark. Every row but the `..` can, deleted ones
+   * included: a mark on a deleted row is how the commit gesture is narrowed to
+   * that deletion, and the transfer gestures refuse a marked set holding one
+   * rather than quietly dropping it. `*` and `+` are the exception on purpose —
+   * a sweep is for things to transfer, so they leave deletions out when they
+   * mark (though they still take a mark away).
    */
   function markable(entry: PaneEntry): boolean {
-    if (entry.isParent) return false
-    return state.commit !== null || !entry.absent
+    return !entry.isParent
   }
 
   function selectedCount(): number {
@@ -3025,22 +3021,13 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // A right-press on a quick cd row is the menu, never a mark: the list is not
     // a selection of things to transfer.
     if (state.quickCd) return
-    // The same promise `isSelected` keeps: a path the listing has only as a
-    // deletion cannot be marked in a listing. The commit list is the exception —
-    // there a deletion's mark is the decision to commit it.
-    if (value && state.commit === null && ghostPathSet.has(path)) return
     if (value) state.selected.add(path)
     else state.selected.delete(path)
   }
 
   function toggleSelection(): void {
     const entry = current()
-    if (!entry || !markable(entry)) {
-      // A deleted row is not a thing to mark, but the key still walks down the
-      // listing: it is the same key whether the row under it can be taken or not.
-      if (entry && !entry.isParent) moveCursor(1)
-      return
-    }
+    if (!entry || !markable(entry)) return
 
     if (state.selected.has(entry.path)) state.selected.delete(entry.path)
     else state.selected.add(entry.path)
@@ -3066,15 +3053,22 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * drag them into whatever transfer follows. The ".." row is not an entry. Drawn
    * from `allRows` rather than the filtered view, exactly as `selectionTargets`
    * is, so a filter can never hide a mark from the actions.
+   *
+   * A deleted row is the same kind of thing on the way in — a sweep is for what
+   * can be transferred — so a listing marks only the files that are there. The
+   * commit list is the exception, because its marks are the staging set and a
+   * deletion is a target like any other. Taking marks away is about the marks
+   * rather than about what they could be spent on, so it reaches every row, a
+   * deletion included: `*` can always put a mixed set down.
    */
   function toggleSelectAll(): void {
-    const files = state.allRows.filter(
-      (row) => !row.isParent && row.kind !== 'directory' && markable(row)
-    )
-    if (files.length === 0) return
+    const files = state.allRows.filter((row) => !row.isParent && row.kind !== 'directory')
+    const targets = state.commit !== null ? files : files.filter((row) => !row.absent)
 
-    const allMarked = files.every((row) => state.selected.has(row.path))
-    for (const row of files) {
+    // With nothing to mark — a folder of deletions in a listing, say — the answer
+    // is "everything is marked already", so the key puts the marks away.
+    const allMarked = targets.length === 0 || targets.every((row) => state.selected.has(row.path))
+    for (const row of allMarked ? files : targets) {
       if (allMarked) state.selected.delete(row.path)
       else state.selected.add(row.path)
     }
@@ -3093,6 +3087,12 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * actions. The cursor stays where it is: this is a sweep over a listing, not a
    * per-row mark that walks down it (that is `Insert`). A quick cd row is a
    * bookmark and not a thing to transfer, so the mode has no marks to give.
+   *
+   * As with `*`, a listing's sweep takes only what is there: a deleted row is not
+   * a thing to transfer, so `+` leaves it out there — while the commit list marks
+   * it, since its marks are the staging set. Taking marks away is about the
+   * marks, so `-` reaches every row in both modes, which is how a set made for the
+   * commit is put down again.
    */
   function selectByMask(
     mask: string,
@@ -3105,6 +3105,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     for (const row of state.allRows) {
       if (!markable(row)) continue
       if (options.filesOnly && row.kind === 'directory') continue
+      if (select && row.absent && state.commit === null) continue
       if (!matches(row.name)) continue
       if (select) state.selected.add(row.path)
       else state.selected.delete(row.path)
@@ -3115,6 +3116,11 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * What a transfer acts on: the marks if any are set, otherwise the entry
    * under the cursor. The ".." row is never a target, and a filter does not
    * hide a mark — every mark in the pane is used, matched in listing order.
+   *
+   * A deleted row's mark is in that set too, and the caller refuses the whole
+   * gesture when one is (`refuseDeleted('marks')`): the footer counts the marks
+   * and the menu labels say what they will take, so copying the present half and
+   * quietly losing the rest would make both a lie.
    */
   function selectionTargets(): PaneEntry[] {
     if (state.selected.size > 0) {
@@ -3343,11 +3349,12 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     }
 
     // Drop the marks that are gone, keep any that failed so a retry still
-    // knows what the user meant, then re-list in place. The cursor needs nothing
-    // done for it here: `refresh` settles it on the row closest before the one
-    // that went, over the rows the filter is showing, so an entry this delete
-    // took — the one under the cursor or not — falls the same way an externally
-    // deleted one does.
+    // knows what the user meant, then re-list in place. The delete spends its
+    // marks: a row that comes back as a deletion is unmarked, and marking it
+    // again is how it is picked for the commit. In a repository the cursor stays
+    // on the row, which is now the struck-through deletion; elsewhere the entry
+    // left the listing and `refresh` settles the cursor on the row closest before
+    // it, over the rows the filter is showing.
     for (const removed of result.data.deleted) state.selected.delete(removed)
     if (state.find !== null) dropFindRows(result.data.deleted)
 
@@ -3464,21 +3471,32 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
-   * Whether a gesture has to refuse the row under the cursor because git reports
-   * it as deleted and the directory does not hold it. A deleted row has no bytes
-   * to open, copy, move, rename or delete — quietly letting F5/F8 act on one would
-   * report a missing file as a failed copy — and the one gesture it does have is
-   * its row menu's Restore. The commit list is exempt: an absent row there is a
-   * changed path like any other, and Enter reveals it as it always has.
+   * Whether a gesture has to refuse what it would act on because git reports it
+   * as deleted and the directory does not hold it. A deleted row has no bytes to
+   * open, copy, move, rename or delete; its mark is how the commit gesture is
+   * narrowed to it, and its own menu is where it is committed or restored.
+   *
+   * `scope` is the rows the gesture would take. The cursor is Enter's, the
+   * openers' and a rename's, whatever is marked; a transfer takes the marks when
+   * there are any and the cursor otherwise, exactly as `selectionTargets` reads
+   * them — so a marked set holding a deleted row is refused whole rather than
+   * quietly losing that row from the copy. The commit list is exempt: an absent
+   * row there is a changed path like any other.
    *
    * Answers whether it refused, so a key handler can say so and stop.
    */
-  function refuseDeleted(): boolean {
+  function refuseDeleted(scope: 'cursor' | 'marks' = 'cursor'): boolean {
     if (state.commit !== null) return false
-    const entry = current()
-    if (!entry?.absent) return false
-    state.error =
-      api.target.kind === 'local'
+
+    const takesMarks = scope === 'marks' && state.selected.size > 0
+    const blocked = takesMarks
+      ? state.allRows.some((row) => row.absent === true && state.selected.has(row.path))
+      : current()?.absent === true
+    if (!blocked) return false
+
+    state.error = takesMarks
+      ? 'A marked entry is deleted in git — unmark it, or commit it first'
+      : api.target.kind === 'local'
         ? 'Deleted in git — restore it from the row menu'
         : 'Deleted in git — restore or commit it in the terminal on that host'
     return true

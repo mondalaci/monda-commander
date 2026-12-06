@@ -175,13 +175,17 @@ a path git reports as deleted keeps its row until the deletion is committed: the
 listing draws it struck through and dimmed — a whole deleted folder as one struck
 folder row at its parent — with the status's dot, blank metadata and no preview.
 It is not a file any more, so `Enter`, `F3`/`F4`/`Shift+F4`, `Shift+F6` and
-`F5`/`F6`/`F8` say so in the pane's notice rather than acting on it, and `Insert`,
-`*`, `+`/`-` and `Space` leave it alone (a mark is a promise about the transfers,
-and there are no bytes behind the row), and its own menu — the right press, `F2` —
-is the two gestures it does have: `R` restores it from git, which is local-only and
-refused while a conflict is unresolved, and `Ctrl+G` takes the commit list where
-the deletion is committed. The commit list draws the same strike on its own
-deletions,
+`F5`/`F6`/`F8` say so in the pane's notice rather than acting on it, and `Space`
+leaves it alone — but it *can* be marked, with `Insert` or the right press, and
+that is how `Ctrl+G` is narrowed to that one deletion: the commit list then holds
+only the changes picked. In a listing `*` and `+` leave a deleted row out when
+they mark (a sweep there is for things to transfer), while `*` and `-` do take the
+mark away; in the commit list a deletion is marked and unmarked like any other
+change. `F5`/`F6`/`F8` refuse a marked set that holds one rather than copying the
+rest and losing it. Its own menu — the right press, `F2` — is the two gestures it
+does have: `R` restores it from git, which is local-only and refused while a
+conflict is unresolved, and `Ctrl+G` takes the commit list where the deletion is
+committed. The commit list draws the same strike on its own deletions,
 
 `Ctrl+T` opens a new terminal — a fresh workspace (two panes at home plus a new
 shell) at the right of the tab strip, focused — `Ctrl+W` closes the active one

@@ -1922,12 +1922,19 @@ and `restoreListing` re-derives the rows on the way out; a commit of a deletion
 therefore leaves no ghost behind.
 
 They are rows, not files, and every gesture that expects bytes refuses them by
-name (`refuseDeleted`): Enter, the three openers, rename, the link editor and the
-operations whose target set came up empty. A mark is a promise about what F5/F6/F8
-act on, so a deleted path is not markable in a listing — the one exception is the
-commit list, where the marks *are* the staging set and a deletion is precisely what
-they are for. The row's menu carries the two things it can do: commit it (the
-commit list, narrowed by whatever else is marked) and restore it.
+name (`refuseDeleted`): Enter, the three openers and rename take the cursor, while
+a transfer takes the marks when there are any — and a marked set holding a deleted
+row is refused whole rather than quietly losing that row from the copy, because a
+mark is a promise about what F5/F6/F8 act on and the footer counts it.
+
+Being markable is the point, in fact: a mark on a deleted row is how `Ctrl+G` is
+narrowed to that one deletion, so the row is marked by hand (`Insert`, the right
+press) and kept marked across a re-list. In a listing the sweeps keep their own
+meaning — `*` and `+` are a picking of things to transfer, so they leave a
+deletion out when they mark — while in the commit list a deletion is a target like
+any other; both do take marks away, so a set made for the commit is never stuck.
+The row's menu carries the two things it can do: commit it (the commit list,
+narrowed by whatever else is marked) and restore it.
 
 Restore is as much the point as the strike is: a mistaken F8 in a repository is
 undoable until it is committed. `git restore` is not one command for the case,

@@ -2046,15 +2046,14 @@ function inCommitList(pane: PaneController): boolean {
 
 function requestDelete(): void {
   if (inCommitList(activePane.value)) return
+  // A marked set holding a deleted row is refused whole — nothing can remove a
+  // path that is not there — and with nothing marked, a deleted row under the
+  // cursor is what the notice is about.
+  if (activePane.value.refuseDeleted('marks')) return
   // Capture the targets now: the pane can refresh under the dialog, but what is
   // shown (and what is deleted on confirm) must be what was highlighted.
   const targets = activePane.value.deletionTargets()
-  if (targets.length === 0) {
-    // A delete with nothing to take is a deleted row under the cursor, which says
-    // so rather than doing nothing; marks always take precedence over the cursor.
-    activePane.value.refuseDeleted()
-    return
-  }
+  if (targets.length === 0) return
   deleteInRepo.value = activePane.value.state.git !== null
   deleteTargets.value = targets
 }
@@ -2115,13 +2114,10 @@ async function restoreDeleted(pane: PaneController): Promise<void> {
  */
 function requestCopy(): void {
   if (inCommitList(activePane.value)) return
+  if (activePane.value.refuseDeleted('marks')) return
   const targets = activePane.value.selectionTargets()
   const destination = inactivePane.value.state.path
-  if (targets.length === 0) {
-    activePane.value.refuseDeleted()
-    return
-  }
-  if (!destination) return
+  if (targets.length === 0 || !destination) return
   copyJob.value = { entries: targets, source: activePane.value.state.path, destination }
 }
 
@@ -2200,13 +2196,10 @@ async function confirmCopy(destination: string): Promise<void> {
  */
 function requestMove(): void {
   if (inCommitList(activePane.value)) return
+  if (activePane.value.refuseDeleted('marks')) return
   const targets = activePane.value.selectionTargets()
   const destination = inactivePane.value.state.path
-  if (targets.length === 0) {
-    activePane.value.refuseDeleted()
-    return
-  }
-  if (!destination) return
+  if (targets.length === 0 || !destination) return
   moveJob.value = { entries: targets, source: activePane.value.state.path, destination }
 }
 
@@ -2402,11 +2395,9 @@ function requestCompress(pane: PaneController = activePane.value): void {
   // machine without 7z can write none of the formats either.
   if (pane.api.target.kind !== 'local' || !archiveSupported.value) return
   if (isArchivePath(pane.state.path) || pane.state.quickCd) return
+  if (pane.refuseDeleted('marks')) return
   const targets = pane.selectionTargets()
-  if (targets.length === 0) {
-    pane.refuseDeleted()
-    return
-  }
+  if (targets.length === 0) return
   compressJob.value = {
     entries: targets,
     dir: pane.state.path,
