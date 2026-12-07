@@ -1,9 +1,13 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import FilePanel from '@renderer/components/FilePanel.vue'
+import MountMenu from '@renderer/components/MountMenu.vue'
 import { useDirectory, type PaneController } from '@renderer/composables/useDirectory'
 import { createTargetApi } from '@renderer/lib/targetApi'
 import { targetApiKey } from '@renderer/lib/targetContext'
+import { isMountMenuKey, type MountMenuRequest } from '@renderer/lib/mountMenu'
+import { loadPaneState } from '@renderer/lib/paneState'
+import { loadPreviewSupport } from '@renderer/lib/preview'
 import type { DirEntry } from '@shared/types'
 import {
   PICKER_NAME_KEY,
@@ -53,6 +57,60 @@ const pane: PaneController = useDirectory('left', {
  */
 const panel = ref<InstanceType<typeof FilePanel> | null>(null)
 
+/**
+ * The filesystems dropdown, dropped from the pane's occupancy chip. The menu is
+ * one of the app's own surfaces — one component, one keyboard model — so the
+ * dialog hosts the same `MountMenu` the workspace does, over its one local pane.
+ * A click engages it and a second click puts it away; a hover only peeks, which
+ * is the component's own distinction carried by `focused`.
+ */
+const mountMenu = ref<{
+  anchor: MountMenuRequest['anchor']
+  focused: boolean
+} | null>(null)
+
+/** The menu as a component, for the two questions the dialog has to ask it. */
+const mountMenuRef = ref<InstanceType<typeof MountMenu> | null>(null)
+
+function openMountMenu(request: MountMenuRequest): void {
+  const open = mountMenu.value
+  if (open !== null) {
+    // A click while the menu is up escalates a peek, and a second engaged click
+    // puts it away — the chip's own toggle, exactly as the workspace's does.
+    if (!request.focus) return
+    if (open.focused) {
+      closeMountMenu()
+      return
+    }
+    open.focused = true
+    mountMenuRef.value?.focusPanel()
+    return
+  }
+  mountMenu.value = { anchor: request.anchor, focused: request.focus }
+}
+
+function closeMountMenu(): void {
+  mountMenu.value = null
+}
+
+/**
+ * Ask for the filesystems menu from the keyboard — Alt+M, the chip's click
+ * without a pointer, anchored to this pane's own chip. A pane whose chip is not
+ * drawn (quick cd, where the meter would read a folder the list is not showing)
+ * has no filesystem reading to drop a menu from, so the key does nothing.
+ */
+function requestMountMenu(): void {
+  const anchor = panel.value?.mountAnchor() ?? null
+  if (anchor === null) return
+  openMountMenu({ anchor, focus: true })
+}
+
+/** A pick is a place: the pane goes there and the menu goes first. */
+function chooseMount(mount: string): void {
+  mountMenu.value = null
+  void pane.navigateTo(mount)
+}
+
 const title = computed(() => request.value?.title ?? 'Open File')
 const acceptLabel = computed(() => request.value?.acceptLabel ?? 'Open')
 
@@ -68,6 +126,20 @@ const isSaveFiles = computed(() => request.value?.mode === 'save-files')
 const nameInput = ref<HTMLInputElement | null>(null)
 /** What the user typed, or the name the asking application proposed. */
 const saveName = ref('')
+
+/**
+ * The name field's hover text: what the field is, and the key that brings the
+ * keyboard back to it. The keys are not drawn on the dialog as chips — a dialog
+ * is not a menu, and two little key-caps beside the field and the accept button
+ * took the eye from the answer — so the tooltip is where each control names its
+ * own chord.
+ */
+const nameHint = `The name the file is saved under (${PICKER_NAME_LABEL})`
+
+/** The accept button's hover text, for the save whose answer the chord makes. */
+const acceptHint = computed(() =>
+  isSave.value ? `Answers the save from wherever the keyboard is (${PICKER_SAVE_LABEL})` : undefined
+)
 
 /** Put the keyboard in the name field with its text selected, so typing replaces it. */
 function focusName(): void {
@@ -313,10 +385,12 @@ function activateRow(): void {
 /**
  * The pane's own gestures that are not the cursor: `Alt+S` opens the incremental
  * search (its input takes the keyboard, and typing filters the rows) and closes
- * it again, `Alt+T` switches between the listing and the thumbnail wall, and
- * `Alt+C` puts the quick cd bookmarks in the pane's rows. They are mc's keys for
- * the same things — Search, ChangeListingFormat, and the panel list — and no
- * shell is behind them here to want them first, as readline does in the browser.
+ * it again, `Alt+T` switches between the listing and the thumbnail wall, `Alt+C`
+ * puts the quick cd bookmarks in the pane's rows, and `Alt+M` drops the
+ * filesystems from the occupancy chip. They are mc's keys for the same things —
+ * Search, ChangeListingFormat, and the panel list — plus the app's own mounts
+ * menu, and no shell is behind them here to want them first, as readline does in
+ * the browser.
  */
 function onAltKey(event: KeyboardEvent): boolean {
   if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
@@ -334,6 +408,11 @@ function onAltKey(event: KeyboardEvent): boolean {
   if (event.code === 'KeyC') {
     event.preventDefault()
     pane.toggleQuickCd()
+    return true
+  }
+  if (event.code === 'KeyM') {
+    event.preventDefault()
+    requestMountMenu()
     return true
   }
   return false
@@ -373,6 +452,33 @@ function onKey(event: KeyboardEvent): void {
       overwrite.value = null
     }
     return
+  }
+
+  // The filesystems dropdown holds the keyboard only when it was engaged — a
+  // click or Alt+M. A hover peek opens under the pointer without taking the
+  // keyboard from the listing, so only Escape (its dismissal) is claimed there.
+  const mounts = mountMenu.value
+  if (mounts !== null) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
+      closeMountMenu()
+      return
+    }
+    // Alt+M again is the chip clicked a second time: an engaged menu goes.
+    if (mounts.focused && isMountMenuKey(event)) {
+      event.preventDefault()
+      event.stopPropagation()
+      closeMountMenu()
+      return
+    }
+    if (mounts.focused) {
+      if (!mountMenuRef.value?.ownsKey(event.target)) {
+        event.preventDefault()
+        event.stopPropagation()
+      }
+      return
+    }
   }
 
   // The accept button's own chord: from anywhere in a save dialog `Ctrl+S`
@@ -516,6 +622,15 @@ onMounted(async () => {
   if (asked.mode === 'save') {
     focusName()
   }
+  // The dialog's pane is the app's own listing, so it is built on the app's own
+  // remembered state: the hide mode (what a folder's `.mchide` list is applied
+  // with) and the quick cd bookmarks. `App.vue` asks the same state the same way
+  // before it starts its panes; a picker that skipped it was a pane with neither.
+  await loadPaneState()
+  // What a row can show in the footer — a PDF page, a CAD model, a clip Chromium
+  // cannot decode — is the machine's own answer, the same one the app's panes ask
+  // for; each lands in its ref, so a preview re-derives itself when it arrives.
+  loadPreviewSupport()
   await pane.init()
   if (asked.currentFolder !== null) await pane.navigateTo(asked.currentFolder)
   // A save that proposes a name puts the cursor on the entry it would land on, so
@@ -565,6 +680,7 @@ onBeforeUnmount(() => {
         :tab-target="target"
         active
         @activate="activateRow"
+        @mounts="openMountMenu"
       />
     </main>
 
@@ -578,12 +694,10 @@ onBeforeUnmount(() => {
     >
       <label
         for="picker-name"
-        class="flex shrink-0 items-center gap-1.5 text-ui-sm text-fg-dim"
+        class="flex shrink-0 items-center text-ui-sm text-fg-dim"
+        :title="nameHint"
       >
         Name
-        <span class="rounded border border-border bg-bg-alt px-1 text-2xs leading-4">
-          {{ PICKER_NAME_LABEL }}
-        </span>
       </label>
       <input
         id="picker-name"
@@ -594,6 +708,7 @@ onBeforeUnmount(() => {
         :class="shownNameError ? 'border-danger' : 'border-border focus:border-accent-strong'"
         spellcheck="false"
         autocomplete="off"
+        :title="nameHint"
         @input="saveError = null"
       />
       <span
@@ -622,17 +737,27 @@ onBeforeUnmount(() => {
         type="button"
         class="flex items-center rounded border border-accent-strong bg-accent-strong px-3 py-1 text-ui text-white hover:bg-accent disabled:border-border disabled:bg-surface disabled:text-fg-dim"
         :disabled="!canAccept"
+        :title="acceptHint"
         @click="accept"
       >
         {{ acceptLabel }}
-        <span
-          v-if="isSave"
-          class="ml-1.5 rounded border border-border bg-bg-alt px-1 text-2xs leading-4"
-        >
-          {{ PICKER_SAVE_LABEL }}
-        </span>
       </button>
     </footer>
+
+    <!-- The occupancy chip's dropdown, as the workspace's own: the same menus
+         component, hanging from the chip's box over this one local pane. A pick
+         is a place, so it moves the pane there. -->
+    <MountMenu
+      v-if="mountMenu"
+      ref="mountMenuRef"
+      :anchor="mountMenu.anchor"
+      :api="api"
+      :path="pane.state.path"
+      :current="pane.state.disk?.mount ?? null"
+      :focused="mountMenu.focused"
+      @choose="chooseMount"
+      @close="closeMountMenu"
+    />
 
     <!-- A save writes over what is there; the question belongs to the dialog
          that named the path, since the portal hands it on without asking. -->

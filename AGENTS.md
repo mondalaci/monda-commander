@@ -117,8 +117,9 @@ src/main/portal/protocol.ts  the portal's options in and its results out (pure:
                          the vardict unwrapped, paths as NUL-terminated bytes,
                          filters as the listing's own globs)
 src/main/portal/picker.ts  the dialog window: one per request, placed over the app
-                         that asked (its x11 XID, through xwininfo), its answer
-                         and cancellation, and the close from under it
+                         that asked (its x11 XID, through xwininfo) — or centred
+                         on that display when the dialog cannot fit over it — its
+                         answer and cancellation, and the close from under it
 src/main/portal/install.ts  the `.portal` file, the D-Bus `.service` and the
                          `portals.conf` line that make this the file chooser —
                          user-level, written by `--install-portal`
@@ -195,7 +196,10 @@ src/renderer/src/picker/Picker.vue  the dialog: a drag header, one FilePanel, an
                                  docs/keybindings.md). A save request adds the
                                  name field the pane cannot supply, asks before it
                                  replaces a file, and `save-files` answers the
-                                 chosen folder with the application's names
+                                 chosen folder with the application's names. It
+                                 hosts the same app-wide state and surfaces as a
+                                 workspace — `loadPaneState`, `loadPreviewSupport`,
+                                 the mounts menu — so its pane is not a lesser one
 src/renderer/src/components/TitleBar.vue       frameless title bar, window controls and
                                                the help button (F1's pointer door);
                                                hosts the workspace tab strip
@@ -274,6 +278,10 @@ src/shared/selectMask.ts             a `+`/`-` or find mask compiled to a name
                                       literal; main and the renderer share it
 src/renderer/src/lib/archive.ts       the archive-support ref (`fs:can-archive`),
                                       asked once so Enter knows what a `.zip` means
+src/renderer/src/lib/paneState.ts     the app-wide state a pane's first listing is
+                                      built from — the remembered hide mode and quick
+                                      cd list — asked by both the app and the file
+                                      dialog, so the dialog's pane is not a stateless one
 src/shared/find.ts                    Find file's result limit, and the readable and
                                       relative forms a found row's location is shown in
 src/renderer/src/lib/preview.ts       preview target, PlaybackClock, stage requests
@@ -773,7 +781,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   as it was.
 - **The list is one remembered state for the whole app** (`quickCdDirs` in
   `useQuickCd`), persisted via `quickcd:get`/`quickcd:set` to
-  `userData/quick-cd.json` and read once on mount. Alt+C is claimed *after* the
+  `userData/quick-cd.json` and read once before a pane walks its first directory
+  (`loadPaneState`, `lib/paneState.ts` — which the file dialog's pane calls too,
+  or `Alt+C` there would be an empty list). Alt+C is claimed *after* the
   expanded-terminal check (so a real terminal keeps its Alt+C, readline's
   capitalize-word); the column editor moved to Alt+E.
 - **A bookmark is an ordinary `PaneEntry`** of kind `directory` whose `name` is its
@@ -873,8 +883,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   browse — a listing reads a directory and searches it, so `/boot/efi` is not
   offered to the user who would only get a permission error — is left out rather
   than offered, and the list is sorted by mount point. The menu itself is the app's
-  (`MountMenu.vue`, opened and closed by `App.vue`, because it is one more surface
-  the keyboard model has to know about), and it is a popover rather than a layer: a
+  (`MountMenu.vue`, opened and closed by `App.vue` — and by `Picker.vue` for the
+  dialog's one pane — because it is one more surface the keyboard model has to know
+  about), and it is a popover rather than a layer: a
   press elsewhere dismisses it and still lands where it was aimed. A **click**
   engages it — it takes the keyboard, the arrows and Enter pick, and a second click
   puts it away — while a **hover** only peeks: after a quarter of a second it opens

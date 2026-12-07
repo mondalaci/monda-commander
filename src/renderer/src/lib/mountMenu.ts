@@ -37,6 +37,22 @@ export interface MountMenuRequest {
 export const MOUNT_MENU_KEY = 'Alt+M'
 
 /**
+ * Alt+M as the key event that asks for it: no other modifier, the physical `M`.
+ * A predicate rather than the label above, because the menu's own handling (a
+ * second press puts an engaged menu away) and the panes' gestures must agree
+ * about what the key is — the app and the file dialog both read it here.
+ */
+export function isMountMenuKey(event: KeyboardEvent): boolean {
+  return (
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.code === 'KeyM'
+  )
+}
+
+/**
  * A widget's box as the menu's anchor: the corner places the panel — its right
  * edge under the chip's — and the centre is what the panel's point aims at. One
  * reader for both doors, so a click on the chip and `Alt+M` hang the menu from

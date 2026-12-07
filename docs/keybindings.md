@@ -481,6 +481,9 @@ the dialog. `Alt+T` switches between the listing and the thumbnail wall; in the
 wall the arrows follow the grid (`↑`/`↓` a row, `←`/`→` a cell) and
 `Ctrl+=`/`Ctrl+-`/`Ctrl+0` size the tiles. `Alt+C` puts the quick cd bookmarks in
 the pane's rows, where `Enter` goes to one and `Escape` comes back to the listing.
+`Alt+M` drops the mounted filesystems from the occupancy chip, anchored to the
+chip's own box: `↑`/`↓` move, `Enter` goes, and `Escape` (or `Alt+M` again) puts
+it away, exactly as it does in a pane.
 All of them are the pane's own gestures, and no shell is behind them here to want
 them first.
 
@@ -491,10 +494,10 @@ listing (the arrows then move the cursor again), and `Tab` reaches the footer's
 buttons. Entering a file row fills the field with its name rather than answering —
 a save lands on the name, and saving over an existing file is a `Replace` question
 the dialog asks before anything is written. `Ctrl+S` answers from anywhere in the
-dialog — the field, the listing, a focused button — and the accept button carries
-the key, so a save never depends on where the keyboard happens to be. `Alt+N` puts
-the keyboard back in the field and selects the name, so `↓` out of it is not a
-one-way trip; the field's label carries that mnemonic too. A save-files
+dialog — the field, the listing, a focused button — and the accept button's hover
+text names the key, so a save never depends on where the keyboard happens to be.
+`Alt+N` puts the keyboard back in the field and selects the name, so `↓` out of it
+is not a one-way trip; the field's hover text names that key too. A save-files
 request names no file: its names are the application's, and only the folder is
 chosen.
 

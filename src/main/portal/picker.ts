@@ -149,10 +149,18 @@ export function openPicker(request: PickerRequest, parentWindow: string): Picker
  * Wayland handle, an empty string, an id that has gone — centres it on the
  * display the pointer is on, which is where the asking app's window usually is.
  *
+ * An axis where the dialog cannot be centred over the asking window — a dialog is
+ * wider than a chat window docked at the screen's edge — is centred on the work
+ * area instead. Clamping the centred position into the work area pinned every
+ * such dialog flush against the edge the asking window sat on, where it read as
+ * belonging to nothing; the asker still picks the display, and the dialog is
+ * where a dialog belongs: in the middle.
+ *
  * `xwininfo` answers in *device* pixels while Electron's screen and window
- * geometry are in DIPs, so the box is converted before it is used: a HiDPI
- * session otherwise puts the parent's centre past the end of the work area, and
- * the clamp lands the dialog in the bottom-right corner.
+ * geometry are in DIPs, so the box is converted before it is used: an
+ * unconverted box is twice its real size on a 2× display, and its centre falls
+ * outside the work area — which would now put the dialog in the middle of the
+ * display whatever the asking window did.
  */
 async function placeOverParent(window: BrowserWindow, parentWindow: string): Promise<void> {
   const pixels = await parentBounds(parentWindow)
@@ -163,12 +171,27 @@ async function placeOverParent(window: BrowserWindow, parentWindow: string): Pro
   const bounds = window.getBounds()
   const width = Math.min(bounds.width, work.width)
   const height = Math.min(bounds.height, work.height)
-  const centre = parent
-    ? { x: parent.x + parent.width / 2, y: parent.y + parent.height / 2 }
-    : { x: work.x + work.width / 2, y: work.y + work.height / 2 }
-  const x = Math.round(clamp(centre.x - width / 2, work.x, work.x + work.width - width))
-  const y = Math.round(clamp(centre.y - height / 2, work.y, work.y + work.height - height))
+  const x = centreOn(work.x, work.width, width, parent ? parent.x + parent.width / 2 : null)
+  const y = centreOn(work.y, work.height, height, parent ? parent.y + parent.height / 2 : null)
   window.setBounds({ x, y, width, height })
+}
+
+/**
+ * Where a dialog of `size` starts on one axis: centred on `parentCentre` when
+ * that fits inside the work area, and on the work area's own middle when it does
+ * not — a narrower asking window near an edge must not pin the dialog to it.
+ */
+function centreOn(
+  workStart: number,
+  workSize: number,
+  size: number,
+  parentCentre: number | null
+): number {
+  if (parentCentre !== null) {
+    const start = Math.round(parentCentre - size / 2)
+    if (start >= workStart && start + size <= workStart + workSize) return start
+  }
+  return Math.round(workStart + (workSize - size) / 2)
 }
 
 /** Device pixels, as `xwininfo` prints them, to the DIPs Electron works in. */
@@ -221,8 +244,4 @@ function readField(text: string, label: string): number | null {
   const match = text.match(new RegExp(`${label}:\\s+(-?\\d+)`))
   const value = match?.[1]
   return value === undefined ? null : Number(value)
-}
-
-function clamp(value: number, min: number, max: number): number {
-  return Math.min(Math.max(value, min), Math.max(min, max))
 }

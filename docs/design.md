@@ -4343,7 +4343,12 @@ window, and must not disturb what the user was browsing in Commander. A queue
 would leave the second asking app's dialog missing while it waits, so two apps
 asking at once are two dialogs. The window is frameless and taskbar-less, centred
 on the parent's box (asked of `xwininfo` from the `x11:<XID>` the portal passes;
-a parent it cannot name centres it on the pointer's display), and it is a second
+a parent it cannot name centres it on the pointer's display). An axis where the
+dialog cannot be centred over the asking window — a dialog is wider than a chat
+window docked at the screen's edge — is centred on the work area instead: clamping
+the centred position into the work area pinned every Telegram dialog flush against
+the right edge, where it read as belonging to nothing. The asking window still
+picks the display, so the fallback never jumps to another monitor. It is a second
 renderer entry (`picker.html`) rather than `App.vue` with a flag: it has no
 workspace, no shell and no second pane, and the keyboard model it needs is three
 keys long.
@@ -4358,18 +4363,40 @@ on a file rather than previewing it, and `Escape` cancels. `Backspace` is not a
 way up — Commander has no such gesture, and the key belongs to whatever text field
 has focus — so the `..` row stays the way out of a folder, exactly as in a pane.
 
+**The dialog opens on the app's remembered state, asked for through the same
+door.** The hide mode and the quick cd bookmarks are one answer for the whole app,
+so `loadPaneState` (`lib/paneState.ts`) is what both renderer entries call before
+a pane walks its first directory: `App.vue` for its workspaces, `Picker.vue` for
+its one pane. A dialog is not a second, stateless listing — skipping that load
+left its quick cd mode (`Alt+C`) empty while the app's had folders, and its hide
+mode at the default rather than the one the user left — so a new app-wide piece of
+state belongs in that one loader, not in `App.vue`'s mount alone.
+
+**A dialog's pane is a pane, so it asks for what a pane asks for and hosts what a
+pane hosts.** `loadPreviewSupport` (`lib/preview.ts`) is the same door for the
+machine's preview capabilities — ffmpeg, poppler, FreeCAD — because a footer that
+never asked can show no page of a PDF, no STEP model and no clip Chromium cannot
+decode; the dialog opens it exactly as the workspace does. The occupancy chip's
+filesystems menu is the app's own component (`MountMenu.vue`), and `Picker.vue`
+hosts it with the workspace's engagement rules — a click engages it, a second
+click dismisses it, a hover peeks, `Alt+M` is the keyboard's click, Escape and
+`Alt+M` again put an engaged menu away — because the chip is drawn there, and a
+button that opened nothing was a worse answer than no chip at all.
+
 **A save asks for a name, because the answer is a path that need not exist.**
 `OpenFile` answers a file that is already there; `SaveFile` answers where a file is
 to be written, so the pane alone cannot make the answer — it can only say the
 folder. The dialog's footer grows the field the portal's `current_name` seeds, put
 in front of the pane's keys the way a save dialog's name entry is: typing is the
 field's, `Enter` answers with what it says, and `Down` leaves it for the listing —
-`Alt+N` is the way back, selecting the name so typing replaces it, and the field's
-label carries the mnemonic (`shared/portal.ts`).
+`Alt+N` is the way back, selecting the name so typing replaces it. The keys are not
+drawn on the dialog as chips; the field and the accept button each name their own
+chord in a hover text (`shared/portal.ts`), so the footer reads as one gesture
+rather than as a row of key-caps.
 `Enter` on a file row fills the same field with that row's name rather than
 answering, so overwriting a file is named and seen first. `Ctrl+S` is the answer
 from wherever the keyboard is — the field, the listing, a focused button — and the
-accept button carries the key (`shared/portal.ts`), because `Enter` from the
+accept button's hover text names it (`shared/portal.ts`), because `Enter` from the
 listing has the row's meaning and must keep it. The name is written
 exactly as typed, with no extension conjured from the filters — the portal does not
 ask a backend to make one, and the file's own application is where a suffix

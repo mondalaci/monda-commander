@@ -68,6 +68,20 @@ export async function loadModelSupport(): Promise<void> {
 }
 
 /**
+ * Every capability a preview can need from the machine — transcode, PDF
+ * rasterizing and CAD meshing — asked in one door, so no entry that draws a pane
+ * can quietly be less than the app. The file dialog is the case: its footer is a
+ * pane's footer, and a picker that skipped these could show no page of a PDF, no
+ * STEP model and no clip Chromium cannot decode. Each answer lands in its own ref,
+ * so a preview already on screen re-derives itself when it arrives.
+ */
+export function loadPreviewSupport(): void {
+  void loadTranscodeSupport()
+  void loadPdfSupport()
+  void loadModelSupport()
+}
+
+/**
  * What a pane can show of the cursor's row: an image, a video, an audio clip, a
  * PDF page, a 3D model, or a typeset document (markdown or mermaid). Audio is
  * the one kind a pane plays in its own status bar rather than handing to a

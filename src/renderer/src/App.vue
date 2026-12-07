@@ -22,16 +22,15 @@ import ConflictDialog from '@renderer/components/ConflictDialog.vue'
 import ConnectLog from '@renderer/components/ConnectLog.vue'
 import HelpOverlay from '@renderer/components/HelpOverlay.vue'
 import { buildHelpEntries } from '@renderer/lib/help'
-import { loadHideMode, hideMode, toggleHideMode } from '@renderer/composables/useHideMode'
-import { addQuickCd, isQuickCd, loadQuickCd, quickCdDirs, removeQuickCd, reorderQuickCd } from '@renderer/composables/useQuickCd'
+import { hideMode, toggleHideMode } from '@renderer/composables/useHideMode'
+import { addQuickCd, isQuickCd, quickCdDirs, removeQuickCd, reorderQuickCd } from '@renderer/composables/useQuickCd'
+import { loadPaneState } from '@renderer/lib/paneState'
 import { loadPdfView, setPdfFit } from '@renderer/composables/usePdfView'
 import { useConnectFill } from '@renderer/composables/useConnectFill'
 import { createWorkspace, type Workspace } from '@renderer/composables/useWorkspace'
 import { stopAllSizeWalks, type PaneController, type PaneEntry } from '@renderer/composables/useDirectory'
 import {
-  loadModelSupport,
-  loadPdfSupport,
-  loadTranscodeSupport,
+  loadPreviewSupport,
   previewKeyFor,
   previewTargetFor,
   type PlaybackClock,
@@ -44,7 +43,7 @@ import {
   type PaneMenuRequest
 } from '@renderer/lib/paneMenu'
 import { defaultCommitMessage, type CommitEntry } from '@renderer/lib/commit'
-import type { MountMenuRequest } from '@renderer/lib/mountMenu'
+import { isMountMenuKey, type MountMenuRequest } from '@renderer/lib/mountMenu'
 import { NEW_WORKSPACE_KEY, PANE_HOST_KEY } from '@renderer/lib/hostPicker'
 import type { TileScaleMenuRequest } from '@renderer/lib/tileScaleMenu'
 import { COMMIT_KEY } from '@shared/git'
@@ -3457,21 +3456,6 @@ function isCtrlShift(event: KeyboardEvent): boolean {
 }
 
 /**
- * Alt+M — the keyboard's half of a click on the occupancy chip. Spelled as a
- * predicate so the menu's own key handling (a second press puts an engaged menu
- * away) and the panes' gestures cannot disagree about it.
- */
-function isMountMenuKey(event: KeyboardEvent): boolean {
-  return (
-    event.altKey &&
-    !event.ctrlKey &&
-    !event.metaKey &&
-    !event.shiftKey &&
-    event.code === 'KeyM'
-  )
-}
-
-/**
  * Keys that are only a modifier — never a key the shell has anything to do with,
  * and never worth taking the keyboard for. Handing a bare `Ctrl` to the command
  * line would focus it and fold away the selection a `Ctrl+C` is about to copy.
@@ -4800,23 +4784,19 @@ let stopTransferMeasure: (() => void) | null = null
 let stopTransferConflict: (() => void) | null = null
 
 onMounted(async () => {
-  // The remembered mode is asked for before the panes walk their first
-  // directory, so a folder with a `.mchide` file is listed the way the mode was
-  // left — rather than showing everything and hiding it a moment later.
-  await loadHideMode()
+  // The remembered hide mode and quick cd list are the app's, asked for before
+  // the panes walk their first directory — a folder with a `.mchide` file is
+  // listed the way the mode was left rather than showing everything and hiding
+  // it a moment later, and a pane opened on quick cd already has the folders.
+  // The file dialog asks the same state through the same door (`paneState.ts`).
+  await loadPaneState()
   for (const workspace of workspaces.value) void workspace.init()
-  // What a file is previewable as depends on whether main can transcode what
-  // Chromium cannot play, so the answer is asked for before any cursor lands.
-  void loadTranscodeSupport()
-  // Whether Enter on a `.pdf` renders it in-app or opens it with the system.
-  void loadPdfSupport()
-  // Whether a CAD document (STEP, `.fcstd`) can be meshed in-app, or is opened
-  // with the system; a mesh format (STL, 3MF, OBJ) needs no answer.
-  void loadModelSupport()
+  // What a file is previewable as depends on the machine's own tools — ffmpeg
+  // for a clip Chromium cannot decode, poppler for a PDF page, FreeCAD for a CAD
+  // document — so the answers are asked for before any cursor lands.
+  loadPreviewSupport()
   // Whether Enter on a `.zip` enters it or opens it with the system.
   void loadArchiveSupport()
-  // The remembered quick cd list, so a pane opened on it already has the folders.
-  void loadQuickCd()
   // How a PDF display is fitted and magnified, the way it was left.
   void loadPdfView()
   // The byte progress of any transfer this window runs, folded into its task as
