@@ -144,7 +144,8 @@ src/shared/api.ts        McApi interface (the preload contract)
 src/shared/portal.ts     the portal's file dialog as the picker sees it: the
                          request (mode, title, accept label, multiple/directory,
                          filters, choices, the suggested folder and name) and the
-                         answer (paths, chosen options, the filter used)
+                         answer (paths, chosen options, the filter used), plus the
+                         save and name chords the handler and the chips share
 src/shared/image.ts      extension -> previewable image MIME map
 src/shared/pdf.ts        the one PDF extension the panes render in-app, and its MIME
 src/shared/doc.ts        the documents the app typesets itself: markdown and mermaid
@@ -191,7 +192,10 @@ src/renderer/src/picker/main.ts  the picker window's entry (`picker.html`): moun
 src/renderer/src/picker/Picker.vue  the dialog: a drag header, one FilePanel, and
                                  the accept/cancel footer; Enter answers on a file
                                  and Escape cancels (keys are its own — see
-                                 docs/keybindings.md)
+                                 docs/keybindings.md). A save request adds the
+                                 name field the pane cannot supply, asks before it
+                                 replaces a file, and `save-files` answers the
+                                 chosen folder with the application's names
 src/renderer/src/components/TitleBar.vue       frameless title bar, window controls and
                                                the help button (F1's pointer door);
                                                hosts the workspace tab strip
@@ -350,6 +354,15 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   launch opens no workspace window and quits with its dialog (or after 30 s with
   none); the single-instance lock means a second launch of the app raises the
   window instead.
+- **A save is not the same question as an open, and the three modes must stay
+  apart.** `OpenFile` answers a file that is there; `SaveFile` answers a path that
+  usually is not, so the picker's footer grows the name field the portal's
+  `current_name` seeds and the answer is the pane's folder joined with it — an
+  existing path being a `Replace` question the dialog asks itself, since the portal
+  only hands the path on. `SaveFiles` is the third shape: the names are the
+  application's and only the folder is chosen. The open branch's mark/cursor
+  selection rules must never leak into the two saves, and a save inside an archive
+  stands down (there is no path to answer at).
 
 ### Window and shell
 

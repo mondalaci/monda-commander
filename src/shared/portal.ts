@@ -84,3 +84,28 @@ export interface PickerAnswer {
   /** The filter the answer was made under, as an index into `filters`, or -1. */
   filter: number
 }
+
+/**
+ * The chord that answers a save dialog from anywhere in it: `Ctrl+S`, the
+ * keyboard half of the dialog's accept button. `Enter` is the same answer in the
+ * name field, but the field is not always where the keyboard is — from the
+ * listing `Enter` names the row — so a save needs a key that means the save
+ * wherever the keyboard happens to be. Spelled here so the handler and the
+ * button's own chip cannot disagree, as `shared/transfer.ts` spells its chord.
+ */
+export const PICKER_SAVE_KEY = 'KeyS'
+
+/** How the key is written on the dialog's accept button. */
+export const PICKER_SAVE_LABEL = 'Ctrl+S'
+
+/**
+ * The chord that puts the keyboard back in a save dialog's name field: `Alt+N`,
+ * the mnemonic the field's own label carries (GTK's save dialogs have the same
+ * one). `Down` leaves the field for the listing, so this is the way back without
+ * the pointer — and it selects the name, so typing replaces it. Spelled here
+ * beside the field's chip, as the save chord is.
+ */
+export const PICKER_NAME_KEY = 'KeyN'
+
+/** How the key is written beside the dialog's name field. */
+export const PICKER_NAME_LABEL = 'Alt+N'

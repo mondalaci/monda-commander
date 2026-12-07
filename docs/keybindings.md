@@ -484,6 +484,20 @@ the pane's rows, where `Enter` goes to one and `Escape` comes back to the listin
 All of them are the pane's own gestures, and no shell is behind them here to want
 them first.
 
+A dialog that saves a file asks for its name as well: the footer's field is focused
+at open, its text selected, and typing replaces the proposed name. There `Enter`
+answers with what the field says, `Escape` cancels, `↓` leaves the field for the
+listing (the arrows then move the cursor again), and `Tab` reaches the footer's
+buttons. Entering a file row fills the field with its name rather than answering —
+a save lands on the name, and saving over an existing file is a `Replace` question
+the dialog asks before anything is written. `Ctrl+S` answers from anywhere in the
+dialog — the field, the listing, a focused button — and the accept button carries
+the key, so a save never depends on where the keyboard happens to be. `Alt+N` puts
+the keyboard back in the field and selects the name, so `↓` out of it is not a
+one-way trip; the field's label carries that mnemonic too. A save-files
+request names no file: its names are the application's, and only the folder is
+chosen.
+
 The picker's pane is always this machine's: the application that asked can only
 open a local file, so there is no host switch, no terminal and no second pane.
 `docs/design.md`, "The file picker", has the reasoning.

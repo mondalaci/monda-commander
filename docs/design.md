@@ -4358,6 +4358,29 @@ on a file rather than previewing it, and `Escape` cancels. `Backspace` is not a
 way up — Commander has no such gesture, and the key belongs to whatever text field
 has focus — so the `..` row stays the way out of a folder, exactly as in a pane.
 
+**A save asks for a name, because the answer is a path that need not exist.**
+`OpenFile` answers a file that is already there; `SaveFile` answers where a file is
+to be written, so the pane alone cannot make the answer — it can only say the
+folder. The dialog's footer grows the field the portal's `current_name` seeds, put
+in front of the pane's keys the way a save dialog's name entry is: typing is the
+field's, `Enter` answers with what it says, and `Down` leaves it for the listing —
+`Alt+N` is the way back, selecting the name so typing replaces it, and the field's
+label carries the mnemonic (`shared/portal.ts`).
+`Enter` on a file row fills the same field with that row's name rather than
+answering, so overwriting a file is named and seen first. `Ctrl+S` is the answer
+from wherever the keyboard is — the field, the listing, a focused button — and the
+accept button carries the key (`shared/portal.ts`), because `Enter` from the
+listing has the row's meaning and must keep it. The name is written
+exactly as typed, with no extension conjured from the filters — the portal does not
+ask a backend to make one, and the file's own application is where a suffix
+belongs. A file the name already lands on is a question the dialog asks itself
+(`Replace`), because the portal hands the path over and writes nothing: the app
+that asked would otherwise replace it silently. `SaveFiles` is the other shape —
+the names are the application's and only the folder is chosen — so it gets no field
+and answers the folder joined with each of its names. Where the pane is inside an
+archive there is no path to answer at all, so both saves stand down, as `OpenFile`
+already does.
+
 **A request can start the app, and it must not start a file manager.** D-Bus
 activation launches the `.service` file's `Exec` when the name has no owner, so
 that Exec is the app with `--portal`: serve the dialog, open no workspace window,

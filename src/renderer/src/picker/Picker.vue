@@ -1,10 +1,17 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, onMounted, provide, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import FilePanel from '@renderer/components/FilePanel.vue'
 import { useDirectory, type PaneController } from '@renderer/composables/useDirectory'
 import { createTargetApi } from '@renderer/lib/targetApi'
 import { targetApiKey } from '@renderer/lib/targetContext'
-import type { PickerRequest } from '@shared/portal'
+import type { DirEntry } from '@shared/types'
+import {
+  PICKER_NAME_KEY,
+  PICKER_NAME_LABEL,
+  PICKER_SAVE_KEY,
+  PICKER_SAVE_LABEL,
+  type PickerRequest
+} from '@shared/portal'
 
 /**
  * The file dialog another application asked for, as a window of its own: a dialog
@@ -16,7 +23,9 @@ import type { PickerRequest } from '@shared/portal'
  *
  * What the keys mean is the one place the dialog differs from the browser: Enter
  * *answers* on a file rather than previewing it, and Escape cancels. Everything
- * else is the listing's own behaviour.
+ * else is the listing's own behaviour. A save is the one request the pane cannot
+ * answer alone — its answer is a path that need not exist yet — so the footer
+ * grows a name field, and the gesture is the pane's folder plus that name.
  */
 
 const request = ref<PickerRequest | null>(null)
@@ -47,6 +56,67 @@ const panel = ref<InstanceType<typeof FilePanel> | null>(null)
 const title = computed(() => request.value?.title ?? 'Open File')
 const acceptLabel = computed(() => request.value?.acceptLabel ?? 'Open')
 
+/**
+ * A save dialog asks for a name as well as a place: the answer is a path that
+ * usually does not exist yet, so the pane alone cannot make one. `save-files` is
+ * the other kind of save — the application hands over the names and asks only
+ * for the folder — so there is nothing to type there.
+ */
+const isSave = computed(() => request.value?.mode === 'save')
+const isSaveFiles = computed(() => request.value?.mode === 'save-files')
+
+const nameInput = ref<HTMLInputElement | null>(null)
+/** What the user typed, or the name the asking application proposed. */
+const saveName = ref('')
+
+/** Put the keyboard in the name field with its text selected, so typing replaces it. */
+function focusName(): void {
+  nameInput.value?.focus()
+  nameInput.value?.select()
+}
+/** Why the name is not a file: a path separator, or the folder's own name. */
+const nameError = computed(() => {
+  if (!isSave.value) return null
+  const name = saveName.value.trim()
+  if (name === '' || isEntryName(name)) return null
+  if (name === '.' || name === '..') return 'That names the folder itself'
+  return 'A name cannot contain a path separator'
+})
+/** Why the name cannot be written: a folder already holds it. */
+const saveError = ref<string | null>(null)
+
+// A folder with that name blocks the save only where it is: walking to another
+// folder may make the same name writable again.
+watch(
+  () => pane.state.path,
+  () => {
+    saveError.value = null
+  }
+)
+
+const shownNameError = computed(() => nameError.value ?? saveError.value)
+
+/** A name is one entry of the folder the pane shows, never a path. */
+function isEntryName(name: string): boolean {
+  return name !== '' && name !== '.' && name !== '..' && !/[\0/]/.test(name)
+}
+
+/** The path a name lands on in `dir`. POSIX: the picker's pane is this machine's. */
+function childPath(dir: string, name: string): string {
+  const base = dir.replace(/\/+$/, '')
+  return base === '' ? `/${name}` : `${base}/${name}`
+}
+
+/** The names a `save-files` request asks to land in the chosen folder. */
+const saveFileNames = computed(() => (request.value?.files ?? []).filter(isEntryName))
+
+/** The path a save would write, or '' while the name is not a file's. */
+const savePath = computed(() => {
+  if (!isSave.value || nameError.value !== null) return ''
+  const name = saveName.value.trim()
+  return isEntryName(name) ? childPath(pane.state.path, name) : ''
+})
+
 /** What the footer says will be returned, so the gesture is never a guess. */
 const pendingPath = computed(() => {
   const wanted = request.value
@@ -54,6 +124,14 @@ const pendingPath = computed(() => {
   // Quick cd replaces the rows with bookmarks — places to go, not an entry to
   // answer with — so the dialog has nothing to offer while it is on.
   if (pane.state.quickCd) return ''
+  // An archive's location is a NUL-joined string rather than a path on disk.
+  if (pane.state.path.includes('\0')) return ''
+  if (isSave.value) return savePath.value === '' ? pane.state.path : savePath.value
+  if (isSaveFiles.value) {
+    const count = saveFileNames.value.length
+    if (count === 0) return pane.state.path
+    return `${pane.state.path} · ${count === 1 ? '1 file' : `${count} files`}`
+  }
   if (wanted.directory) return pane.state.path
   const marked = wanted.multiple ? [...pane.state.selected] : []
   if (marked.length > 1) return `${marked.length} items`
@@ -66,7 +144,26 @@ const pendingPath = computed(() => {
   return current.path
 })
 
-const canAccept = computed(() => pendingPath.value !== '' && !pane.state.loading)
+/**
+ * The footer's whole story, for its tooltip: a `save-files` folder is worth a
+ * line per name, since the names are the application's and cannot be read off
+ * the pane.
+ */
+const pendingHint = computed(() => {
+  if (request.value === null || !isSaveFiles.value) return pendingPath.value
+  return [pane.state.path, ...saveFileNames.value].join('\n')
+})
+
+const canAccept = computed(() => {
+  if (request.value === null || pane.state.loading) return false
+  if (isSave.value) {
+    return savePath.value !== '' && !pane.state.path.includes('\0') && saveError.value === null
+  }
+  if (isSaveFiles.value) {
+    return pendingPath.value !== '' && saveFileNames.value.length > 0
+  }
+  return pendingPath.value !== ''
+})
 
 /**
  * The paths the answer carries. An archive's location is a NUL-joined string
@@ -75,8 +172,14 @@ const canAccept = computed(() => pendingPath.value !== '' && !pane.state.loading
  */
 function pathsToReturn(): string[] {
   const wanted = request.value
-  if (wanted === null) return []
+  if (wanted === null || pane.state.path.includes('\0')) return []
   const real = (path: string): boolean => !path.includes('\0')
+
+  if (isSave.value) return [savePath.value].filter(real)
+
+  if (isSaveFiles.value) {
+    return saveFileNames.value.map((name) => childPath(pane.state.path, name)).filter(real)
+  }
 
   if (wanted.directory) return [pane.state.path].filter(real)
 
@@ -88,12 +191,95 @@ function pathsToReturn(): string[] {
   return [current.path]
 }
 
-function accept(): void {
+function answer(paths: string[]): void {
+  // A plain object, not a reactive proxy: the bridge refuses to clone one.
+  void window.mc.portal.answer({ paths, choices: {}, filter: -1 })
+}
+
+/** A file already at a path, as the listing's own reader sees it. */
+async function existingEntry(path: string): Promise<DirEntry | null> {
+  try {
+    const found = await window.mc.fs.statEntries([path])
+    if (!found.ok) return null
+    return found.data.find((entry) => entry.path === path) ?? null
+  } catch {
+    // A read that failed cannot vouch for a file being there, and refusing the
+    // save over it would be worse than letting the writing app have its path.
+    return null
+  }
+}
+
+/**
+ * The name a save would replace, held while the question is up. A save answers a
+ * path the asking application then writes, so the dialog is the only place the
+ * overwrite can be asked about.
+ */
+const overwrite = ref<string | null>(null)
+const overwriteCancel = ref<HTMLButtonElement | null>(null)
+const overwriteConfirm = ref<HTMLButtonElement | null>(null)
+
+watch(overwrite, async (target) => {
+  await nextTick()
+  if (target === null) {
+    // Back to the field the question came from, its text still selected, so the
+    // next keystroke replaces the name that was taken.
+    focusName()
+    return
+  }
+  // Replacing a file is the deliberate choice, so Cancel starts focused.
+  overwriteCancel.value?.focus()
+})
+
+async function accept(): Promise<void> {
   if (!canAccept.value) return
   const paths = pathsToReturn()
   if (paths.length === 0) return
-  // A plain object, not a reactive proxy: the bridge refuses to clone one.
-  void window.mc.portal.answer({ paths, choices: {}, filter: -1 })
+  if (isSave.value) {
+    const target = paths[0]
+    if (target === undefined) return
+    const found = await existingEntry(target)
+    if (found?.kind === 'directory') {
+      saveError.value = 'A folder already has that name'
+      focusName()
+      return
+    }
+    if (found !== null) {
+      overwrite.value = target
+      return
+    }
+  }
+  answer(paths)
+}
+
+/** The overwrite question's answer: the path is handed over as it was asked for. */
+function confirmOverwrite(): void {
+  const target = overwrite.value
+  if (target === null) return
+  overwrite.value = null
+  answer([target])
+}
+
+/** The name the question is about, without the folder it sits in. */
+const overwriteName = computed(() => {
+  const target = overwrite.value
+  if (target === null) return ''
+  return target.slice(target.lastIndexOf('/') + 1)
+})
+
+/** Left/Up and Right/Down move between the question's buttons, as every dialog's do. */
+function onOverwriteKey(event: KeyboardEvent): void {
+  switch (event.key) {
+    case 'ArrowLeft':
+    case 'ArrowUp':
+      event.preventDefault()
+      overwriteCancel.value?.focus()
+      break
+    case 'ArrowRight':
+    case 'ArrowDown':
+      event.preventDefault()
+      overwriteConfirm.value?.focus()
+      break
+  }
 }
 
 function cancel(): void {
@@ -112,7 +298,16 @@ function activateRow(): void {
     void pane.navigateTo(current.path)
     return
   }
-  accept()
+  // A save dialog's answer is a path that need not exist yet, so a row cannot be
+  // it: the row names the file to be written — an overwrite is one gesture away,
+  // and still a question — and the name field stays the source of the answer.
+  if (isSave.value) {
+    saveName.value = current.name
+    saveError.value = null
+    focusName()
+    return
+  }
+  void accept()
 }
 
 /**
@@ -170,6 +365,81 @@ function onTileZoomKey(event: KeyboardEvent): boolean {
  * search first and the dialog second, as it leaves a filter before the listing.
  */
 function onKey(event: KeyboardEvent): void {
+  // The overwrite question is in front: its own buttons hold Enter and the
+  // arrows, and nothing behind it may move.
+  if (overwrite.value !== null) {
+    if (event.key === 'Escape') {
+      event.preventDefault()
+      overwrite.value = null
+    }
+    return
+  }
+
+  // The accept button's own chord: from anywhere in a save dialog `Ctrl+S`
+  // answers it — in the name field, on the listing, or with a footer button
+  // focused. Enter is the field's answer alone, and names a row from the listing.
+  if (
+    isSave.value &&
+    event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    event.code === PICKER_SAVE_KEY
+  ) {
+    event.preventDefault()
+    void accept()
+    return
+  }
+
+  // The name field's own door: `Alt+N` puts the keyboard back in it, what is
+  // there selected, from the listing or a footer button as readily as from
+  // typing — so `Down` out of the field is not a one-way trip.
+  if (
+    isSave.value &&
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.code === PICKER_NAME_KEY
+  ) {
+    event.preventDefault()
+    focusName()
+    return
+  }
+
+  // The name field is a text field: the arrows, Home, End, Backspace and typing
+  // are its own, and the dialog keeps three keys. Enter answers, Escape cancels,
+  // and Down leaves the field for the listing, as it does in a save dialog.
+  const field = nameInput.value
+  if (field !== null && document.activeElement === field) {
+    if (event.key === 'Enter') {
+      event.preventDefault()
+      void accept()
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      cancel()
+    } else if (
+      event.key === 'ArrowDown' &&
+      !event.altKey &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.shiftKey
+    ) {
+      event.preventDefault()
+      field.blur()
+    }
+    return
+  }
+
+  // A focused button's Enter and Space are its own — Tab reaches the footer's
+  // buttons — rather than activating the row behind it.
+  if (
+    document.activeElement instanceof HTMLButtonElement &&
+    (event.key === 'Enter' || event.key === ' ')
+  ) {
+    return
+  }
+
   if (onAltKey(event)) return
   if (onTileZoomKey(event)) return
   if (event.ctrlKey || event.metaKey || event.altKey) return
@@ -238,8 +508,23 @@ onMounted(async () => {
   }
   request.value = asked
   document.title = asked.title
+  // A save dialog starts on the name it was asked to propose, in the field: the
+  // name is the gesture's first half, and its text is selected so typing replaces
+  // it, exactly as the transfer and compress dialogs do.
+  saveName.value = asked.mode === 'save' ? asked.currentName : ''
+  await nextTick()
+  if (asked.mode === 'save') {
+    focusName()
+  }
   await pane.init()
   if (asked.currentFolder !== null) await pane.navigateTo(asked.currentFolder)
+  // A save that proposes a name puts the cursor on the entry it would land on, so
+  // an existing file — the one a Replace question is about — is in view (and in
+  // the preview) before the name is confirmed.
+  if (asked.mode === 'save' && asked.currentName !== '') {
+    const index = pane.state.allRows.findIndex((row) => row.name === asked.currentName)
+    if (index >= 0) pane.moveTo(index)
+  }
 })
 
 onBeforeUnmount(() => {
@@ -283,10 +568,47 @@ onBeforeUnmount(() => {
       />
     </main>
 
+    <!-- A save answers a path that need not exist yet, so the pane alone cannot
+         name it: the field is the answer's other half, under the listing it lands
+         in. `save-files` asks only for the folder, and the application's names
+         ride in the footer instead. -->
+    <div
+      v-if="isSave"
+      class="flex h-11 shrink-0 items-center gap-2 border-t border-border bg-surface px-3"
+    >
+      <label
+        for="picker-name"
+        class="flex shrink-0 items-center gap-1.5 text-ui-sm text-fg-dim"
+      >
+        Name
+        <span class="rounded border border-border bg-bg-alt px-1 text-2xs leading-4">
+          {{ PICKER_NAME_LABEL }}
+        </span>
+      </label>
+      <input
+        id="picker-name"
+        ref="nameInput"
+        v-model="saveName"
+        type="text"
+        class="min-w-0 flex-1 rounded border bg-bg-alt px-2 py-1 font-mono text-ui text-fg outline-none"
+        :class="shownNameError ? 'border-danger' : 'border-border focus:border-accent-strong'"
+        spellcheck="false"
+        autocomplete="off"
+        @input="saveError = null"
+      />
+      <span
+        v-if="shownNameError"
+        class="max-w-[45%] shrink-0 truncate text-ui-sm text-danger"
+        :title="shownNameError"
+      >
+        {{ shownNameError }}
+      </span>
+    </div>
+
     <footer
       class="flex h-12 shrink-0 items-center gap-2 border-t border-border bg-surface px-3"
     >
-      <span class="min-w-0 flex-1 truncate text-ui-sm text-fg-dim" :title="pendingPath">
+      <span class="min-w-0 flex-1 truncate text-ui-sm text-fg-dim" :title="pendingHint">
         {{ pendingPath }}
       </span>
       <button
@@ -298,12 +620,77 @@ onBeforeUnmount(() => {
       </button>
       <button
         type="button"
-        class="rounded border border-accent-strong bg-accent-strong px-3 py-1 text-ui text-white hover:bg-accent disabled:border-border disabled:bg-surface disabled:text-fg-dim"
+        class="flex items-center rounded border border-accent-strong bg-accent-strong px-3 py-1 text-ui text-white hover:bg-accent disabled:border-border disabled:bg-surface disabled:text-fg-dim"
         :disabled="!canAccept"
         @click="accept"
       >
         {{ acceptLabel }}
+        <span
+          v-if="isSave"
+          class="ml-1.5 rounded border border-border bg-bg-alt px-1 text-2xs leading-4"
+        >
+          {{ PICKER_SAVE_LABEL }}
+        </span>
       </button>
     </footer>
+
+    <!-- A save writes over what is there; the question belongs to the dialog
+         that named the path, since the portal hands it on without asking. -->
+    <div
+      v-if="overwrite !== null"
+      class="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-6"
+      @mousedown.self="overwrite = null"
+      @keydown="onOverwriteKey"
+    >
+      <div
+        class="flex w-full max-w-md flex-col overflow-hidden rounded-md border border-border bg-surface shadow-xl"
+        role="alertdialog"
+        aria-modal="true"
+      >
+        <div class="flex items-center gap-2 border-b border-border-subtle px-4 py-3">
+          <svg
+            viewBox="0 0 24 24"
+            class="h-4 w-4 shrink-0 text-danger"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="M12 3 2 20h20L12 3z" />
+            <path d="M12 9v5M12 17h.01" />
+          </svg>
+          <span class="min-w-0 flex-1 truncate text-ui-lg text-fg-bright" :title="overwrite">
+            Replace "{{ overwriteName }}"?
+          </span>
+        </div>
+
+        <div class="flex flex-col gap-2 px-4 py-3">
+          <p class="text-ui-sm text-fg-dim">
+            A file with this name is already there. Saving will replace it.
+          </p>
+        </div>
+
+        <div class="flex justify-end gap-2 border-t border-border-subtle px-4 py-3">
+          <button
+            ref="overwriteCancel"
+            type="button"
+            class="rounded border border-border bg-surface px-3 py-1 text-ui text-fg hover:bg-hover focus:border-accent-strong focus:bg-accent-strong focus:text-white"
+            @click="overwrite = null"
+          >
+            Cancel
+          </button>
+          <button
+            ref="overwriteConfirm"
+            type="button"
+            class="rounded border border-danger bg-danger/15 px-3 py-1 text-ui text-danger hover:bg-danger/25 focus:border-danger focus:bg-danger focus:text-white focus:outline-2 focus:outline-danger"
+            @click="confirmOverwrite"
+          >
+            Replace
+          </button>
+        </div>
+      </div>
+    </div>
   </div>
 </template>
