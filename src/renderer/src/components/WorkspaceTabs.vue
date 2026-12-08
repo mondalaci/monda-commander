@@ -116,11 +116,12 @@ function onDrop(event: DragEvent): void {
 
         <!-- The terminal toggle lives here, not in a panel header: the tab is
              the workspace's own chrome, so expanding its shell costs no row of
-             the terminal itself. The chevron points down while the terminal is
+             the terminal itself. The chevron points up while the terminal is
              expanded (it collapses it) and turns over when it is collapsed (it
              grows the terminal, which opens upward from the bottom). One glyph
              turned by a transition rather than two swapped paths, so the toggle
-             reads as a single gesture. -->
+             reads as a single gesture. The turn is negative, so the chevron
+             sweeps rightward round to its new direction rather than leftward. -->
         <button
           v-if="index === activeIndex"
           type="button"
@@ -135,7 +136,7 @@ function onDrop(event: DragEvent): void {
           <svg
             viewBox="0 0 24 24"
             class="h-2.5 w-2.5 transition-transform duration-150 ease-out"
-            :class="terminalExpanded ? '' : '-rotate-180'"
+            :class="terminalExpanded ? '-rotate-180' : ''"
             fill="none"
             stroke="currentColor"
             stroke-width="2"
