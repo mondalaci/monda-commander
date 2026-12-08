@@ -26,6 +26,7 @@ import {
 } from '@shared/viewMode'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import { shouldExecute } from '@renderer/lib/executable'
+import { parentDir } from '@renderer/lib/paths'
 import { previewTargetFor } from '@renderer/lib/preview'
 import type {
   DirEntry,
@@ -586,17 +587,6 @@ export interface PaneController {
 }
 
 const PARENT_LABEL = '..'
-
-/**
- * The renderer has no `node:path` (contextIsolation is on), but rename only
- * needs the containing directory of an absolute path so it can rebuild the
- * target from the new basename. Both separators are handled so a Windows path
- * still lands in the same folder.
- */
-function parentOf(target: string): string {
-  const slash = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'))
-  return slash > 0 ? target.slice(0, slash) : target
-}
 
 const collator = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' })
 
@@ -1353,7 +1343,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       return
     }
 
-    const target = `${parentOf(source)}/${next}`
+    const target = `${parentDir(source)}/${next}`
     if (target === source) {
       state.error = null
       return
@@ -3280,7 +3270,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       targets.length === 1 &&
       targets[0]?.path === under.path &&
       renamedTo !== undefined &&
-      parentOf(renamedTo) === state.path
+      parentDir(renamedTo) === state.path
     await refresh(movesInPlace ? renamedTo : undefined)
 
     if (result.data.failed.length > 0) {
@@ -3516,7 +3506,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
         await navigateTo(entry.path)
         return
       }
-      await navigateTo(parentOf(entry.path), entry.path)
+      await navigateTo(parentDir(entry.path), entry.path)
       return
     }
 
@@ -3529,7 +3519,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
         await navigateTo(entry.path)
         return
       }
-      await navigateTo(entry.findParent ?? parentOf(entry.path), entry.path)
+      await navigateTo(entry.findParent ?? parentDir(entry.path), entry.path)
       return
     }
 

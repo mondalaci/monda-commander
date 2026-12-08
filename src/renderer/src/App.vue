@@ -22,6 +22,9 @@ import ConflictDialog from '@renderer/components/ConflictDialog.vue'
 import ConnectLog from '@renderer/components/ConnectLog.vue'
 import HelpOverlay from '@renderer/components/HelpOverlay.vue'
 import { buildHelpEntries } from '@renderer/lib/help'
+import { parentDir } from '@renderer/lib/paths'
+import { closeDirectory, shellQuote } from '@renderer/lib/quote'
+import { isWindows } from '@renderer/lib/platform'
 import { hideMode, toggleHideMode } from '@renderer/composables/useHideMode'
 import { addQuickCd, isQuickCd, quickCdDirs, removeQuickCd, reorderQuickCd } from '@renderer/composables/useQuickCd'
 import { loadPaneState } from '@renderer/lib/paneState'
@@ -236,13 +239,6 @@ useConnectFill(() => connectStage.value, connectHost)
  */
 const archiveMode = computed(() => isArchivePath(activePanePath.value))
 
-/** The directory holding a real path; both separators, as `parentOf` is. */
-function parentOfPath(target: string): string {
-  const slash = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'))
-  if (slash > 0) return target.slice(0, slash)
-  return slash === 0 ? '/' : target
-}
-
 /**
  * Where the shell is started when the terminal first mounts. Inside an archive
  * the pane's location is not a path a shell can be spawned in, so the archive's
@@ -251,7 +247,7 @@ function parentOfPath(target: string): string {
  */
 const terminalCwd = computed(() => {
   const inside = splitArchivePath(activePanePath.value)
-  return inside ? parentOfPath(inside.archive) : activePanePath.value
+  return inside ? parentDir(inside.archive) : activePanePath.value
 })
 
 const shell = computed(() => activeWorkspace.value.shell)
@@ -864,11 +860,14 @@ function followDocLink(path: string): void {
   const side = stageSource.value
   if (side === null) return
   const pane = side === 'left' ? left.value : right.value
+  // The resolver works in URLs, so its answer is `/`-separated; a Windows
+  // listing's entries are not, and the cursor is looked up by path.
+  const local = isWindows ? path.replaceAll('/', '\\') : path
   if (path.endsWith('/')) {
-    void pane.navigateTo(path)
+    void pane.navigateTo(local)
     return
   }
-  void pane.navigateTo(docParentDir(path), path)
+  void pane.navigateTo(docParentDir(local), local)
 }
 
 /**
@@ -1213,25 +1212,6 @@ function toggleSearch(): void {
   else pane.openSearch()
 }
 
-/**
- * Quote one word for the shell the command line runs on. The value is pasted
- * as a literal argument, so anything with a space or a character the shell
- * would act on is wrapped in single quotes (with a quote inside it escaped the
- * usual way); plain filenames are left alone so an ordinary path reads as it
- * was typed.
- */
-function shellQuote(text: string): string {
-  if (text.length > 0 && /^[A-Za-z0-9_@%+=:,./-]+$/.test(text)) return text
-  return `'${text.replace(/'/g, `'\\''`)}'`
-}
-
-/**
- * A directory path closed with its separator (`/home/laci/`). The root is
- * already closed, so it is left alone rather than doubled.
- */
-function closeDirectory(dir: string): string {
-  return /[/\\]$/.test(dir) ? dir : `${dir}/`
-}
 
 /**
  * The command line is the tab's shell, on the tab's host. A path — or a name —
@@ -1805,12 +1785,6 @@ let viewerRequest = 0
 function baseName(target: string): string {
   const slash = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'))
   return slash >= 0 ? target.slice(slash + 1) : target
-}
-
-/** The directory holding a path, for the panes an extraction could appear in. */
-function parentDir(target: string): string {
-  const slash = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'))
-  return slash > 0 ? target.slice(0, slash) : slash === 0 ? '/' : target
 }
 
 /**

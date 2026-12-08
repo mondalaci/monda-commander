@@ -1,5 +1,6 @@
 import { constants as fsConstants, createReadStream, createWriteStream, promises as fs, type Stats } from 'node:fs'
 import type { FileHandle } from 'node:fs/promises'
+import { execFile } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import { PassThrough } from 'node:stream'
 import { pipeline } from 'node:stream/promises'
@@ -19,6 +20,7 @@ import { HIDE_MARKER } from '@shared/hide'
 import { MEASURE_FOUND_MAX } from '@shared/transfer'
 import { imageMimeFor } from '@shared/image'
 import { readEntry } from '../entry'
+import { IS_MAC, IS_WINDOWS, READ_OPEN_FLAGS } from '../platform'
 import {
   copyCrossTree,
   createLimiter,
@@ -1088,25 +1090,45 @@ function decodeMountPath(raw: string): string {
 
 /** Whether `target` sits at or under `mount`, on a path boundary. */
 function isWithinMount(target: string, mount: string): boolean {
-  if (mount === '/') return target.startsWith('/')
-  const prefix = mount.endsWith('/') ? mount : `${mount}/`
-  return target === mount || target.startsWith(prefix)
+  if (target === mount) return true
+  const prefix = /[/\\]$/.test(mount) ? mount : `${mount}${path.sep}`
+  return target.startsWith(prefix)
 }
 
-/** A mount as `/proc/self/mountinfo` names it. */
+/** A mount as the platform names it: `/proc/self/mountinfo`, `mount`, or a drive. */
 interface MountRecord {
   mount: string
   fsType: string
   source: string
 }
 
+/** A spawned tool is asked at most this often; the answer changes slowly. */
+const MOUNTS_TTL_MS = 5000
+
+let mountsAt = 0
+let mountsRead: MountRecord[] = []
+
 /**
- * Every mount `/proc/self/mountinfo` lists, decoded and deduplicated by mount
- * point: a later line overmounts an earlier one at the same place, so the last
- * one is what is actually there. Empty when the file cannot be read, which is how
- * a non-Linux platform or a restricted sandbox answers.
+ * Every mount this platform can name, deduplicated by mount point: a later line
+ * overmounts an earlier one at the same place, so the last one is what is
+ * actually there. Empty when the platform cannot be asked — which is what the
+ * occupancy chip's dropdown and its mount tooltip then go without, since the
+ * chip's own meter is a `statfs` of the pane's path and needs none of this.
  */
 async function readMounts(): Promise<MountRecord[]> {
+  const now = Date.now()
+  if (now - mountsAt < MOUNTS_TTL_MS && mountsRead.length > 0) return mountsRead
+  const mounts = IS_WINDOWS
+    ? await readDrives()
+    : IS_MAC
+      ? await readMacMounts()
+      : await readLinuxMounts()
+  mountsAt = now
+  mountsRead = mounts
+  return mounts
+}
+
+async function readLinuxMounts(): Promise<MountRecord[]> {
   let text: string
   try {
     text = await fs.readFile('/proc/self/mountinfo', 'utf8')
@@ -1130,10 +1152,66 @@ async function readMounts(): Promise<MountRecord[]> {
 }
 
 /**
- * The mount point holding a path, matched by the *longest* mount point in
- * `/proc/self/mountinfo` that contains it — so a directory on a nested mount
- * answers with the inner one rather than the root. Null when the file cannot be
- * read.
+ * macOS's mounts, as `mount` prints them:
+ *
+ *     /dev/disk3s5 on /System/Volumes/Data (apfs, local, journaled, nobrowse)
+ *
+ * The first ` on ` separates the source from the rest, and the type is the first
+ * comma-separated word in the parentheses — the mount point itself may hold an
+ * ` on ` or a space, which is why the split is done by hand rather than by one
+ * greedy pattern.
+ */
+async function readMacMounts(): Promise<MountRecord[]> {
+  // Absolute: `mount` is part of the OS, and the app's PATH is the user's shell's.
+  const text = await runTool('/sbin/mount', [])
+  const mounts = new Map<string, MountRecord>()
+  for (const line of text.split('\n')) {
+    const at = line.indexOf(' on ')
+    const open = line.lastIndexOf(' (')
+    if (at < 0 || open < at) continue
+    const source = line.slice(0, at)
+    const mount = line.slice(at + 4, open)
+    const fsType = line.slice(open + 2).replaceAll(')', '').split(',')[0]?.trim() ?? ''
+    if (!mount.startsWith('/') || fsType === '') continue
+    mounts.set(mount, { mount, fsType, source })
+  }
+  return [...mounts.values()]
+}
+
+/**
+ * Windows' mounts are its drives. There is no mount table to read, so every
+ * letter is asked whether it is there at all — `statfs` answers for a drive with
+ * media and fails for an empty one — and the letter is both its mount point and
+ * its source, which is what `df`-like tools name there.
+ */
+async function readDrives(): Promise<MountRecord[]> {
+  const drives: MountRecord[] = []
+  for (let letter = 65; letter <= 90; letter++) {
+    const name = String.fromCharCode(letter)
+    const mount = `${name}:\\`
+    try {
+      await fs.statfs(mount)
+    } catch {
+      continue
+    }
+    drives.push({ mount, fsType: 'drive', source: `${name}:` })
+  }
+  return drives
+}
+
+/** Run a tool and answer its stdout, or empty text when it could not run. */
+function runTool(file: string, args: string[]): Promise<string> {
+  return new Promise((resolve) => {
+    execFile(file, args, { timeout: 3000, maxBuffer: 1 << 20 }, (_error, stdout) =>
+      resolve(typeof stdout === 'string' ? stdout : '')
+    )
+  })
+}
+
+/**
+ * The mount point holding a path, matched by the *longest* mount this platform
+ * names that contains it — so a directory on a nested mount answers with the
+ * inner one rather than the root. Null when the mounts cannot be read.
  */
 async function mountPointFor(target: string): Promise<string | null> {
   const resolved = path.resolve(target)
@@ -1180,7 +1258,12 @@ const VIRTUAL_FS = new Set([
   'squashfs',
   'fuse.portal',
   'fuse.gvfsd-fuse',
-  'fuse.lxcfs'
+  'fuse.lxcfs',
+  // macOS's own: the device filesystem, the automounter, and the map it mounts
+  // a network home through. None is a place a pane browses.
+  'devfs',
+  'autofs',
+  'map'
 ])
 
 /**
@@ -1613,7 +1696,7 @@ const MAX_VIEW_BYTES = 8 * 1024 * 1024
  */
 async function readFileForViewer(input: string): Promise<FileContent> {
   const target = path.resolve(input)
-  const handle = await fs.open(target, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK)
+  const handle = await fs.open(target, READ_OPEN_FLAGS)
 
   try {
     const stats = await handle.stat()
@@ -1777,7 +1860,7 @@ async function readImageForPreview(input: string): Promise<ImagePreview> {
 
   let size = 0
   let key: string | null = null
-  const handle = await fs.open(target, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK)
+  const handle = await fs.open(target, READ_OPEN_FLAGS)
 
   try {
     const stats = await handle.stat()
@@ -1839,7 +1922,7 @@ async function readImageSizeForPreview(input: string): Promise<PixelSize | null>
   const target = path.resolve(input)
   if (!imageMimeFor(target)) return null
 
-  const handle = await fs.open(target, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK)
+  const handle = await fs.open(target, READ_OPEN_FLAGS)
   try {
     const stats = await handle.stat()
     if (!stats.isFile()) return null

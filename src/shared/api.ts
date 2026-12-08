@@ -542,6 +542,13 @@ export interface McPortalApi {
 }
 
 export interface McApi {
+  /**
+   * The host platform's `process.platform` — `linux`, `darwin`, `win32`. A pane's
+   * rules that are the platform's own (what a name means as a program, how a
+   * path is quoted for the command line) read it here rather than guessing from
+   * a path's shape.
+   */
+  platform: string
   fs: McFsApi
   pty: McPtyApi
   win: McWindowApi

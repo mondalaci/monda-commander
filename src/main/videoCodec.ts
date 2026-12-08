@@ -1,4 +1,5 @@
-import { constants as fsConstants, promises as fs } from 'node:fs'
+import { promises as fs } from 'node:fs'
+import { READ_OPEN_FLAGS } from './platform'
 import type { FileHandle } from 'node:fs/promises'
 
 /**
@@ -166,7 +167,7 @@ export async function videoCodecOf(target: string): Promise<string | null> {
 
     // Opened non-blocking so a FIFO that has replaced the file cannot hold the
     // handler open; the `stat` above already refused anything not a file.
-    const handle = await fs.open(target, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK)
+    const handle = await fs.open(target, READ_OPEN_FLAGS)
     try {
       const codec = await readVideoCodec(handle, stats.size)
       codecs.set(key, codec)

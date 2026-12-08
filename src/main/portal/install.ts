@@ -2,6 +2,7 @@ import { execFileSync } from 'node:child_process'
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app } from 'electron'
+import { IS_LINUX } from '../platform'
 
 /**
  * The desktop files that make Commander the system's file chooser, and the one
@@ -30,6 +31,17 @@ const SERVICE_FILE = `${DBUS_NAME}.service`
 
 /** Where a portal older than 1.20.1 reads its backends from, and only there. */
 const SYSTEM_PORTAL_DIR = '/usr/share/xdg-desktop-portal/portals'
+
+/**
+ * What the gesture answers where there is no portal to install into: it is a
+ * D-Bus service, so Linux is the only platform it exists on.
+ */
+const NOT_LINUX: IntegrationResult = {
+  written: [],
+  removed: [],
+  manual: [],
+  note: 'The file chooser is a D-Bus portal, which only Linux has. Nothing to do here.'
+}
 
 export interface IntegrationResult {
   written: string[]
@@ -120,6 +132,8 @@ function portalReadsUserPortals(): boolean {
 
 /** Enable the picker: write the files, then point FileChooser at them. */
 export function installPortalIntegration(): IntegrationResult {
+  if (!IS_LINUX) return NOT_LINUX
+
   const written: string[] = []
   const manual: string[] = []
 
@@ -165,6 +179,8 @@ export function installPortalIntegration(): IntegrationResult {
  * chooser on its next restart.
  */
 export function uninstallPortalIntegration(): IntegrationResult {
+  if (!IS_LINUX) return NOT_LINUX
+
   const removed: string[] = []
   const manual: string[] = []
 

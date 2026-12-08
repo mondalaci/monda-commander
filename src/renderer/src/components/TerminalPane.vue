@@ -101,8 +101,13 @@ const busy = ref(false)
 
 function reportBusy(): void {
   // A multiplexer's client answers neither question for itself (see above), so
-  // its own screen is not asked: the pane's shell is what `idle` reports.
-  const running = !props.shell.idle.value || (altScreen && !props.shell.mux.value)
+  // its own screen is not asked: the pane's shell is what `idle` reports. A
+  // platform that cannot answer at all (Windows) contributes only the screen:
+  // a full-screen program still says "busy", and an `idle` nobody could read
+  // does not.
+  const running =
+    (props.shell.sync.value && !props.shell.idle.value) ||
+    (altScreen && !props.shell.mux.value)
   busy.value = props.shell.started.value && running
 }
 
@@ -433,7 +438,12 @@ watch(() => props.shell.idle.value, (idle) => {
 // becomes known. A multiplexer client's answer is in its own flag, and can
 // change at a prompt, so it is watched too.
 watch(
-  [() => props.shell.started.value, () => props.shell.idle.value, () => props.shell.mux.value],
+  [
+    () => props.shell.started.value,
+    () => props.shell.idle.value,
+    () => props.shell.mux.value,
+    () => props.shell.sync.value
+  ],
   reportBusy
 )
 

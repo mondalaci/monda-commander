@@ -1,5 +1,6 @@
 import type { PaneEntry } from '@renderer/composables/useDirectory'
 import { isKnownName } from '@renderer/lib/fileIcon'
+import { isWindows } from '@renderer/lib/platform'
 import { isDesktopEntry, PROGRAM_EXTENSIONS } from '@shared/program'
 
 /** The text after a name's last dot, or '' when it has no extension. */
@@ -8,6 +9,13 @@ function extensionOf(name: string): string {
   const dot = lower.lastIndexOf('.')
   return dot > 0 && dot < lower.length - 1 ? lower.slice(dot + 1) : ''
 }
+
+/**
+ * What Windows runs when its name is given to the shell or to the desktop:
+ * PATHEXT's own list. There is no exec bit to read there — every file's mode is
+ * the same — so the name is the whole of the question.
+ */
+const WINDOWS_PROGRAMS = new Set(['exe', 'com', 'bat', 'cmd', 'msi'])
 
 /**
  * Whether the row is something the user can run, which is what the green name
@@ -21,9 +29,13 @@ function extensionOf(name: string): string {
  *
  * Directories are executable by definition, so they are excluded outright: a
  * green name on every folder, socket and device node would say nothing at all.
+ *
+ * Windows has no exec bit — every file's mode is the same — so the green rule
+ * is the name there, and only a name the system knows how to run.
  */
 export function isRunnable(entry: PaneEntry): boolean {
   if (entry.kind !== 'file') return false
+  if (isWindows) return WINDOWS_PROGRAMS.has(extensionOf(entry.name))
   if ((entry.mode & 0o111) === 0) return false
   if (PROGRAM_EXTENSIONS.has(extensionOf(entry.name))) return true
   return !isKnownName(entry.name)
@@ -34,7 +46,13 @@ export function isRunnable(entry: PaneEntry): boolean {
  * the way an ordinary file is opened. That is the green rule (`isRunnable`) less
  * a desktop entry: a `.desktop` file describes a program rather than being one,
  * and the system is exactly what knows how to launch those.
+ *
+ * Windows is entirely the system's, too: there is no POSIX prompt for the app to
+ * type a quoted path into, and ShellExecute is the thing that runs a program
+ * there (a `.bat` included). So a green Windows row is opened, and the green
+ * still tells the eye what will happen when it is.
  */
 export function shouldExecute(entry: PaneEntry): boolean {
+  if (isWindows) return false
   return isRunnable(entry) && !isDesktopEntry(entry.name)
 }

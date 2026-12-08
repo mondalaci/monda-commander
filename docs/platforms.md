@@ -1,0 +1,120 @@
+# Other platforms
+
+Commander was written on Linux, for Linux; macOS and Windows are now ports rather
+than accidents — the app runs natively on both, and neither laptop needs a build
+chain to try it, because every artifact is built in CI on the platform it runs
+on.
+
+## Getting a build onto the laptop
+
+`.github/workflows/build.yml` runs four jobs — `linux-x64` (Ubuntu 22.04, so an
+AppImage does not demand a newer glibc than a release should), `windows-x64`,
+`mac-arm64` and `mac-x64`. Each one runs on its own platform because two pieces
+are native: `node-pty` (whose prebuilds differ per OS and arch, and which is
+rebuilt against the Electron of the machine) and the relay (a Go binary of the
+machine that will run it). Electron-builder refuses the shortcut outright —
+`npm run dist:win` on a Linux box stops with `node-gyp does not support
+cross-compiling native modules from source`.
+
+Run it by hand (**Actions → Build → Run workflow**) or push a tag (`v0.1.0`), then
+either open the run's page and download the artifact, or from a machine with `gh`:
+
+```bash
+gh run list   --repo mondalaci/monda-commander --limit 1
+gh run download <run-id> --repo mondalaci/monda-commander -n mac-arm64
+```
+
+The four artifacts are `linux-x64`, `windows-x64`, `mac-arm64` and `mac-x64`.
+Which Mac one is wanted is `uname -m` on the Mac: `arm64` for Apple Silicon,
+`x86_64` for an Intel MacBook.
+
+## Running it
+
+### macOS
+
+The build is ad-hoc signed but not notarized, so a copy that came through a
+browser carries the quarantine flag and Gatekeeper refuses it. Clear the flag —
+this is the ad-hoc signature's whole cost, and it is done once per download:
+
+```bash
+unzip monda-commander-0.1.0-mac-arm64.zip
+xattr -dr com.apple.quarantine "Monda Commander.app"
+open "Monda Commander.app"
+```
+
+For the `.dmg`, mount it, drag the app to `/Applications`, and run the same
+`xattr` line on the installed copy. (macOS 15 removed the right-click → *Open*
+bypass for quarantined apps; *System Settings → Privacy & Security → Open
+Anyway* is the pointer route to the same thing.)
+
+### Windows
+
+Either the `.zip` — extract it anywhere and run `Monda Commander.exe`, no
+install — or the NSIS `.exe`, which installs per-user under
+`%LOCALAPPDATA%\Programs` and needs no administrator. Neither is code signed, so
+SmartScreen says *Windows protected your PC*: **More info → Run anyway**.
+
+## What the ports do differently
+
+**The shell's state** is the one piece that is a platform's own. The panel follows
+the shell's directory, and the terminal knows when a command is running, through
+`src/main/shellState.ts`: Linux reads the child's `cwd` and the terminal's
+foreground process group out of `/proc`; macOS asks the same two questions of
+`ps -o tpgid=` (per poll) and `lsof -d cwd` (cached for a second, since it is the
+expensive one). Windows has no `/proc` and no way to read a console's foreground
+process group, so it reports `sync: false` — the pane does not type its directory
+into the prompt, and the terminal draws no busy rule, rather than acting on an
+answer nobody gave. Everything else in the terminal works: real ptys through
+ConPTY, the shell being `%COMSPEC%` (override with `MONDA_SHELL`).
+
+**macOS's PATH** is the Finder's, not the user's: launchd hands a GUI app
+`/usr/bin:/bin:/usr/sbin:/sbin`, which holds none of git, ffmpeg, poppler, 7z or
+FreeCAD for anyone who installed them with Homebrew. So at startup the app asks
+the user's login shell for its PATH (`src/main/loginPath.ts`) and runs the
+terminal's shell as a login shell (`$SHELL -l`) — the way Terminal itself does.
+Linux and Windows inherit a PATH that is already the user's.
+
+**Mounts** are read from `/proc/self/mountinfo` on Linux, from `mount` on macOS
+(the first ` on ` and the last ` (` delimit a line), and from the drive letters on
+Windows — a letter that answers `statfs` is a drive. The occupancy chip's own
+meter is a single `statfs` everywhere.
+
+**What counts as a program** is the platform's: an exec bit plus a name the icon
+table does not recognize on Unix, and on Windows a name in PATHEXT
+(`exe`, `com`, `bat`, `cmd`, `msi`) — there is no exec bit there. Windows does not
+run it from the command line either: `shouldExecute` is false and the system opens
+the file, which is what ShellExecute does with a program there anyway. The green
+name still says what will happen.
+
+**Quoting** follows the shell: `src/renderer/src/lib/quote.ts` writes POSIX single
+quotes, or double quotes for `%COMSPEC%`. A Windows path is never typed into a
+prompt by the app (the shell sync is off), so this is the paste gestures' own.
+
+**The portal and the privileged target are Linux's.** The file-chooser backend is
+a D-Bus service and `root@localhost` is `pkexec`; neither has a counterpart worth
+faking, so the backend is not started elsewhere and the picker is not offered.
+
+**Remote hosts are refused off Linux, on purpose.** A host is reached by
+uploading the relay to it, and the relay is a Go binary of the machine that runs
+it — a macOS build's is Mach-O, and a Windows build has none at all (its ptys,
+`/proc` and `syscall` layer do not compile there). So `window.mc.targets.add`
+answers with that reason on both, and a saved target is refused instead of
+re-dialling for ever. Closing the gap means bundling Linux relays
+(`amd64`/`arm64`) beside the Mac and Windows builds and asking the host's
+`uname -m` during the connect — a follow-up, not a build setting.
+
+## External tools
+
+Archives (7z), video transcoding and clip posters (ffmpeg), PDFs (poppler's
+`pdfinfo`/`pdftocairo`), CAD documents (FreeCAD) and git are each probed once and
+stand down if absent — a missing tool costs that feature, never a crash. On
+macOS, `brew install p7zip ffmpeg poppler freecad` (and `git` with the Xcode
+command line tools) is all of it; on Windows, put 7-Zip, ffmpeg and poppler on
+`PATH` (or name them with `MC_7Z`, `MC_FFMPEG`, `MC_PDFTOCAIRO`, `MC_PDFINFO`,
+`MC_FREECAD`) and the corresponding features appear.
+
+## Building on a machine that does have the chain
+
+`npm run dist:mac` and `npm run dist:win` build on that machine; `npm run dist`
+builds whichever platform it is run on. They are the same steps the workflow runs,
+by hand.

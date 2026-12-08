@@ -44,6 +44,7 @@ import type {
 } from '@shared/types'
 
 const api: McApi = {
+  platform: process.platform,
   fs: {
     home: () => ipcRenderer.invoke('fs:home'),
     list: (dir: string): Promise<Result<DirListing>> => ipcRenderer.invoke('fs:list', dir),

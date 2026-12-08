@@ -1,4 +1,5 @@
-import { constants as fsConstants, promises as fs } from 'node:fs'
+import { promises as fs } from 'node:fs'
+import { READ_OPEN_FLAGS } from './platform'
 import * as path from 'node:path'
 import { FIND_RESULT_LIMIT } from '@shared/find'
 import { compileMask } from '@shared/selectMask'
@@ -58,7 +59,7 @@ async function readText(target: string): Promise<string | null> {
   try {
     // O_NONBLOCK keeps a FIFO from blocking the walk before the stat below can
     // refuse it; a regular file reads as it always does.
-    handle = await fs.open(target, fsConstants.O_RDONLY | fsConstants.O_NONBLOCK)
+    handle = await fs.open(target, READ_OPEN_FLAGS)
     const info = await handle.stat()
     if (!info.isFile()) return null
     const length = Math.min(info.size, MAX_FIND_BYTES)

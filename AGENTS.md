@@ -8,7 +8,9 @@ The rules are here; the full reasoning is one link away, in
 [`docs/design.md`](docs/design.md), and is worth reading before undoing anything
 that looks arbitrary. Keys are in [`docs/keybindings.md`](docs/keybindings.md);
 dev-mode verification (on request only — see below) is in
-[`docs/verifying.md`](docs/verifying.md).
+[`docs/verifying.md`](docs/verifying.md). Windows and macOS builds are made in CI,
+and what those platforms can and cannot do yet is in
+[`docs/platforms.md`](docs/platforms.md).
 
 ## Commands
 
@@ -19,6 +21,8 @@ npm run build        # typecheck, then build main/preload/renderer into out/
 npm start            # preview the production build
 npm run typecheck    # tsc (main/preload) + vue-tsc (renderer)
 npm run dist:linux   # electron-builder AppImage + deb  (not yet verified end-to-end)
+npm run dist:mac     # the same on a Mac: dmg + zip (ad-hoc signed)
+npm run dist:win     # the same on Windows: nsis + zip (no relay — see docs/platforms.md)
 ```
 
 There is no linter or test runner configured yet.
@@ -55,7 +59,16 @@ src/main/find.ts         the local host-side Find file walk: name/content, batch
                          hits, cancellation, the shared limit
 src/main/identity.ts     an entry's owner and group: uid/gid -> names from
                          /etc/passwd and /etc/group, read once and kept (the
-                         number itself where nothing names the id)
+                         number itself where nothing names the id); nothing on
+                         Windows, where a stat has no owner
+src/main/platform.ts     the platform facts: which OS this is, the read-only open
+                        flags (`O_NONBLOCK` is Linux/macOS only), and whether a
+                        build carries the relay
+src/main/shellState.ts   the shell's own state as the platform can answer it:
+                        cwd and the terminal's foreground group from `/proc`
+                        (Linux) or `ps`/`lsof` (macOS), and nothing on Windows
+src/main/loginPath.ts    the PATH a macOS app does not inherit: the user's login
+                         shell is asked once at startup, before any probe
 src/main/multiplexer.ts  the pane of a shell a multiplexer owns: whether the pty
                          child is a tmux client, and the active pane's path and
                          shell pid from the client whose tty is our pty (its own
@@ -269,6 +282,13 @@ src/renderer/src/composables/useProgressFill.ts  a byte bar that creeps between
 src/renderer/src/composables/usePdfView.ts      the app-wide PDF fit + magnification
 src/renderer/src/lib/format.ts        size/date/permission formatting
 src/renderer/src/lib/executable.ts    runnable/green rule and `shouldExecute`
+                                      (PATHEXT on Windows, an exec bit on Unix)
+src/renderer/src/lib/platform.ts      the host platform, as main reports it
+src/renderer/src/lib/paths.ts         `parentDir`: both separators, and a drive
+                                      root as its own parent
+src/renderer/src/lib/quote.ts         one word quoted for the shell it is typed
+                                      into (POSIX single quotes, or `%COMSPEC%`
+                                      double quotes) and a directory closed
 src/renderer/src/lib/tooltip.ts       every hover text as the app's one chip: a
                                       `title` is adopted while the pointer is on
                                       the element (and put back after it leaves),
@@ -371,6 +391,72 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   application's and only the folder is chosen. The open branch's mark/cursor
   selection rules must never leak into the two saves, and a save inside an archive
   stands down (there is no path to answer at).
+- **Every platform's artifact is built on that platform**, by
+  `.github/workflows/build.yml` — never cross-built from Linux. There are two
+  native pieces: `node-pty` (whose prebuilds differ per OS and arch, and which
+  `postinstall`/`npmRebuild` rebuild against the Electron of the machine) and the
+  relay (a Go binary of the machine that will run it). Electron-builder refuses
+  the shortcut outright — `npm run dist:win` on this box stops with `node-gyp
+  does not support cross-compiling native modules from source` — so each job is
+  the platform's own machine, and the typecheck it runs is a clean checkout's on
+  that platform too.
+- **Only the Linux build carries a relay.** The relay is a Go program of the
+  machine that runs it — a host — and it is Unix through and through
+  (`creack/pty`, `/proc`, `syscall.Stat_t`/`Statfs`, `Setsid`), so Windows could
+  not compile it and a macOS build's would be a Mach-O binary no Linux host can
+  run. `extraResources` therefore names it under `linux` alone, and
+  `src/main/platform.ts`'s `HAS_RELAY` refuses `targets.add` (and any saved ssh
+  target) elsewhere with a reason, rather than dialling for ever. macOS and
+  Windows browse this machine and nothing else until the Linux relays are bundled
+  beside them — see [`docs/platforms.md`](docs/platforms.md).
+- **The Mac build is ad-hoc signed** (`mac.identity: '-'`,
+  `hardenedRuntime: false`). An Apple Silicon app that is not signed at all is
+  refused by the kernel, and electron-builder does not sign ad-hoc on its own
+  when it finds no identity — it skips. The result still carries the quarantine
+  flag when it arrives through a browser, so running it takes one
+  `xattr -dr com.apple.quarantine` (the same line `docs/platforms.md` gives). A
+  public release needs a Developer ID, `hardenedRuntime` back on and
+  notarization; none of that belongs in a test build.
+
+### Platforms
+
+- **The shell's own state is the platform's to answer, and a platform that
+  cannot says so.** `src/main/shellState.ts` reads a shell's cwd and its
+  terminal's foreground process group from `/proc` on Linux, from `ps -o tpgid=`
+  and `lsof -d cwd` on macOS (the cwd cached for a second — `lsof` is the
+  expensive one — and both refreshed by the renderer's 300ms poll rather than per
+  chunk of output), and not at all on Windows, which has neither. A snapshot
+  carries `sync: false` there, and the renderer *stands down* rather than
+  guessing: `useShell.sync` gates the pane → shell `cd` injection and the
+  terminal's busy rule only (a full-screen program on the alternate screen still
+  reads as busy). Absent `sync` means yes, which is how a remote relay's answer
+  arrives.
+- **macOS is asked for its PATH once, at startup.** A Finder launch inherits
+  launchd's `/usr/bin:/bin:/usr/sbin:/sbin`, where Homebrew's git, ffmpeg,
+  poppler, 7z and FreeCAD are not; `src/main/loginPath.ts` runs `$SHELL -ilc
+  'printf %s "$PATH"'` synchronously before the window (a slow rc file cannot
+  hold it, there is a timeout, and a PATH with a space is refused rather than
+  adopted), and the terminal's shell is started as a login shell (`$SHELL -l`) the
+  way Terminal does. `MONDA_SHELL` overrides which shell that is, on any
+  platform.
+- **Mounts and ownership are read where the platform keeps them.** The mount
+  table is `/proc/self/mountinfo` on Linux, `mount`'s own lines on macOS (first
+  ` on `, last ` (`), and the drive letters on Windows (a letter that answers
+  `statfs` is one) — cached for seconds, because two of those are processes. A
+  stat on Windows has no owner, so `identityOf` answers nulls there and the footer
+  draws no `0:0`.
+- **What is a program, and how a word is quoted, are the shell's.** The green
+  rule is an exec bit on Unix and a PATHEXT name on Windows; `shouldExecute` is
+  false there, because there is no POSIX prompt to type a path into and
+  ShellExecute is what runs a program (a green Windows row is still opened by the
+  system, and the colour says so). `src/renderer/src/lib/quote.ts` writes POSIX
+  single quotes or `%COMSPEC%` double quotes; `parentDir` keeps `C:\` its own
+  parent, since slicing it leaves `C:`, "the current directory on that drive".
+- **The portal and the privileged target do not exist off Linux**, and say so
+  rather than failing: `startPortalBackend` returns early, `--install-portal`
+  answers with the reason, and `TargetRegistry.init` does not create the root
+  target. See [`docs/platforms.md`](docs/platforms.md) for what each platform
+  gained and what is still missing.
 
 ### Window and shell
 

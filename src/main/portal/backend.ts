@@ -1,4 +1,5 @@
 import dbus from 'dbus-next'
+import { IS_LINUX } from '../platform'
 import type { MessageBus, Variant as DbusVariant } from 'dbus-next'
 import type { PickerMode } from '@shared/portal'
 import { openPicker } from './picker'
@@ -101,6 +102,10 @@ FileChooser.configureMembers({
  */
 export async function startPortalBackend(): Promise<void> {
   if (bus !== null) return
+  // xdg-desktop-portal is a D-Bus service, and there is no D-Bus to join on
+  // Windows or macOS: the app has no file chooser to answer there, and asking
+  // would only log a failed connection on every launch.
+  if (!IS_LINUX) return
 
   let connection: MessageBus
   try {

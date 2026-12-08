@@ -105,9 +105,21 @@ export function docParentDir(location: string): string {
     const slash = archive.inner.lastIndexOf('/')
     return joinArchivePath(archive.archive, slash < 0 ? '' : archive.inner.slice(0, slash))
   }
-  const slash = location.lastIndexOf('/')
+  const path = slashed(location)
+  const slash = path.lastIndexOf('/')
   if (slash < 0) return '.'
-  return slash === 0 ? '/' : location.slice(0, slash)
+  return slash === 0 ? '/' : path.slice(0, slash)
+}
+
+/**
+ * A path with its separators written `/`, which is what a reference resolves
+ * against: a Windows document lives at `C:\notes\a.md` and its links are URLs, so
+ * the backslashes are normalized before anything is joined to them. The result
+ * is handed back in the same shape, which the filesystem APIs read on either
+ * platform.
+ */
+function slashed(location: string): string {
+  return location.includes('\\') ? location.replaceAll('\\', '/') : location
 }
 
 /** A slash-separated path split into its segments. */
@@ -189,8 +201,9 @@ export function resolveDocRef(docPath: string, reference: string): string | null
     return normalized === null ? null : normalized
   }
 
-  const slash = docPath.lastIndexOf('/')
-  const base = slash < 0 ? '' : docPath.slice(0, slash + 1)
+  const document = slashed(docPath)
+  const slash = document.lastIndexOf('/')
+  const base = slash < 0 ? '' : document.slice(0, slash + 1)
   const combined = base + decoded
   const normalized = normalizePath(combined, combined.startsWith('/'))
   return normalized === null ? null : normalized

@@ -707,6 +707,14 @@ export interface PtyStateSnapshot {
    * needs it to ignore the client's screen.
    */
   mux: boolean
+  /**
+   * Whether the platform could read the shell's own state at all. Windows cannot
+   * — there is no `/proc` and no foreground process group to ask — so it answers
+   * `cwd: null` and an optimistic `idle`, and this says not to believe either:
+   * with no answer there is no `cd` to type into the prompt and no busy rule to
+   * draw. Absent means yes, which is how a remote relay's answer arrives.
+   */
+  sync?: boolean
 }
 
 /**

@@ -13,6 +13,8 @@ import { useDirectory, type PaneController, type PaneEntry } from '@renderer/com
 import { createShell, REMOTE_POLL_MS, type Shell } from '@renderer/composables/useShell'
 import { createTargetApi, type TargetApi } from '@renderer/lib/targetApi'
 import { homeDir } from '@renderer/composables/useQuickCd'
+import { parentDir } from '@renderer/lib/paths'
+import { shellQuote } from '@renderer/lib/quote'
 import {
   directoryChange,
   directoryChangeReason,
@@ -111,10 +113,6 @@ export interface Workspace {
  */
 const ERASE_ECHO = "printf '\\033[1A\\033[2K'"
 const FORGET_LINE = '[ -n "$BASH_VERSION" ] && history -d "$HISTCMD" 2>/dev/null'
-
-function shellQuote(value: string): string {
-  return "'" + value.replaceAll("'", "'\\''") + "'"
-}
 
 export function createWorkspace(id: string, label: string, target: Target): Workspace {
   const scope = effectScope()
@@ -278,13 +276,6 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     let pendingPush: string | null = null
     let pendingTimer: number | null = null
 
-    /** The directory holding a real path; both separators, as `parentOf` is. */
-    function parentDir(target: string): string {
-      const slash = Math.max(target.lastIndexOf('/'), target.lastIndexOf('\\'))
-      if (slash > 0) return target.slice(0, slash)
-      return slash === 0 ? '/' : target
-    }
-
     /**
      * Where the shell belongs for the pane's location. A shell cannot be *inside*
      * an archive — an archive is not a directory it can hold — so a pane inside one
@@ -323,8 +314,10 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     function pushCwdToShell(): void {
       // Never write into a shell that is busy, or into a half-typed command
       // line: the text would be fed to whatever is running, or appended to the
-      // command.
-      if (!shell.started.value || !shell.idle.value) return
+      // command. A platform whose shell state cannot be read (Windows) is never
+      // written into either — the line is POSIX anyway, and `cd /d` is a
+      // different gesture with a different quoting (see docs/platforms.md).
+      if (!shell.started.value || !shell.sync.value || !shell.idle.value) return
       if (shell.inputLine.value.length > 0) return
       // A pane pointed at another host is not this shell's directory: typing its
       // path into this prompt would `cd` somewhere that does not exist here.
@@ -341,7 +334,10 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       shell.write(`cd ${shellQuote(target)} && ${ERASE_ECHO}; ${FORGET_LINE}\r`)
     }
 
-    watch([activePanePath, shell.idle, shell.started, shell.inputLine], pushCwdToShell)
+    watch(
+      [activePanePath, shell.idle, shell.started, shell.inputLine, shell.sync],
+      pushCwdToShell
+    )
 
     watch(shell.cwd, (next) => {
       if (!next) return
@@ -565,7 +561,7 @@ export function createWorkspace(id: string, label: string, target: Target): Work
         // wrong thing (or nothing) on the wrong machine.
         return `This pane is on ${targetHostLabel(pane.api.target)} — the tab's shell is on ${targetHostLabel(target)}`
       }
-      if (!shell.started.value || !shell.idle.value) return false
+      if (!shell.started.value || !shell.sync.value || !shell.idle.value) return false
 
       const restore = !terminalExpanded.value
       if (restore) {

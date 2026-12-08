@@ -1,8 +1,15 @@
-import { existsSync, readFileSync, readlinkSync } from 'node:fs'
+import { existsSync } from 'node:fs'
 import * as os from 'node:os'
 import { ipcMain, type WebContents } from 'electron'
 import * as pty from 'node-pty'
 import { isMultiplexerClient, paneOf } from '../multiplexer'
+import { IS_LINUX, IS_MAC, IS_WINDOWS } from '../platform'
+import {
+  readShellState,
+  READS_SHELL_STATE,
+  UNKNOWN_SHELL_STATE,
+  type ShellState
+} from '../shellState'
 import type {
   PtyDataEvent,
   PtyExitEvent,
@@ -17,6 +24,9 @@ const PANE_CWD_DELAY_MS = 120
 /** How long "is this a multiplexer's client?" is trusted before it is asked again. */
 const MUX_CHECK_TTL_MS = 250
 
+/** How often macOS's two-process answer is worth paying for (see `refreshState`). */
+const MAC_STATE_TTL_MS = 400
+
 interface PtySession {
   id: string
   proc: pty.IPty
@@ -28,6 +38,17 @@ interface PtySession {
    * without a poll, and a remote poll is a round trip per tick.
    */
   sent: PtyStateSnapshot | null
+  /**
+   * The shell's own state as it was last read (see shellState.ts). Linux reads
+   * it on every chunk because `/proc` is a file; macOS is asked by the poll,
+   * since its answer costs two processes.
+   */
+  state: ShellState
+  /** The read in flight, shared by a chunk and a poll that arrive together. */
+  stateRead: Promise<void> | null
+  /** When the last read landed: macOS's answer costs two processes, so it is
+   * throttled there; Linux's is a file read and is asked on every chunk. */
+  stateAt: number
   /**
    * What the multiplexer last answered for its pane (see multiplexer.ts),
    * whether this is one at all, and the timer that asks it. The client's own
@@ -43,9 +64,17 @@ interface PtySession {
 
 const sessions = new Map<string, PtySession>()
 
-function defaultShell(): string {
-  if (process.platform === 'win32') return process.env.COMSPEC ?? 'powershell.exe'
-  return process.env.SHELL || '/bin/bash'
+/**
+ * The command line's shell. `MONDA_SHELL` overrides it, which is how a platform's
+ * own default is tested without rebuilding (and how a user keeps a shell the app
+ * would not guess). macOS gets `$SHELL` and, since a Finder launch has no login
+ * shell, is started as one — the same way Terminal starts it.
+ */
+function defaultShell(): { file: string; args: string[] } {
+  if (process.env.MONDA_SHELL) return { file: process.env.MONDA_SHELL, args: [] }
+  if (IS_WINDOWS) return { file: process.env.COMSPEC ?? 'powershell.exe', args: [] }
+  const file = process.env.SHELL || (IS_MAC ? '/bin/zsh' : '/bin/bash')
+  return { file, args: IS_MAC ? ['-l'] : [] }
 }
 
 function shellEnv(): Record<string, string> {
@@ -59,52 +88,54 @@ function shellEnv(): Record<string, string> {
   return env
 }
 
-function readProcessCwd(pid: number): string | null {
-  if (process.platform !== 'linux') return null
-  try {
-    return readlinkSync(`/proc/${pid}/cwd`)
-  } catch {
-    return null
-  }
+/**
+ * The state a session currently reports without asking the platform again: the
+ * last read, with a multiplexer's pane standing in for the client's own cwd.
+ */
+function snapshotOf(session: PtySession): PtyStateSnapshot {
+  const mux = multiplexed(session)
+  const cwd = mux && session.paneCwd !== '' ? session.paneCwd : session.state.cwd
+  return { cwd, idle: session.state.idle, mux, sync: READS_SHELL_STATE }
 }
 
 /**
- * True when the process owns the terminal's foreground process group, i.e. the
- * shell is sitting at a prompt rather than running a child command. That is the
- * only state in which injecting a command is safe. A multiplexer's pane is
- * asked the same question of *its* shell: the pane's pty is the command line the
- * user sees.
+ * Read the shell's state from the platform, once at a time. A chunk of output and
+ * the renderer's poll can land together, and they are the same question.
+ *
+ * On macOS the answer costs two processes, so it is throttled: a flood of output
+ * (`ls -R` of a big tree) would otherwise spawn a `ps` per chunk. The renderer's
+ * 300ms poll is what keeps it fresh, and the throttle is what makes a chunk cheap.
  */
-function ownsForeground(pid: number): boolean {
-  if (process.platform !== 'linux') return false
-  try {
-    const stat = readFileSync(`/proc/${pid}/stat`, 'utf8')
-    const closing = stat.lastIndexOf(')')
-    if (closing < 0) return false
-
-    // Everything after "comm) " starts at field 3 (state); tpgid is field 8.
-    const fields = stat.slice(closing + 2).split(' ')
-    const tpgid = Number(fields[5])
-    return Number.isFinite(tpgid) && tpgid === pid
-  } catch {
-    return false
+function refreshState(session: PtySession, force = false): Promise<void> {
+  if (session.stateRead !== null) return session.stateRead
+  if (!force && !IS_LINUX && Date.now() - session.stateAt < MAC_STATE_TTL_MS) {
+    return Promise.resolve()
   }
-}
+  session.stateAt = Date.now()
 
-function snapshotOf(session: PtySession): PtyStateSnapshot {
   const mux = multiplexed(session)
-  const cwd = mux && session.paneCwd !== '' ? session.paneCwd : readProcessCwd(session.pid)
   // The command line is the multiplexer's pane when there is one: the client's
   // own process group is bash's, so asking about it would answer "idle" for
   // ever. The pane's shell is the one that goes busy.
   const pid = mux && session.paneShell !== 0 ? session.paneShell : session.pid
-  return { cwd, idle: ownsForeground(pid), mux }
+
+  session.stateRead = readShellState(pid)
+    .then((state) => {
+      session.state = state
+    })
+    .catch(() => {
+      // A platform read that failed says nothing; the last answer stands.
+    })
+    .finally(() => {
+      session.stateRead = null
+    })
+  return session.stateRead
 }
 
 /**
  * Whether the pty's child is a multiplexer's client, cached for a moment because
- * a shell may start one at any prompt — and leaving it is what puts /proc's
- * answer back in charge.
+ * a shell may start one at any prompt — and leaving it is what puts the shell's
+ * own answer back in charge.
  */
 function multiplexed(session: PtySession): boolean {
   const now = Date.now()
@@ -123,7 +154,9 @@ function multiplexed(session: PtySession): boolean {
  * news to it. Called after output is delivered (and once when the shell starts),
  * so what the view hears of is the state the output left behind.
  */
-function announceState(session: PtySession): void {
+async function announceState(session: PtySession): Promise<void> {
+  await refreshState(session)
+  if (sessions.get(session.id) !== session) return
   sendState(session)
   if (session.mux) schedulePaneCwd(session)
 }
@@ -164,6 +197,7 @@ async function readPane(session: PtySession): Promise<void> {
     session.paneShell = pane.shell
   }
   if (sessions.get(session.id) !== session) return
+  await refreshState(session)
   sendState(session)
 }
 
@@ -190,7 +224,8 @@ export function registerPtyHandlers(): void {
     if (sessions.has(id)) return
 
     const cwd = options.cwd && existsSync(options.cwd) ? options.cwd : os.homedir()
-    const proc = pty.spawn(defaultShell(), [], {
+    const shell = defaultShell()
+    const proc = pty.spawn(shell.file, shell.args, {
       name: 'xterm-256color',
       cols: Math.max(options.cols, 2),
       rows: Math.max(options.rows, 1),
@@ -205,6 +240,9 @@ export function registerPtyHandlers(): void {
       owner,
       pid: proc.pid,
       sent: null,
+      state: READS_SHELL_STATE ? { cwd: null, idle: false } : UNKNOWN_SHELL_STATE,
+      stateRead: null,
+      stateAt: 0,
       paneCwd: '',
       paneShell: 0,
       mux: false,
@@ -216,7 +254,7 @@ export function registerPtyHandlers(): void {
     proc.onData((data) => {
       if (owner.isDestroyed()) return
       owner.send('pty:data', { id, data } satisfies PtyDataEvent)
-      announceState(session)
+      void announceState(session)
     })
 
     proc.onExit(({ exitCode, signal }) => {
@@ -228,7 +266,7 @@ export function registerPtyHandlers(): void {
 
     // The shell is announced before it has printed anything, so the panel knows
     // where it starts and that it is at a prompt without waiting for a poll.
-    announceState(session)
+    void announceState(session)
 
     owner.once('destroyed', () => killSessionsFor(owner))
   })
@@ -256,12 +294,12 @@ export function registerPtyHandlers(): void {
   ipcMain.on('pty:kill', (_event, id: string) => killSession(id))
 
   // A one-off read, still answered: it is what a pane asks when it wants the
-  // truth rather than the last push (a reconnect, or a poll that stands in for a
-  // missed event). A multiplexer's pane is asked now rather than served from the
-  // last answer the output settled with.
+  // truth rather than the last push (a reconnect, or the poll that stands in for
+  // a missed event). This is the read that refreshes the cache, so macOS's two
+  // processes are paid here — once per poll — rather than per chunk of output.
   ipcMain.handle('pty:state', async (_event, id: string): Promise<PtyStateSnapshot> => {
     const session = sessions.get(id)
-    if (!session) return { cwd: null, idle: false, mux: false }
+    if (!session) return { cwd: null, idle: false, mux: false, sync: READS_SHELL_STATE }
     if (multiplexed(session)) {
       const pane = await paneOf(session.pid)
       if (pane !== null) {
@@ -269,6 +307,9 @@ export function registerPtyHandlers(): void {
         session.paneShell = pane.shell
       }
     }
+    // The poll is the one read that is allowed to be fresh on macOS: it paces the
+    // two processes, and the command settle behind it is asking for the truth.
+    await refreshState(session, true)
     return snapshotOf(session)
   })
 }

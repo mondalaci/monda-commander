@@ -38,6 +38,13 @@ export interface Shell {
    */
   readonly mux: Ref<boolean>
   /**
+   * Whether the platform could read the shell's state at all. Windows cannot, so
+   * `cwd` is null and `idle` is optimistic there; the panel stops syncing its
+   * directory into the prompt and the terminal stops drawing the busy rule,
+   * rather than acting on an answer nobody gave.
+   */
+  readonly sync: Ref<boolean>
+  /**
    * The exit code once the shell process has ended, or null while it runs. The
    * app watches this to take the terminal's tab away: `exit` (or Ctrl+D) is the
    * user closing a terminal, and a session with no prompt is of no use to the
@@ -98,6 +105,7 @@ export function createShell(
   const cwd = ref<string | null>(null)
   const idle = ref(false)
   const mux = ref(false)
+  const sync = ref(true)
   const inputLine = ref('')
   const commandSeq = ref(0)
   const lastCommand = ref('')
@@ -130,6 +138,7 @@ export function createShell(
   function applyState(snapshot: PtyStateSnapshot): void {
     idle.value = snapshot.idle
     mux.value = snapshot.mux
+    sync.value = snapshot.sync !== false
     if (snapshot.cwd && snapshot.cwd !== cwd.value) cwd.value = snapshot.cwd
   }
 
@@ -157,6 +166,7 @@ export function createShell(
     started.value = false
     idle.value = false
     mux.value = false
+    sync.value = true
   }
 
   function ensureStarted(spawnCwd: string, cols: number, rows: number): Promise<void> {
@@ -303,6 +313,7 @@ export function createShell(
     started.value = false
     idle.value = false
     mux.value = false
+    sync.value = true
     // A persistent shell — a host's, living in the relay daemon — is only
     // detached by closing its view, never ended: reopening the host reattaches
     // to it. A local shell has no daemon to live in, so closing its tab ends it
@@ -316,6 +327,7 @@ export function createShell(
     cwd,
     idle,
     mux,
+    sync,
     inputLine,
     commandSeq,
     lastCommand,

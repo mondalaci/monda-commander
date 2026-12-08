@@ -1,0 +1,102 @@
+name: Build
+
+# The release builds are made here, on each platform's own machine, so a clone
+# never needs a build chain for an OS it is not running: Electron's native
+# dependency (node-pty) is rebuilt against the platform it will run on, and the
+# relay is a Go binary compiled for that platform too. Run it (or push a `v*`
+# tag) and download the artifact from the run — see docs/platforms.md.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+# Both caches are put where the cache step below can see them on every OS:
+# @electron/get and electron-builder otherwise pick a per-platform directory
+# (~/Library/Caches on macOS, %LOCALAPPDATA% on Windows).
+env:
+  ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
+  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
+
+jobs:
+  build:
+    name: ${{ matrix.label }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # One platform failing is information about that platform; it must not
+      # cancel the others' builds.
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+            label: linux-x64
+            platform: --linux
+            relay: true
+          - os: windows-2022
+            label: windows-x64
+            platform: --win
+            # The relay's ptys, /proc and syscall layer are Unix-only, so a
+            # Windows build ships none (see docs/platforms.md). The 2022 image
+            # is the one with the VS2022 toolchain node-pty's native build
+            # knows, rather than the newest image's.
+            relay: false
+          - os: macos-latest
+            label: mac-arm64
+            platform: --mac
+            # No relay is built or shipped: a host would need a Linux binary,
+            # and this job is a Mac's own (see docs/platforms.md).
+            relay: false
+          - os: macos-15-intel
+            label: mac-x64
+            platform: --mac
+            relay: false
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: actions/setup-go@v5
+        if: matrix.relay
+        with:
+          go-version-file: relay/go.mod
+          cache-dependency-path: relay/go.sum
+
+      # Electron and its packagers are ~100 MB a platform; the cache keeps a
+      # re-run from downloading them again.
+      - uses: actions/cache@v4
+        with:
+          path: |
+            .cache/electron
+            .cache/electron-builder
+          key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
+
+      - run: npm ci
+
+      - name: Build the relay
+        if: matrix.relay
+        run: npm run build:relay
+
+      # Typechecks first: a clean checkout that does not compile is a failure
+      # worth seeing on every platform.
+      - run: npm run build
+
+      - run: npx electron-builder ${{ matrix.platform }} --publish never
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.label }}
+          path: |
+            release/*.AppImage
+            release/*.deb
+            release/*.dmg
+            release/*.zip
+            release/*.exe
+          if-no-files-found: error

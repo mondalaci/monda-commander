@@ -8,6 +8,7 @@ import { assertBundledRelay, ensureRemoteRelay, sshFailureReason } from './deplo
 import { PermanentRelayError, UserDecisionError } from './errors'
 import { relayBinaryPath, RELAY_VERSION } from './paths'
 import { closeSharedConnection, sshArgs } from './ssh'
+import { HAS_RELAY } from '../platform'
 import type { RelayProgress } from '@shared/api'
 import { LOCAL_TARGET_ID, ROOT_TARGET_ID, type Target } from '@shared/target'
 
@@ -25,6 +26,15 @@ import { LOCAL_TARGET_ID, ROOT_TARGET_ID, type Target } from '@shared/target'
 
 export type RelayEventSink = (targetId: string, event: Record<string, unknown>) => void
 
+/**
+ * What a build with no relay answers when asked to reach another machine. The
+ * relay is a Go program of the machine it runs on, and only the Linux build
+ * carries one a Linux host can run (see docs/platforms.md).
+ */
+const NO_RELAY_REASON =
+  'This build has no relay, so it cannot reach another machine. Hosts are reachable from the Linux build.'
+
+
 export class TargetRegistry {
   private readonly targets = new Map<string, Target>()
   private readonly connections = new Map<string, TargetConnection>()
@@ -39,12 +49,18 @@ export class TargetRegistry {
       user,
       host: 'localhost'
     })
-    this.targets.set(ROOT_TARGET_ID, {
-      id: ROOT_TARGET_ID,
-      kind: 'root',
-      user: 'root',
-      host: 'localhost'
-    })
+    // The root target is this machine's relay run as another user, and the
+    // launch is `pkexec` — a Linux launcher with no counterpart elsewhere. Where
+    // there is no relay there is no privileged pane either, and the host picker
+    // is not offered one it cannot open.
+    if (HAS_RELAY) {
+      this.targets.set(ROOT_TARGET_ID, {
+        id: ROOT_TARGET_ID,
+        kind: 'root',
+        user: 'root',
+        host: 'localhost'
+      })
+    }
 
     const saved = await this.readSaved()
     for (const target of saved) this.targets.set(target.id, target)
@@ -76,6 +92,12 @@ export class TargetRegistry {
     input: { user: string; host: string; port?: number; relayPath?: string },
     onProgress?: (progress: RelayProgress) => void
   ): Promise<Target> {
+    // A remote target is reached by uploading this build's relay to it, and the
+    // relay is compiled per platform: only the Linux build has one that a Linux
+    // host can run. Refused here rather than at the first listing, so the host a
+    // user typed is never remembered as one that works.
+    if (!HAS_RELAY) throw new Error(NO_RELAY_REASON)
+
     const user = input.user.trim()
     const host = input.host.trim()
     if (!user || !host) throw new Error('A remote target needs a user and a host')
@@ -230,6 +252,11 @@ export class TargetRegistry {
     target: Target,
     onProgress?: (progress: RelayProgress) => void
   ): Promise<RelayClient> {
+    // A saved ssh target can still be in `targets.json` on a machine that cannot
+    // run one; a permanent failure says so once instead of re-dialling a host
+    // this build has no binary for.
+    if (!HAS_RELAY) throw new PermanentRelayError(NO_RELAY_REASON)
+
     const report =
       onProgress ??
       ((progress: RelayProgress) =>

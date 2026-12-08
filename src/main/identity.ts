@@ -1,4 +1,5 @@
 import { readFileSync } from 'node:fs'
+import { IS_WINDOWS } from './platform'
 
 /**
  * Who owns an entry, as the names a status bar shows beside a row's mode: a
@@ -69,6 +70,10 @@ export function identityOf(stats: { uid?: number; gid?: number }): {
   owner: string | null
   group: string | null
 } {
+  // Windows has no owners in a stat: `uid`/`gid` are not there to read (and the
+  // ACL behind a file is a different question than this app asks), so the footer
+  // draws no names rather than `0:0`.
+  if (IS_WINDOWS) return { owner: null, group: null }
   return {
     owner: typeof stats.uid === 'number' ? userNameFor(stats.uid) : null,
     group: typeof stats.gid === 'number' ? groupNameFor(stats.gid) : null

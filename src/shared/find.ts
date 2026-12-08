@@ -25,8 +25,11 @@ export function readableLocation(value: string): string {
  * find row carries after its name.
  */
 export function relativeLocation(root: string, dir: string): string {
-  const from = readableLocation(root)
-  const to = readableLocation(dir)
+  // Both are compared with `/`, which is how the answer reads on screen: a
+  // Windows path is turned for the comparison, so `sub/dir` is what a find row
+  // shows there too.
+  const from = readableLocation(root).replaceAll('\\', '/')
+  const to = readableLocation(dir).replaceAll('\\', '/')
   if (to === from) return '.'
   const prefix = from.endsWith('/') ? from : `${from}/`
   return to.startsWith(prefix) ? to.slice(prefix.length) : to

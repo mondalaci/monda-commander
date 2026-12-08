@@ -33,6 +33,8 @@ import {
 } from './media'
 import { killAllThumbnails, registerThumbnailHandlers } from './thumbnail'
 import { registerDocImageHandlers } from './docImage'
+import { captureLoginPath } from './loginPath'
+import { IS_WINDOWS } from './platform'
 import { clearOpenCopies } from './openRemote'
 import { clearPreviewCopies, registerRemotePreviewHandlers } from './remotePreview'
 
@@ -43,6 +45,15 @@ import { clearPreviewCopies, registerRemotePreviewHandlers } from './remotePrevi
 // is pointing at, never a viewing session, so decoding it in software is the
 // safer trade — a preview must not be able to take the window down with it.
 app.commandLine.appendSwitch('disable-accelerated-video-decode')
+
+// A Finder launch on macOS hands the app launchd's PATH, which holds none of the
+// tools the app shells out to (git, ffmpeg, poppler, 7z); the user's login shell
+// is asked for its own before anything can be probed. A no-op elsewhere.
+captureLoginPath()
+
+// The taskbar groups the window under the app's identity on Windows, which is
+// what the installer registered the shortcut under.
+if (IS_WINDOWS) app.setAppUserModelId('com.monda.commander')
 
 /**
  * A launch the portal's D-Bus activation made (`Exec=… --portal`): serve the file

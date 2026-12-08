@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process'
 import { readdirSync, readFileSync, readlinkSync } from 'node:fs'
 import * as os from 'node:os'
 import * as path from 'node:path'
+import { IS_LINUX } from './platform'
 
 /**
  * The pane of a shell that a terminal multiplexer owns.
@@ -27,7 +28,9 @@ const TMUX_TIMEOUT_MS = 1000
  * so the name is a prefix rather than a word.
  */
 export function isMultiplexerClient(pid: number): boolean {
-  if (process.platform !== 'linux') return false
+  // Asked of `/proc`: the child list is what tells `bash` running `tmux attach`
+  // from `bash` alone. Another platform answers no rather than guessing.
+  if (!IS_LINUX) return false
   if (commOf(pid).startsWith('tmux')) return true
   for (const field of readText(`/proc/${pid}/task/${pid}/children`).split(/\s+/)) {
     if (field === '') continue
@@ -55,6 +58,7 @@ export interface MultiplexerPane {
  */
 export function paneOf(pid: number): Promise<MultiplexerPane | null> {
   return new Promise((resolve) => {
+    if (!IS_LINUX) return resolve(null)
     const tty = readLink(`/proc/${pid}/fd/0`)
     if (!tty.startsWith('/dev/')) return resolve(null)
     const sockets = tmuxSockets(pid)

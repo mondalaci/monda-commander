@@ -7,17 +7,55 @@ files:
   - out/**
   - package.json
   - resources/icon.png
-extraResources:
-  - from: resources/monda-relay
-    to: monda-relay
 asarUnpack:
   - node_modules/node-pty/**
 npmRebuild: true
+
+# A downloaded file is identified by its name alone, so the name says what it
+# is: `monda-commander-0.1.0-mac-arm64.dmg`, not `Monda Commander-0.1.0-arm64.dmg`
+# beside a Windows one that reads the same.
+artifactName: ${name}-${version}-${os}-${arch}.${ext}
+
 linux:
   icon: resources/icon.png
+  # The relay is a binary of the machine it runs on, so it ships with the
+  # platform it was built for: `npm run build:relay` writes it into resources/.
+  # A build made on another platform would carry the wrong one, which is why
+  # every platform's artifact is built on that platform (see the workflow).
+  extraResources:
+    - from: resources/monda-relay
+      to: monda-relay
   target:
     - AppImage
     - deb
   category: Utility
   synopsis: Modern dual-pane file manager
   description: A modern orthodox (dual-pane) file manager with a VSCode-inspired interface and an integrated terminal.
+
+win:
+  icon: resources/icon.png
+  # No relay, deliberately: it is a Unix program — ptys, /proc, syscall.Stat_t —
+  # and has no Windows counterpart yet, so a Windows build carries none and its
+  # ssh and root targets are refused rather than half-working. Everything local
+  # runs in the app itself, so the panes, the shell, previews, archives and git
+  # are unaffected. See docs/platforms.md.
+  target:
+    - nsis
+    - zip
+
+mac:
+  icon: resources/icon.png
+  # No relay here either, and for the same reason: a host is reached by
+  # uploading this build's relay, and this build's is a Mach-O binary a Linux
+  # host cannot run. `src/main/platform.ts` refuses the hosts that would need
+  # one, so the picker never offers a connection that cannot open.
+  target:
+    - dmg
+    - zip
+  category: public.app-category.utilities
+  # Ad-hoc signing (`-`), because an Apple Silicon app that is not signed at all
+  # is refused by the kernel, and there is no Developer ID behind this build. It
+  # is enough for the developer's own Mac; a public release needs a real
+  # certificate, hardenedRuntime back on, and notarization.
+  identity: '-'
+  hardenedRuntime: false
