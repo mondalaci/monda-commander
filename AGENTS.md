@@ -21,8 +21,8 @@ npm run build        # typecheck, then build main/preload/renderer into out/
 npm start            # preview the production build
 npm run typecheck    # tsc (main/preload) + vue-tsc (renderer)
 npm run dist:linux   # electron-builder AppImage + deb  (not yet verified end-to-end)
-npm run dist:mac     # the same on a Mac: dmg + zip (ad-hoc signed)
-npm run dist:win     # the same on Windows: nsis + zip (no relay — see docs/platforms.md)
+npm run dist:mac     # the same on a Mac: a dmg (ad-hoc signed)
+npm run dist:win     # the same on Windows: the installer plus its unpacked tree
 ```
 
 There is no linter or test runner configured yet.
@@ -409,6 +409,16 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   target) elsewhere with a reason, rather than dialling for ever. macOS and
   Windows browse this machine and nothing else until the Linux relays are bundled
   beside them — see [`docs/platforms.md`](docs/platforms.md).
+- **An artifact carries the final file, not another archive of it.** The workflow
+  uploads each platform's own product: Windows' unpacked tree (a folder you run
+  `Monda Commander.exe` from), its NSIS installer, a `.dmg` per Mac arch, and the
+  AppImage and deb apart. The tree is only shippable that way because Windows
+  needs no mode bits — `upload-artifact` gives every file `644` and keeps no
+  symlinks, which is exactly why a `.app` cannot be an artifact at all (its
+  `Contents/MacOS` bits, framework symlinks and ad-hoc signature would all be
+  gone) and the disk image is the Mac's product instead. Nothing is zipped twice:
+  `gh run download` unpacks the artifact on the way, and only a browser download
+  wraps it once.
 - **The Mac build is ad-hoc signed** (`mac.identity: '-'`,
   `hardenedRuntime: false`). An Apple Silicon app that is not signed at all is
   refused by the kernel, and electron-builder does not sign ad-hoc on its own

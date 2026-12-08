@@ -24,12 +24,24 @@ gh run list   --repo mondalaci/monda-commander --limit 1
 gh run download <run-id> --repo mondalaci/monda-commander -n mac-arm64
 ```
 
-The four artifacts are `linux-x64`, `windows-x64`, `mac-arm64` and `mac-x64`.
-Which Mac one is wanted is `uname -m` on the Mac: `arm64` for Apple Silicon,
-`x86_64` for an Intel MacBook. The file inside spells its architecture the way its
-target does — `monda-commander-0.1.0-win-x64.exe`,
-`monda-commander-0.1.0-mac-arm64.dmg`, `monda-commander-0.1.0-linux-x86_64.AppImage`
-and `monda-commander-0.1.0-linux-amd64.deb`.
+Six artifacts, one thing each:
+
+| artifact | what is in it |
+| --- | --- |
+| `windows-x64` | the unpacked app — `Monda Commander.exe` beside its DLLs |
+| `windows-x64-installer` | `monda-commander-0.1.0-win-x64.exe` (NSIS, per-user) |
+| `mac-arm64` / `mac-x64` | `monda-commander-0.1.0-mac-arm64.dmg` / `…-mac-x64.dmg` |
+| `linux-x64-appimage` | `monda-commander-0.1.0-linux-x86_64.AppImage` |
+| `linux-x64-deb` | `monda-commander-0.1.0-linux-amd64.deb` |
+
+Nothing is zipped twice. An artifact is a zip on the wire — a browser download
+always wraps it once — and `gh run download` unpacks it on the way, so what lands
+is the final file or folder. The Windows folder is only shippable that way because
+an artifact stores every file as `644` and Windows does not care; a `.app` cannot
+be shippable that way at all (the exec bits and the framework symlinks are lost,
+and the ad-hoc signature with them), which is why the Mac artifact is the disk
+image. Which Mac one is wanted is `uname -m`: `arm64` for Apple Silicon, `x86_64`
+for an Intel MacBook.
 
 ## Running it
 
@@ -40,22 +52,29 @@ browser carries the quarantine flag and Gatekeeper refuses it. Clear the flag �
 this is the ad-hoc signature's whole cost, and it is done once per download:
 
 ```bash
-unzip monda-commander-0.1.0-mac-arm64.zip
-xattr -dr com.apple.quarantine "Monda Commander.app"
-open "Monda Commander.app"
+open monda-commander-0.1.0-mac-arm64.dmg
+# drag Monda Commander to /Applications, then:
+xattr -dr com.apple.quarantine "/Applications/Monda Commander.app"
+open "/Applications/Monda Commander.app"
 ```
 
-For the `.dmg`, mount it, drag the app to `/Applications`, and run the same
-`xattr` line on the installed copy. (macOS 15 removed the right-click → *Open*
-bypass for quarantined apps; *System Settings → Privacy & Security → Open
-Anyway* is the pointer route to the same thing.)
+(macOS 15 removed the right-click → *Open* bypass for quarantined apps; *System
+Settings → Privacy & Security → Open Anyway* is the pointer route to the same
+thing.)
 
 ### Windows
 
-Either the `.zip` — extract it anywhere and run `Monda Commander.exe`, no
-install — or the NSIS `.exe`, which installs per-user under
-`%LOCALAPPDATA%\Programs` and needs no administrator. Neither is code signed, so
-SmartScreen says *Windows protected your PC*: **More info → Run anyway**.
+The `windows-x64` artifact *is* the app: unzip the artifact once (or let `gh`
+do it) and run `Monda Commander.exe` from that folder — no install, no inner
+archive. The `windows-x64-installer` artifact is the alternative, which installs
+per-user under `%LOCALAPPDATA%\Programs` and needs no administrator. Neither is
+code signed, so SmartScreen says *Windows protected your PC*: **More info → Run
+anyway**.
+
+### Linux
+
+The AppImage is a plain file, but an artifact does not carry its mode bit, so it
+needs `chmod +x` once; the `.deb` installs as any other.
 
 ## What the ports do differently
 

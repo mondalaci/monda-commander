@@ -39,9 +39,11 @@ win:
   # ssh and root targets are refused rather than half-working. Everything local
   # runs in the app itself, so the panes, the shell, previews, archives and git
   # are unaffected. See docs/platforms.md.
+  # The unpacked tree is the artifact a Windows laptop downloads (see the
+  # workflow): permissions survive nothing an artifact stores, and Windows needs
+  # none, so the folder itself is runnable. The installer is the other artifact.
   target:
     - nsis
-    - zip
 
 mac:
   icon: resources/icon.png
@@ -49,9 +51,12 @@ mac:
   # uploading this build's relay, and this build's is a Mach-O binary a Linux
   # host cannot run. `src/main/platform.ts` refuses the hosts that would need
   # one, so the picker never offers a connection that cannot open.
+  # A `.app` cannot be an artifact: upload-artifact stores every file as 644 and
+  # does not keep symlinks, so the bundle would arrive unable to exec — and its
+  # ad-hoc signature would already be gone. The disk image is the one file that
+  # carries the bundle whole, and mounting it is the Mac's own unpacking.
   target:
     - dmg
-    - zip
   category: public.app-category.utilities
   # Ad-hoc signing (`-`), because an Apple Silicon app that is not signed at all
   # is refused by the kernel, and there is no Developer ID behind this build. It

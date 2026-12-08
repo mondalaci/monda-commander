@@ -91,13 +91,48 @@ jobs:
 
       - run: npx electron-builder ${{ matrix.platform }} --publish never
 
-      - uses: actions/upload-artifact@v4
+      # One artifact per thing a laptop wants, each holding the final file (or
+      # folder) rather than one more archive to unpack. An artifact is a zip on
+      # the wire, so a browser download always wraps it once; `gh run download`
+      # unpacks it on the way, which is the one step that is not worth repeating.
+      - name: Upload the app (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          path: release/win-unpacked
+          if-no-files-found: error
+
+      - name: Upload the installer (Windows)
+        if: runner.os == 'Windows'
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-installer
+          path: release/*.exe
+          if-no-files-found: error
+
+      # A `.app` cannot be uploaded as itself (upload-artifact gives every file
+      # 644 and keeps no symlinks), so the disk image is the artifact.
+      - name: Upload the disk image (macOS)
+        if: runner.os == 'macOS'
+        uses: actions/upload-artifact@v4
         with:
           name: ${{ matrix.label }}
-          path: |
-            release/*.AppImage
-            release/*.deb
-            release/*.dmg
-            release/*.zip
-            release/*.exe
+          path: release/*.dmg
+          if-no-files-found: error
+
+      - name: Upload the AppImage (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-appimage
+          path: release/*.AppImage
+          if-no-files-found: error
+
+      - name: Upload the package (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-x64-deb
+          path: release/*.deb
           if-no-files-found: error
