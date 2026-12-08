@@ -418,7 +418,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   `Contents/MacOS` bits, framework symlinks and ad-hoc signature would all be
   gone) and the disk image is the Mac's product instead. Nothing is zipped twice:
   `gh run download` unpacks the artifact on the way, and only a browser download
-  wraps it once.
+  wraps it once. Artifacts are not public, though — an artifact zip needs a
+  signed-in account and expires — so a `v*` tag also publishes the installable
+  files as release assets (`gh release create`/`upload` in the workflow's
+  `release` job), which are plain URLs anyone can fetch.
 - **The Mac build is ad-hoc signed** (`mac.identity: '-'`,
   `hardenedRuntime: false`). An Apple Silicon app that is not signed at all is
   refused by the kernel, and electron-builder does not sign ad-hoc on its own

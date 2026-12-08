@@ -43,6 +43,29 @@ and the ad-hoc signature with them), which is why the Mac artifact is the disk
 image. Which Mac one is wanted is `uname -m`: `arm64` for Apple Silicon, `x86_64`
 for an Intel MacBook.
 
+## Public downloads
+
+An artifact is a run's private-ish copy: GitHub answers its zip only to a
+signed-in account, whatever the repository's visibility (`…/artifacts/<id>/zip`
+is a `401` without a token), and it expires — 90 days by default. So the artifacts
+above are for whoever has an account and a token; a build the world can fetch is a
+**release**.
+
+Pushing a `v*` tag (say `v0.1.0`) builds everything and then, once the four jobs
+are green, publishes a release named after the tag:
+
+- `monda-commander-<version>-win-x64.exe` — the NSIS installer
+- `monda-commander-<version>-mac-arm64.dmg`, `…-mac-x64.dmg`
+- `monda-commander-<version>-linux-x86_64.AppImage`, `…-linux-amd64.deb`
+
+```bash
+git tag v0.1.0 && git push origin v0.1.0
+```
+
+Those are plain URLs, no login, no expiry. The Windows *unpacked tree* stays an
+artifact: a release holds files, and two hundred of them is not a better download
+than the installer.
+
 ## Running it
 
 ### macOS
