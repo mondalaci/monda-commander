@@ -15,13 +15,6 @@ on:
 permissions:
   contents: read
 
-# Both caches are put where the cache step below can see them on every OS:
-# @electron/get and electron-builder otherwise pick a per-platform directory
-# (~/Library/Caches on macOS, %LOCALAPPDATA% on Windows).
-env:
-  ELECTRON_CACHE: ${{ github.workspace }}/.cache/electron
-  ELECTRON_BUILDER_CACHE: ${{ github.workspace }}/.cache/electron-builder
-
 jobs:
   build:
     name: ${{ matrix.label }}
@@ -69,13 +62,21 @@ jobs:
           go-version-file: relay/go.mod
           cache-dependency-path: relay/go.sum
 
-      # Electron and its packagers are ~100 MB a platform; the cache keeps a
-      # re-run from downloading them again.
+      # Electron and its packagers are ~100 MB a platform, and the defaults are
+      # the per-platform directories listed here. They are deliberately *not*
+      # redirected into the checkout: electron-builder downloads its icon
+      # converter there and runs it as a node script, and a script under a
+      # package.json with `"type": "module"` is read as ESM, which is exactly how
+      # that CommonJS bundle refuses to start.
       - uses: actions/cache@v4
         with:
           path: |
-            .cache/electron
-            .cache/electron-builder
+            ~/.cache/electron
+            ~/.cache/electron-builder
+            ~/Library/Caches/electron
+            ~/Library/Caches/electron-builder
+            ~/AppData/Local/electron/Cache
+            ~/AppData/Local/electron-builder/Cache
           key: ${{ runner.os }}-${{ runner.arch }}-electron-${{ hashFiles('package-lock.json') }}
 
       - run: npm ci
