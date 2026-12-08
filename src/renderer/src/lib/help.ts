@@ -317,6 +317,20 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
   })
 
   entries.push({
+    id: 'keybar',
+    selector: '[data-help="keybar"]',
+    title: 'Function key bar',
+    // It sits under the command line, so the card goes above it: over the strip
+    // it belongs to when that strip is the room there is.
+    placement: 'above',
+    wide: true,
+    hints: [
+      key(['click'], 'run the command'),
+      key([], 'The chevron at its right end hides the row.')
+    ]
+  })
+
+  entries.push({
     id: 'divider',
     selector: '[data-help="divider"]',
     title: 'Panes',

@@ -434,6 +434,16 @@ export interface McHideApi {
   set(enabled: boolean): Promise<void>
 }
 
+export interface McKeyBarApi {
+  /**
+   * Whether the function key bar — the command row under the panes — is shown,
+   * the choice remembered from the last time the chevron was pressed. One state
+   * for the window, since the row is the window's rather than a pane's.
+   */
+  get(): Promise<boolean>
+  set(shown: boolean): Promise<void>
+}
+
 export interface McPdfViewApi {
   /**
    * How a PDF display is sized — the fit (the box's width, or a whole page) and a
@@ -553,6 +563,7 @@ export interface McApi {
   pty: McPtyApi
   win: McWindowApi
   hide: McHideApi
+  keyBar: McKeyBarApi
   quickCd: McQuickCdApi
   pdfView: McPdfViewApi
   git: McGitApi

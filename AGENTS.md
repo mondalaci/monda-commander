@@ -139,6 +139,9 @@ src/main/portal/install.ts  the `.portal` file, the D-Bus `.service` and the
 src/main/ipc/portal.ts   IPC: portal:current, portal:answer, portal:cancel
 src/main/ipc/hide.ts     IPC: hide:get, hide:set
 src/main/hideMode.ts     hide mode persisted in userData/hide-mode.json
+src/main/ipc/keyBar.ts   IPC: keybar:get, keybar:set
+src/main/keyBar.ts       whether the function key bar is shown, persisted in
+                         userData/key-bar.json
 src/main/ipc/quickCd.ts  IPC: quickcd:get, quickcd:set
 src/main/quickCd.ts      quick cd directories persisted in userData/quick-cd.json
 src/main/pdfView.ts      how a PDF display is sized — a fit (width/page) or a scale
@@ -172,6 +175,8 @@ src/shared/model.ts      the two model families by extension: mesh formats the
 src/shared/video.ts      video MIME map, ffmpeg-only extensions, decodable codecs, scheme name
 src/shared/audio.ts      audio MIME map: only the containers Chromium's audio stack decodes
 src/shared/hide.ts       the `.mchide` name, the toggle key, the two tooltips
+src/shared/keyBar.ts     the function key bar's slots — the key each one presses
+                         and the word it is captioned with — and the two tooltips
 src/shared/viewMode.ts   the pane's two view modes (details/thumbnails), the cycle
                          key and the button's tooltip, the tile-size ladder, and the
                          fallback entrance's pacing numbers
@@ -231,6 +236,9 @@ src/renderer/src/components/TileScaleMenu.vue  the thumbnail wall's tile-size li
                                                view switch
 src/renderer/src/components/TerminalPane.vue   xterm: collapsed strip / full terminal;
                                                the busy bar above the command line
+src/renderer/src/components/KeyBar.vue         the function key bar under the command
+                                               line: one slot per function key, and
+                                               the chevron that hides and shows it
 src/renderer/src/components/ModelViewer.vue    three.js canvas for a 3D model: the
                                                footer thumbnail (auto-turning) and
                                                the display (orbit + wheel zoom)
@@ -274,6 +282,8 @@ src/renderer/src/composables/useShell.ts       createShell(id): one shell sessio
                                                (own process, buffer, cwd, line model)
 src/renderer/src/composables/useDirectory.ts   per-pane navigation state + actions
 src/renderer/src/composables/useHideMode.ts    the hide mode's on/off state
+src/renderer/src/composables/useKeyBar.ts      whether the function key bar is shown:
+                                               the app-wide state the chevron toggles
 src/renderer/src/composables/useQuickCd.ts     the app-wide quick cd directory list
 src/renderer/src/composables/useTransfers.ts    the window's running transfers and their progress
 src/renderer/src/composables/useProgressFill.ts  a byte bar that creeps between
@@ -293,6 +303,9 @@ src/renderer/src/lib/tooltip.ts       every hover text as the app's one chip: a
                                       `title` is adopted while the pointer is on
                                       the element (and put back after it leaves),
                                       `data-tip` for a text built in the DOM
+src/renderer/src/lib/keyBar.ts        a key bar slot pressed as the keydown it is
+                                      captioned with, so the row and the keyboard
+                                      are one gesture
 src/shared/selectMask.ts             a `+`/`-` or find mask compiled to a name
                                       matcher: `*`, `?`, `[...]`, everything else
                                       literal; main and the renderer share it
@@ -2247,6 +2260,20 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   too: that bar is pointer chrome, and without it the button a press landed on takes
   the focus back a moment after `focusPanes()` gave it away — then wears the focus
   ring the first time an arrow key makes it `:focus-visible`.
+- **The function key bar is the keyboard's row, not a second table of gestures.**
+  `KeyBar.vue` draws `shared/keyBar.ts`'s slots and a press dispatches that key
+  (`lib/keyBar.ts` builds the `keydown`, `code` and all), so a slot does whatever
+  the key would wherever the pane is now and the row cannot drift from the key
+  model. It is pointer chrome like a pane title and takes no focus
+  (`mousedown.prevent`). Its chevron is pinned outside the collapsing height
+  (`overflow: hidden` on the row alone), so the door back stays put and never
+  leaves the screen; the shown state is the window's and is remembered
+  (`useKeyBar`, `userData/key-bar.json`). The row is drawn only while the terminal
+  is collapsed, and it carries no z-rank, so a full-screen display (the pane row's
+  `z-10`) covers it — while the terminal is `isolate`, or its archive scrim's
+  `z-10` would paint over the chevron hanging above its right end. The slots stop
+  at `F8`: `F9` is the family's menu bar and `F10` its quit, and this app has
+  neither.
 
 ### Styling
 

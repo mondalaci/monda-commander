@@ -231,6 +231,10 @@ const api: McApi = {
     get: (): Promise<boolean> => ipcRenderer.invoke('hide:get'),
     set: (enabled: boolean): Promise<void> => ipcRenderer.invoke('hide:set', enabled)
   },
+  keyBar: {
+    get: (): Promise<boolean> => ipcRenderer.invoke('keybar:get'),
+    set: (shown: boolean): Promise<void> => ipcRenderer.invoke('keybar:set', shown)
+  },
   quickCd: {
     get: (): Promise<string[]> => ipcRenderer.invoke('quickcd:get'),
     set: (directories: string[]): Promise<void> => ipcRenderer.invoke('quickcd:set', directories)

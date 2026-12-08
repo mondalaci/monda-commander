@@ -12,10 +12,11 @@ to the shell and the navigation keys still drive the panes.
 screen. The window dims, and every region a gesture belongs to gets a tooltip
 whose pointer aims at it and whose keys and words say what the keyboard and the
 pointer do there — the tab strip, the command line or the expanded terminal, the
-divider, the pane title's controls, the column headers, the listing under the
-cursor, the footer's preview, and whatever mode the pane is in (quick cd, find
-results, the thumbnail wall, the column editor, a display). The active pane gets
-the full set; the other one says how to make it active. The file-operations card
+function key bar, the divider, the pane title's controls, the column headers, the
+listing under the cursor, the footer's preview, and whatever mode the pane is in
+(quick cd, find results, the thumbnail wall, the column editor, a display). The
+active pane gets the full set; the other one says how to make it active. The
+file-operations card
 is the exception: it describes the pane as a whole rather than one control, so
 it has no pointer and floats in the quietest free space instead. The cards are
 read from the live state, so a key that cannot do anything where the pane is now
@@ -466,6 +467,26 @@ While it is collapsed, printable characters go to the shell and navigation keys
 still drive the panels; `Enter` runs the typed line, or activates the panel entry
 when the line is empty. `Backspace` is left alone so it edits the line, and
 reaching the parent is the `..` row's job.
+
+## The function key bar
+
+The command row under the command line is the orthodox **function key bar** — mc's
+key bar, the Total Commander family's F-key row — and it writes the panes' own
+function keys, one slot each: `F1` Help, `F2` Menu, `F3` View, `F4` Edit, `F5`
+Copy, `F6` Move, `F7` Mkdir and `F8` Delete. A slot is the key rather than a
+second table of gestures: clicking one dispatches that key, so it does what the
+key would wherever the pane is now — a dialog in front swallows it, the pane's own
+refusal answers it inside an archive, and a copy there is still an extraction. The
+row stops at `F8` because the family's `F9` is a menu bar and `F10` is quit, and
+neither exists here; the app's own chords (`Alt+…`, `Ctrl+G`) are not slots, and
+`F1`'s help annotates them.
+
+The chevron at the row's right end hides and shows it, and the choice is
+remembered across launches. Hidden, the row is gone and the chevron stays over the
+command line's right end, one click from bringing it back. The row is not drawn
+while the terminal is expanded (`Ctrl+O`), since the keys there are the program's,
+and the file picker has none: it is the listing without the shell, and its keys are
+the pane's own.
 
 ## The file picker
 

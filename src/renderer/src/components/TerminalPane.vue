@@ -520,7 +520,7 @@ defineExpose({ focusTerminal, lineHasContent, forwardKey })
 <template>
   <section
     ref="root"
-    class="relative flex min-h-0 flex-col overflow-hidden bg-surface-2 transition-[flex-grow,flex-basis] duration-150 ease-out"
+    class="relative isolate flex min-h-0 flex-col overflow-hidden bg-surface-2 transition-[flex-grow,flex-basis] duration-150 ease-out"
     :class="expanded ? 'grow basis-0' : 'grow-0 shrink-0 basis-7'"
     @focusin="emit('focused-change', true)"
     @focusout="onFocusOut"

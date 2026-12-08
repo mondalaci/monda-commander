@@ -10,6 +10,7 @@ import ConfirmDelete from '@renderer/components/ConfirmDelete.vue'
 import ConfirmDiscard from '@renderer/components/ConfirmDiscard.vue'
 import FindFile from '@renderer/components/FindFile.vue'
 import TerminalPane from '@renderer/components/TerminalPane.vue'
+import KeyBar from '@renderer/components/KeyBar.vue'
 import WorkspaceTabs from '@renderer/components/WorkspaceTabs.vue'
 import TitleBar from '@renderer/components/TitleBar.vue'
 import FileViewer from '@renderer/components/FileViewer.vue'
@@ -26,6 +27,8 @@ import { parentDir } from '@renderer/lib/paths'
 import { closeDirectory, shellQuote } from '@renderer/lib/quote'
 import { isWindows } from '@renderer/lib/platform'
 import { hideMode, toggleHideMode } from '@renderer/composables/useHideMode'
+import { keyBarLoaded, keyBarShown, loadKeyBar, toggleKeyBar } from '@renderer/composables/useKeyBar'
+import { keyBarKeyEvent } from '@renderer/lib/keyBar'
 import { addQuickCd, isQuickCd, quickCdDirs, removeQuickCd, reorderQuickCd } from '@renderer/composables/useQuickCd'
 import { loadPaneState } from '@renderer/lib/paneState'
 import { loadPdfView, setPdfFit } from '@renderer/composables/usePdfView'
@@ -1202,6 +1205,15 @@ function toggleTerminal(): void {
 function collapseTerminal(): void {
   activeWorkspace.value.terminalExpanded.value = false
   void nextTick(() => terminalRef.value?.focusTerminal())
+}
+
+/**
+ * A key bar slot was pressed. The slot is the keyboard's, so the press is the key:
+ * the same `keydown` is dispatched where the app's capture listener hears it, and
+ * whatever surface is in front answers it exactly as it would a real key.
+ */
+function pressKeyBarEntry(chord: string): void {
+  window.dispatchEvent(keyBarKeyEvent(chord))
 }
 
 function toggleSearch(): void {
@@ -4764,6 +4776,10 @@ onMounted(async () => {
   // it a moment later, and a pane opened on quick cd already has the folders.
   // The file dialog asks the same state through the same door (`paneState.ts`).
   await loadPaneState()
+  // Whether the function key bar was left showing. The row is the window's own
+  // state rather than a pane's, so it is asked for here with the rest; it is drawn
+  // once the answer is in (`keyBarLoaded`), at the height it was left at.
+  void loadKeyBar()
   for (const workspace of workspaces.value) void workspace.init()
   // What a file is previewable as depends on the machine's own tools — ffmpeg
   // for a clip Chromium cannot decode, poppler for a PDF page, FreeCAD for a CAD
@@ -5082,6 +5098,20 @@ onBeforeUnmount(() => {
         :cwd="terminalCwd"
         :disabled="archiveMode"
         @focused-change="setTerminalFocused"
+      />
+
+      <!-- The commander's command row, under the command line: the panes' own
+           function keys written out as slots. It is chrome of the window rather
+           than of a pane, so it stays while the tabs change, and it is away while
+           the terminal has the room — there the panes' keys are the program's.
+           It sits inside this wrapper (before the viewer) at no z-rank of its
+           own, so a full-screen display, which is the pane row's `z-10`, still
+           covers it. -->
+      <KeyBar
+        v-if="!terminalExpanded && keyBarLoaded"
+        :shown="keyBarShown"
+        @run="pressKeyBarEntry"
+        @toggle="toggleKeyBar"
       />
 
       <FileViewer

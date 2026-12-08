@@ -3493,6 +3493,43 @@ renderer's own to reach, and a refusal is said in the pane's notice rather than
 swallowed. Inside an archive the path copy uses `archiveDisplay`'s readable form,
 since the NUL-joined location is internal and an entry is not a real path.
 
+### The function key bar is the keyboard's, not a second table of gestures
+
+The command row under the panes — every orthodox file manager has one, as the *key
+bar* in mc and the *function key bar* in the Total Commander family — is drawn from
+`shared/keyBar.ts` as a key and a word per slot, and a press on a slot *dispatches
+that key*: `lib/keyBar.ts` builds the `keydown` (with `code` as well as `key`,
+because the chords the key model spells with one read it) and the window's own
+capture handler answers it. So the row cannot promise a gesture the app would not do
+where the pane is now — a dialog in front swallows the press exactly as it swallows
+the key, an expanded terminal keeps it, an archive answers with its own refusal —
+and there is no second list of operations to keep in step. The slots stop at `F8`
+because `F9` is the family's menu bar (there is none here) and `F10` its quit (the
+window has its own close button); the app's own chords are not slots, and F1's help
+annotates them instead.
+
+The row is *pointer chrome* over a keyboard the panes own: a press takes no focus
+(`mousedown.prevent`), so clicking Copy leaves the caret exactly where it was on the
+command line, as a pane's title bar does.
+
+The chevron is pinned to the row's right end and is deliberately *not* inside the
+part that collapses: the row's height animates to nothing (`overflow: hidden`)
+around it, so the door back never leaves the screen and never moves. It stays a
+small bordered chip over the command line's right end, where there is no text of
+consequence — the prompt is at the left — and opens the row again where it was.
+Whether the row is shown is one remembered state for the window
+(`userData/key-bar.json`, as the hide mode is), not a tab's and not a pane's, since
+the row describes whichever pane is active.
+
+The row is drawn only while the terminal is collapsed: expanded, the terminal owns
+the keys and the panes are not on screen to have gestures for. It carries no
+z-rank of its own — the pane row's `z-10` has to keep covering it, or a full-screen
+display would leave the row showing under the picture — while the collapsed
+chevron hangs over the command line. The terminal is therefore `isolate`: its own
+ranks (the archive scrim's `z-10`) are the terminal's business, and must not paint
+over the chevron that sits above its right end. The file picker, whose window has
+one pane and no shell, has no row at all.
+
 ## Styling
 
 ### Tailwind v4 is configured CSS-first

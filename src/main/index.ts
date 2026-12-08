@@ -6,6 +6,7 @@ import { registerRemoteHandlers } from './ipc/remote'
 import { targetRegistry } from './relay/registry'
 import { closeAllGitWatchers, registerGitHandlers } from './ipc/git'
 import { registerHideHandlers } from './ipc/hide'
+import { registerKeyBarHandlers } from './ipc/keyBar'
 import { registerQuickCdHandlers } from './ipc/quickCd'
 import { killAllSessions, registerPtyHandlers } from './ipc/pty'
 import { closeAllWatchers, registerWatchHandlers } from './ipc/watch'
@@ -150,6 +151,7 @@ registerMediaScheme()
 registerMediaHandlers()
 registerFsHandlers()
 registerHideHandlers()
+registerKeyBarHandlers()
 registerQuickCdHandlers()
 registerGitHandlers()
 registerPtyHandlers()
