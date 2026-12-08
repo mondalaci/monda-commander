@@ -19,9 +19,8 @@
     "postinstall": "electron-builder install-app-deps",
     "portal:install": "npm run build && env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --install-portal",
     "portal:uninstall": "env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --uninstall-portal",
-    "dist": "npm run build:relay && npm run build && electron-builder",
     "dist:linux": "npm run build:relay && npm run build && electron-builder --linux",
-    "dist:mac": "npm run build:relay && npm run build && electron-builder --mac",
+    "dist:mac": "npm run build && electron-builder --mac",
     "dist:win": "npm run build && electron-builder --win"
   },
   "dependencies": {

@@ -26,7 +26,10 @@ gh run download <run-id> --repo mondalaci/monda-commander -n mac-arm64
 
 The four artifacts are `linux-x64`, `windows-x64`, `mac-arm64` and `mac-x64`.
 Which Mac one is wanted is `uname -m` on the Mac: `arm64` for Apple Silicon,
-`x86_64` for an Intel MacBook.
+`x86_64` for an Intel MacBook. The file inside spells its architecture the way its
+target does — `monda-commander-0.1.0-win-x64.exe`,
+`monda-commander-0.1.0-mac-arm64.dmg`, `monda-commander-0.1.0-linux-x86_64.AppImage`
+and `monda-commander-0.1.0-linux-amd64.deb`.
 
 ## Running it
 
@@ -115,6 +118,6 @@ command line tools) is all of it; on Windows, put 7-Zip, ffmpeg and poppler on
 
 ## Building on a machine that does have the chain
 
-`npm run dist:mac` and `npm run dist:win` build on that machine; `npm run dist`
-builds whichever platform it is run on. They are the same steps the workflow runs,
-by hand.
+`npm run dist:mac` and `npm run dist:win` build on that machine, and
+`npm run dist:linux` on this one, which is also the only one that builds the
+relay. They are the same steps the workflow runs, by hand.
