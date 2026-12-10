@@ -2,6 +2,7 @@ import type { Target } from './target'
 import type { CompressFormat } from './archive'
 import type { PickerAnswer, PickerRequest } from './portal'
 import type {
+  AppearanceState,
   ConflictChoice,
   CopyOutcome,
   DeleteOutcome,
@@ -424,6 +425,20 @@ export interface McWindowApi {
   onMaximizedChange(handler: (maximized: boolean) => void): () => void
 }
 
+export interface McAppearanceApi {
+  /**
+   * The remembered appearance — the palette and whether the app's animations are
+   * played. Read once before the window mounts, so the first paint is already the
+   * right shade rather than a dark frame settling into a light window.
+   */
+  get(): Promise<AppearanceState>
+  /**
+   * Replace the remembered appearance whole. Answers what was stored, so the
+   * renderer draws exactly what the next launch will.
+   */
+  set(appearance: AppearanceState): Promise<AppearanceState>
+}
+
 export interface McHideApi {
   /**
    * Whether the hide mode is applied — the choice remembered from the last time
@@ -562,6 +577,7 @@ export interface McApi {
   fs: McFsApi
   pty: McPtyApi
   win: McWindowApi
+  appearance: McAppearanceApi
   hide: McHideApi
   keyBar: McKeyBarApi
   quickCd: McQuickCdApi

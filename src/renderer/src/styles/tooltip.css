@@ -13,7 +13,9 @@
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 90;
+  /* Above every surface, the help's veil (`z-100`) included: a control on the
+     help screen is a control with a description like any other. */
+  z-index: 110;
   max-width: min(30rem, calc(100vw - 12px));
   padding: 5px 8px;
   border: 1px solid var(--color-border);

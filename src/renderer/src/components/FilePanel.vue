@@ -7,6 +7,7 @@ import { useProgressFill } from '@renderer/composables/useProgressFill'
 import { isRunnable } from '@renderer/lib/executable'
 import { canMorphView, withViewTransition } from '@renderer/lib/viewTransition'
 import { playHideAnimation } from '@renderer/lib/hideAnimation'
+import { motion } from '@renderer/lib/motion'
 import {
   formatDuration,
   formatExactDate,
@@ -2363,7 +2364,8 @@ async function switchStagePresentation(full: boolean): Promise<void> {
     return
   }
 
-  const flight = element.animate(
+  const flight = motion(
+    element,
     [{ transform: handoffTransform(from, drawn, box, true) }, { transform: 'none' }],
     { duration: STAGE_REVEAL_MS, easing: 'ease-out' }
   )
@@ -2391,7 +2393,8 @@ function animateStageBackdrop(full: boolean): void {
   // wherever that had got to.
   const from = getComputedStyle(backdrop).opacity
   stageBackdropFade?.cancel()
-  stageBackdropFade = backdrop.animate(
+  stageBackdropFade = motion(
+    backdrop,
     [{ opacity: from }, { opacity: full ? '1' : '0' }],
     { duration: STAGE_REVEAL_MS, easing: full ? 'ease-out' : 'ease-in', fill: 'forwards' }
   )
@@ -2411,7 +2414,8 @@ watch(
 
     const from = getComputedStyle(content).filter
     contentBlur?.cancel()
-    contentBlur = content.animate(
+    contentBlur = motion(
+      content,
       [
         { filter: from === 'none' ? 'blur(0px)' : from },
         { filter: displaying ? `blur(${STAGE_BLUR_PX}px)` : 'blur(0px)' }
@@ -3494,8 +3498,12 @@ function onStageShown(): void {
   // A presentation change replaces a reveal that is still running rather than
   // stacking a second motion on the same picture, so this is the flight it owns.
   stageMediaFlight?.cancel()
-  stageMediaFlight = element.animate(
-    [{ transform: handoffTransform(from, drawn, element.getBoundingClientRect(), true) }, { transform: 'none' }],
+  stageMediaFlight = motion(
+    element,
+    [
+      { transform: handoffTransform(from, drawn, element.getBoundingClientRect(), true) },
+      { transform: 'none' }
+    ],
     { duration: STAGE_REVEAL_MS, easing: 'ease-out' }
   )
 }
@@ -3519,8 +3527,11 @@ function animateStageBar(target: DOMRect | null, reverse: boolean): Promise<void
   if (box.width <= 0 || box.height <= 0) return Promise.resolve()
 
   const transform = handoffTransform(target, box, box)
-  const flight = bar.animate(
-    reverse ? [{ transform: 'none' }, { transform }] : [{ transform }, { transform: 'none' }],
+  const flight = motion(
+    bar,
+    reverse
+      ? [{ transform: 'none' }, { transform }]
+      : [{ transform }, { transform: 'none' }],
     {
       duration: STAGE_REVEAL_MS,
       easing: reverse ? 'ease-in' : 'ease-out',
@@ -3576,7 +3587,8 @@ async function runDismissal(): Promise<void> {
   let moving: Promise<void> = Promise.resolve()
   let shrink: Animation | null = null
   if (to !== null && drawn !== null) {
-    shrink = element.animate(
+    shrink = motion(
+      element,
       [
         { transform: 'none' },
         { transform: handoffTransform(to, drawn, element.getBoundingClientRect(), true) }
@@ -6040,7 +6052,7 @@ function rowClass(index: number): string {
   // on, and the name, the size and the date keep their own colors — including the
   // green of something runnable, which an answer carried in the text would have
   // had to spend.
-  const cursorBand = props.active ? 'bg-accent text-fg-bright' : 'bg-selection-inactive text-fg'
+  const cursorBand = props.active ? 'bg-cursor-band text-fg-bright' : 'bg-selection-inactive text-fg'
 
   let base: string
   if (entry && props.controller.isSelected(entry)) {
@@ -6281,7 +6293,7 @@ function onRelinkBlur(): void {
     ref="sectionEl"
     :data-help-pane="active ? 'active' : 'inactive'"
     class="relative flex min-w-0 flex-1 flex-col border"
-    :class="active ? 'border-accent' : 'border-transparent'"
+    :class="active ? 'border-pane-frame' : 'border-transparent'"
     @mousedown="onPointerDown"
     @contextmenu.prevent
   >
@@ -6292,7 +6304,7 @@ function onRelinkBlur(): void {
       <div
         data-help="pane-title"
         class="pane-title relative flex h-7 shrink-0 items-center gap-2 border-b border-border-subtle px-3"
-        :class="active ? 'bg-accent text-fg-bright' : 'bg-surface text-fg-dim'"
+        :class="active ? 'bg-cursor-band text-fg-bright' : 'bg-surface text-fg-dim'"
       >
         <span class="flex min-w-0 flex-1 items-center text-ui-sm">
           <!-- The pane's own host. It is the chip the pane is re-pointed by, and
@@ -8028,7 +8040,7 @@ function onRelinkBlur(): void {
                   class="flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors"
                   :class="
                     pdfView.mode === 'width'
-                      ? 'bg-accent-strong text-fg-bright'
+                      ? 'bg-accent-strong text-white'
                       : 'text-fg-dim hover:bg-hover hover:text-fg'
                   "
                   :title="`Fit width — 100% (${PDF_FIT_WIDTH_KEY})`"
@@ -8057,7 +8069,7 @@ function onRelinkBlur(): void {
                   class="flex h-6 w-6 shrink-0 items-center justify-center rounded transition-colors"
                   :class="
                     pdfView.mode === 'page'
-                      ? 'bg-accent-strong text-fg-bright'
+                      ? 'bg-accent-strong text-white'
                       : 'text-fg-dim hover:bg-hover hover:text-fg'
                   "
                   :title="`Fit page — the whole page in the pane (${PDF_FIT_PAGE_KEY})`"
@@ -8271,7 +8283,7 @@ function onRelinkBlur(): void {
     >
       <div
         ref="connectBar"
-        class="connect-title flex h-7 shrink-0 items-center border-b border-border-subtle bg-accent px-3 text-ui-sm text-fg-bright"
+        class="connect-title flex h-7 shrink-0 items-center border-b border-border-subtle bg-cursor-band px-3 text-ui-sm text-fg-bright"
       >
         <span class="min-w-0 flex-1 truncate">{{ controller.state.connectPhase }}</span>
       </div>

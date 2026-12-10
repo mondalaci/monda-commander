@@ -735,7 +735,7 @@ onBeforeUnmount(() => {
       </button>
       <button
         type="button"
-        class="flex items-center rounded border border-accent-strong bg-accent-strong px-3 py-1 text-ui text-white hover:bg-accent disabled:border-border disabled:bg-surface disabled:text-fg-dim"
+        class="flex items-center rounded border border-accent-strong bg-accent-strong px-3 py-1 text-ui text-white hover:bg-accent-strong/85 disabled:border-border disabled:bg-surface disabled:text-fg-dim"
         :disabled="!canAccept"
         :title="acceptHint"
         @click="accept"

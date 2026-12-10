@@ -3,8 +3,9 @@ import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type * as MonacoApi from 'monaco-editor'
 import type { FileContent } from '@shared/types'
 import { languageFor, loadMonaco } from '@renderer/lib/monaco'
-import { highlightLanguage, SHIKI_THEME_ID } from '@renderer/lib/shiki'
+import { editorThemeId, highlightLanguage } from '@renderer/lib/shiki'
 import { editorWrap, toggleEditorWrap } from '@renderer/composables/useEditorWrap'
+import { animationsEnabled } from '@renderer/composables/useAppearance'
 import { EDITOR_WRAP_OFF_TOOLTIP, EDITOR_WRAP_ON_TOOLTIP } from '@shared/editorWrap'
 import {
   diffDecorations,
@@ -366,7 +367,7 @@ onMounted(async () => {
     // only persistence is an explicit Ctrl+S through fs:write.
     readOnly: !editable.value,
     domReadOnly: !editable.value,
-    theme: SHIKI_THEME_ID,
+    theme: editorThemeId(),
     automaticLayout: true,
     fontFamily: monoFontStack(),
     fontSize: 12,
@@ -384,7 +385,7 @@ onMounted(async () => {
     // the highlight would sit on a line nothing is on.
     renderLineHighlight: editable.value ? 'line' : 'none',
     stickyScroll: { enabled: false },
-    smoothScrolling: true,
+    smoothScrolling: animationsEnabled.value,
     padding: { top: 6, bottom: 6 }
   })
 
@@ -629,7 +630,7 @@ defineExpose({ isDirty, focusEditor, save })
         v-if="editable"
         type="button"
         class="shrink-0 rounded px-1.5 py-0.5 text-ui-sm transition-colors"
-        :class="dirty ? 'bg-accent text-fg-bright hover:bg-accent-strong' : 'text-fg-dim hover:bg-hover hover:text-fg'"
+        :class="dirty ? 'bg-cursor-band text-fg-bright hover:brightness-95' : 'text-fg-dim hover:bg-hover hover:text-fg'"
         :disabled="saving"
         title="Save (Ctrl+S)"
         @click="save"

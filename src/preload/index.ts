@@ -3,6 +3,7 @@ import type { McApi, McRemoteEvent, RelayProgress } from '@shared/api'
 import type { PickerAnswer } from '@shared/portal'
 import type { CompressFormat } from '@shared/archive'
 import type {
+  AppearanceState,
   ConflictChoice,
   CopyOutcome,
   DeleteOutcome,
@@ -230,6 +231,11 @@ const api: McApi = {
   hide: {
     get: (): Promise<boolean> => ipcRenderer.invoke('hide:get'),
     set: (enabled: boolean): Promise<void> => ipcRenderer.invoke('hide:set', enabled)
+  },
+  appearance: {
+    get: (): Promise<AppearanceState> => ipcRenderer.invoke('appearance:get'),
+    set: (appearance: AppearanceState): Promise<AppearanceState> =>
+      ipcRenderer.invoke('appearance:set', appearance)
   },
   keyBar: {
     get: (): Promise<boolean> => ipcRenderer.invoke('keybar:get'),

@@ -20,6 +20,7 @@
  */
 
 import { ref, watch } from 'vue'
+import { animationsEnabled } from '@renderer/composables/useAppearance'
 
 type ViewTransitionDocument = Document & {
   startViewTransition?: (update: () => void | Promise<void>) => { finished: Promise<void> }
@@ -83,7 +84,7 @@ export function withViewTransition(
   flightClass?: string
 ): void {
   const doc = document as ViewTransitionDocument
-  if (typeof doc.startViewTransition !== 'function') {
+  if (typeof doc.startViewTransition !== 'function' || !animationsEnabled.value) {
     void update()
     return
   }

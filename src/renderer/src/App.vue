@@ -22,6 +22,7 @@ import TransferPill from '@renderer/components/TransferPill.vue'
 import ConflictDialog from '@renderer/components/ConflictDialog.vue'
 import ConnectLog from '@renderer/components/ConnectLog.vue'
 import HelpOverlay from '@renderer/components/HelpOverlay.vue'
+import AppearanceSettings from '@renderer/components/AppearanceSettings.vue'
 import { buildHelpEntries } from '@renderer/lib/help'
 import { parentDir } from '@renderer/lib/paths'
 import { closeDirectory, shellQuote } from '@renderer/lib/quote'
@@ -622,7 +623,108 @@ function closeHelp(): void {
  */
 function toggleHelp(): void {
   if (helpOpen.value) closeHelp()
-  else if (canOpenHelp()) helpOpen.value = true
+  else if (canOpenHelp()) {
+    // The settings popover is one surface too many beside the callouts.
+    settingsOpen.value = false
+    helpOpen.value = true
+  }
+}
+
+/**
+ * The settings popover, dropped from the title bar's gear. It is deliberately
+ * *not* the help screen: the gear is where a pointer looks for a setting, so it
+ * answers with the settings and nothing else — the callouts are F1's. It is a
+ * popover rather than a modal layer, like the host picker and the filesystems
+ * menu: a press elsewhere puts it away and still lands where it was aimed.
+ */
+const settingsOpen = ref(false)
+const settingsCard = ref<HTMLElement | null>(null)
+const SETTINGS_WIDTH = 288
+const SETTINGS_EDGE = 8
+const settingsAnchor = ref<{ left: number; top: number; caret: number }>({
+  left: 0,
+  top: 0,
+  caret: SETTINGS_WIDTH / 2
+})
+
+function closeSettings(): void {
+  if (!settingsOpen.value) return
+  settingsOpen.value = false
+  // The panel took the keyboard by focusing its first control (so Tab and Enter
+  // work without a second gesture); leaving it puts the keyboard back where the
+  // app keeps it.
+  void nextTick(() => focusPanes())
+}
+
+/**
+ * The gear's gesture. It hangs *under* the gear with its right edge against it,
+ * since the gear is the last control before the window buttons: the caret is
+ * aimed at the button's centre, pulled inside the card at the window's edge.
+ */
+function toggleSettings(event?: MouseEvent): void {
+  if (settingsOpen.value) {
+    closeSettings()
+    return
+  }
+  const target = event?.currentTarget
+  if (!(target instanceof HTMLElement)) return
+
+  const anchor = target.getBoundingClientRect()
+  const left = Math.max(
+    SETTINGS_EDGE,
+    Math.min(anchor.right - SETTINGS_WIDTH, window.innerWidth - SETTINGS_WIDTH - SETTINGS_EDGE)
+  )
+  const caret = anchor.left + anchor.width / 2 - left
+  settingsAnchor.value = {
+    left,
+    top: anchor.bottom + 6,
+    caret: Math.max(16, Math.min(caret, SETTINGS_WIDTH - 16))
+  }
+  // The help screen is the settings' other home; only one of them is up.
+  helpOpen.value = false
+  settingsOpen.value = true
+  // The popover takes the keyboard without pressing a setting: focus goes to the
+  // card itself, so Tab steps into the controls and a stray Space chooses nothing.
+  void nextTick(() => settingsCard.value?.focus())
+}
+
+/**
+ * A press outside the popover puts it away and is otherwise left to do what it
+ * would have done. A press on the gear itself is left to the gear, whose own
+ * click is what toggles the popover shut.
+ */
+function onPointerDownOutsideSettings(event: PointerEvent): void {
+  if (!settingsOpen.value) return
+  const target = event.target
+  if (!(target instanceof Node)) return
+  if (settingsCard.value?.contains(target)) return
+  if (target instanceof Element && target.closest('[data-settings-anchor]')) return
+  settingsOpen.value = false
+}
+
+/**
+ * Tab's step inside a settings panel — the help screen's, or the title bar's
+ * popover. It is the one interactive part of either surface, so the key walks its
+ * controls and wraps at the ends rather than let the focus reach a control the
+ * window behind is covering.
+ */
+function focusInSettings(backwards: boolean): void {
+  const panel =
+    settingsOpen.value && settingsCard.value !== null
+      ? settingsCard.value.querySelector<HTMLElement>('[data-help-settings]')
+      : document.querySelector<HTMLElement>('[data-help-settings]')
+  if (panel === null) return
+  const controls = Array.from(panel.querySelectorAll<HTMLElement>('button'))
+  if (controls.length === 0) return
+  const active = document.activeElement
+  const index = active instanceof HTMLElement ? controls.indexOf(active) : -1
+  const next =
+    index === -1
+      ? backwards
+        ? controls.length - 1
+        : 0
+      : (index + (backwards ? -1 : 1) + controls.length) % controls.length
+  controls[next]?.focus()
 }
 
 /**
@@ -1184,6 +1286,10 @@ function restoreFocus(): void {
   if (tileScaleMenu.value !== null) return
   if (findOpen.value) return
   if (dialogOpen.value || foregroundTasks.value.length > 0) return
+  // The help screen and the settings popover are modes of their own, and their
+  // controls are where the focus belongs while they are up: pulling the keyboard
+  // to the command line behind them would take a press aimed at a control away.
+  if (helpOpen.value || settingsOpen.value) return
   if (!focusIsUnclaimed()) return
   focusPanes()
 }
@@ -4022,9 +4128,51 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
   if (helpOpen.value) {
+    // The settings panel is the one interactive surface of this mode: its buttons
+    // take Enter and Space themselves (the keyboard is on them after a click or
+    // Tab), so a press aimed at one is left to it.
+    const onSettings =
+      event.target instanceof Element &&
+      event.target.closest('[data-help-settings]') !== null
+    if (event.key === 'Escape') {
+      consume(event)
+      closeHelp()
+      return
+    }
+    // Tab walks the panel's controls and nothing behind the veil. The mode holds
+    // the rest of the keyboard, so a stray Tab can never put the focus on a
+    // control the overlay is covering.
+    if (event.key === 'Tab') {
+      consume(event)
+      focusInSettings(event.shiftKey)
+      return
+    }
+    if (onSettings) return
     consume(event)
-    if (event.key === 'Escape') closeHelp()
     return
+  }
+
+  // The settings popover holds the keyboard while it is up, as the pickers do:
+  // Escape puts it away, Tab walks its controls, and a key aimed at a button
+  // (Enter, Space) is the button's own. Anything else is not meant for it, so it
+  // closes and the key carries on to the app.
+  if (settingsOpen.value) {
+    const onSettings =
+      event.target instanceof Element &&
+      (event.target.closest('[data-help-settings]') !== null ||
+        event.target === settingsCard.value)
+    if (event.key === 'Escape') {
+      consume(event)
+      closeSettings()
+      return
+    }
+    if (event.key === 'Tab') {
+      consume(event)
+      focusInSettings(event.shiftKey)
+      return
+    }
+    if (onSettings && (event.key === 'Enter' || event.key === ' ')) return
+    closeSettings()
   }
 
   // The target picker holds the keyboard while it is up: Escape closes it, and
@@ -4751,6 +4899,8 @@ window.addEventListener('pointercancel', onPointerUpSelect, { capture: true })
 // The host list is not modal, so it is put away by a press anywhere else — and
 // that press goes on to do what it would have done.
 window.addEventListener('pointerdown', onPointerDownOutsidePicker)
+// The settings popover is dismissed the same way, and for the same reason.
+window.addEventListener('pointerdown', onPointerDownOutsideSettings)
 // The selection itself is watched too, so its text is in hand before any focus
 // change can fold it away.
 document.addEventListener('selectionchange', onSelectionChange)
@@ -4805,6 +4955,7 @@ onBeforeUnmount(() => {
   window.removeEventListener('pointerup', onPointerUpSelect, { capture: true })
   window.removeEventListener('pointercancel', onPointerUpSelect, { capture: true })
   window.removeEventListener('pointerdown', onPointerDownOutsidePicker)
+  window.removeEventListener('pointerdown', onPointerDownOutsideSettings)
   document.removeEventListener('selectionchange', onSelectionChange)
   window.removeEventListener('focus', restoreFocus)
   document.removeEventListener('focusout', onFocusDrop)
@@ -4817,7 +4968,7 @@ onBeforeUnmount(() => {
 
 <template>
   <div class="flex h-full flex-col overflow-hidden bg-bg text-fg select-none">
-    <TitleBar @help="toggleHelp">
+    <TitleBar @help="toggleHelp" @settings="toggleSettings">
       <WorkspaceTabs
         ref="workspaceTabs"
         data-help="tabs"
@@ -4840,6 +4991,25 @@ onBeforeUnmount(() => {
         />
       </template>
     </TitleBar>
+
+    <!-- The settings, dropped from the title bar's gear. It is the settings and
+         nothing else — the callouts are F1's — and a popover rather than a modal
+         layer, so a press elsewhere puts it away and still lands where it was
+         aimed. -->
+    <div
+      v-if="settingsOpen"
+      ref="settingsCard"
+      tabindex="-1"
+      class="fixed z-50 rounded-md border border-border bg-surface text-ui-sm shadow-xl"
+      :style="{ left: `${settingsAnchor.left}px`, top: `${settingsAnchor.top}px` }"
+    >
+      <span
+        class="absolute -top-[5px] h-2.5 w-2.5 rotate-45 rounded-[2px] border-l border-t border-border bg-surface"
+        :style="{ left: `${settingsAnchor.caret - 5}px` }"
+        aria-hidden="true"
+      ></span>
+      <AppearanceSettings />
+    </div>
 
     <!-- A host is chosen in place. The list is anchored under the widget the
          gesture came from — the pane's title-bar chip, or the tab strip's "+" —
@@ -4887,7 +5057,7 @@ onBeforeUnmount(() => {
           type="button"
           tabindex="-1"
           class="flex items-center justify-between rounded px-2 py-1 text-left outline-none"
-          :class="index === pickerIndex ? 'bg-accent text-fg-bright' : 'text-fg hover:bg-hover'"
+          :class="index === pickerIndex ? 'bg-cursor-band text-fg-bright' : 'text-fg hover:bg-hover'"
           @mouseenter="pickerIndex = index"
           @click="chooseTarget(choice)"
         >
@@ -5066,7 +5236,7 @@ onBeforeUnmount(() => {
         <div
           v-if="connectPhase !== null"
           ref="connectHost"
-          class="connect-title pointer-events-none absolute inset-x-0 top-0 z-40 order-last flex h-[29px] items-center border-b border-border-subtle bg-accent px-3 text-ui-sm text-fg-bright"
+          class="connect-title pointer-events-none absolute inset-x-0 top-0 z-40 order-last flex h-[29px] items-center border-b border-border-subtle bg-cursor-band px-3 text-ui-sm text-fg-bright"
         >
           <span class="min-w-0 flex-1 truncate">{{ connectPhase }}</span>
         </div>

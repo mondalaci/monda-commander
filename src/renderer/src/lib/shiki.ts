@@ -2,6 +2,7 @@ import type * as MonacoApi from 'monaco-editor'
 import type { HighlighterCore, LanguageRegistration } from 'shiki/core'
 import type { StateStack } from 'shiki/textmate'
 import { SHIKI_LANGUAGES } from '@renderer/lib/shikiLanguages'
+import { resolvedTheme } from '@renderer/composables/useAppearance'
 
 /**
  * Shiki is the viewer's highlighter. Monaco's own tokenizers are a hand-written
@@ -21,15 +22,19 @@ import { SHIKI_LANGUAGES } from '@renderer/lib/shikiLanguages'
  * transpiles the same grammars to native `RegExp` at load instead: no wasm, no
  * CSP change, and every built-in grammar is supported on it.
  *
- * **VS Code's own dark theme (`dark-plus`), inherited over `vs-dark`.** The
- * theme is derived from Shiki's with `textmateThemeToMonacoTheme` (the mapping
- * `@shikijs/monaco` uses) and then given `inherit: true`, so Monaco's built-in
- * themes still answer for the languages Shiki has no grammar for — the sixteen
- * esoteric ones (`cameligo`, `postiats`, `qsharp`, `st` …). Those keep the
- * `vs-dark` colours the app has always had, and the two palettes are the same
- * VS Code dark family, so a folder mixing them does not read as two editors.
- * `dark-plus` also *is* what `vs-dark` approximates, so nothing about the look
- * moves.
+ * **VS Code's own themes, `dark-plus` and `light-plus`, inherited over `vs-dark`
+ * and `vs`.** Each is derived from Shiki's with `textmateThemeToMonacoTheme` (the
+ * mapping `@shikijs/monaco` uses) and then given `inherit: true`, so Monaco's
+ * built-in themes still answer for the languages Shiki has no grammar for — the
+ * sixteen esoteric ones (`cameligo`, `postiats`, `qsharp`, `st` …). Those keep
+ * the base's colours, and the two palettes are the same VS Code family, so a
+ * folder mixing them does not read as two editors. `dark-plus` also *is* what
+ * `vs-dark` approximates, so nothing about the dark look moves.
+ *
+ * Both are loaded up front, because the appearance can change while an editor is
+ * open. A switch is a re-registration, not a reload: the grammar is the same, so
+ * the provider is built again from the other palette's colour map and handed to
+ * Monaco, which re-tokenizes the open models against it.
  *
  * **One grammar at a time, on demand.** `SHIKI_LANGUAGES` holds a dynamic import
  * per language (the bundler emits a chunk each), and nothing is fetched until a
@@ -46,10 +51,27 @@ import { SHIKI_LANGUAGES } from '@renderer/lib/shikiLanguages'
  * files arrive, and it cannot carry the Monaco/Shiki id mismatch above either.
  */
 
-/** The editor theme: derived from Shiki's `dark-plus`, see the module comment. */
-export const SHIKI_THEME_ID = 'mc-shiki'
+/** The editor themes, one per palette: derived from Shiki's Dark+ and Light+. */
+const SHIKI_THEME_DARK = 'dark-plus'
+const SHIKI_THEME_LIGHT = 'light-plus'
+const MONACO_THEME_DARK = 'mc-shiki-dark'
+const MONACO_THEME_LIGHT = 'mc-shiki-light'
 
-const SHIKI_THEME = 'dark-plus'
+type ThemeKey = 'dark' | 'light'
+
+/** One palette's colour map, reverse scope map and Monaco theme. */
+interface HighlightTheme {
+  key: ThemeKey
+  /** Shiki's own name for it — what `setTheme` and `codeToHtml` take. */
+  name: string
+  /** The Monaco theme id it is registered under. */
+  monacoId: string
+  /** A token's colour index, as the theme spells it — `rrggbb`. */
+  colors: readonly string[]
+  /** `rrggbb|italic bold` → the theme rule's scope, which is how Monaco is fed. */
+  scopes: ReadonlyMap<string, string>
+  monacoTheme: MonacoApi.editor.IStandaloneThemeData
+}
 
 /**
  * Shiki's own defaults for a line it will not tokenize: past 20k characters, or
@@ -157,11 +179,8 @@ type Loader = () => Promise<Grammars>
  */
 interface Shiki {
   readonly highlighter: HighlighterCore
-  /** A token's colour index, as the theme spells it — `rrggbb`. */
-  readonly colors: readonly string[]
-  /** `rrggbb|italic bold` → the theme rule's scope, which is how Monaco is fed. */
-  readonly scopes: ReadonlyMap<string, string>
-  readonly monacoTheme: MonacoApi.editor.IStandaloneThemeData
+  /** Both palettes, read once: a theme switch is a re-registration, not a load. */
+  readonly themes: Record<ThemeKey, HighlightTheme>
   /**
    * Shiki's token metadata readers and its initial rule stack. Carried here
    * because Shiki itself is imported dynamically (see `loadShiki`), and a
@@ -241,49 +260,64 @@ function loadShiki(): Promise<Shiki> {
       { createJavaScriptRegexEngine },
       textmate,
       { textmateThemeToMonacoTheme },
-      { default: darkPlus }
+      { default: darkPlus },
+      { default: lightPlus }
     ] = await Promise.all([
       import('shiki/core'),
       import('shiki/engine/javascript'),
       import('shiki/textmate'),
       import('@shikijs/monaco'),
-      import('@shikijs/themes/dark-plus')
+      import('@shikijs/themes/dark-plus'),
+      import('@shikijs/themes/light-plus')
     ])
 
     const highlighter = await createHighlighterCore({
-      themes: [darkPlus],
+      themes: [darkPlus, lightPlus],
       langs: [],
       engine: createJavaScriptRegexEngine()
     })
 
-    // `setTheme` is marked internal in Shiki's types, but it is the only way to
-    // read the resolved colour map, and `@shikijs/monaco` reads it the same way.
-    // The theme never changes again, so this runs once.
-    const { colorMap } = highlighter.setTheme(SHIKI_THEME)
+    /**
+     * Read one loaded theme: its colour map, the Monaco theme derived from it,
+     * and the reverse map Monaco's token provider needs. `setTheme` is marked
+     * internal in Shiki's types, but it is the only way to read the resolved
+     * colour map, and `@shikijs/monaco` reads it the same way.
+     */
+    function readTheme(key: ThemeKey, name: string, monacoId: string): HighlightTheme {
+      const { colorMap } = highlighter.setTheme(name)
 
-    // `inherit` is the one change to the derived theme: without it Monaco drops
-    // `vs-dark` for good, and a language Shiki has no grammar for goes grey. The
-    // cast is the package typing the theme against `monaco-editor-core`, whose
-    // `IStandaloneThemeData` is a different type identity from the editor's.
-    const derived = textmateThemeToMonacoTheme(
-      highlighter.getTheme(SHIKI_THEME)
-    ) as unknown as MonacoApi.editor.IStandaloneThemeData
-    const monacoTheme: MonacoApi.editor.IStandaloneThemeData = { ...derived, inherit: true }
+      // `inherit` is the one change to the derived theme: without it Monaco drops
+      // the base (`vs`/`vs-dark`) for good, and a language Shiki has no grammar
+      // for goes grey. The cast is the package typing the theme against
+      // `monaco-editor-core`, whose `IStandaloneThemeData` is a different type
+      // identity from the editor's.
+      const derived = textmateThemeToMonacoTheme(
+        highlighter.getTheme(name)
+      ) as unknown as MonacoApi.editor.IStandaloneThemeData
+      const monacoTheme: MonacoApi.editor.IStandaloneThemeData = { ...derived, inherit: true }
 
-    // The reverse of the theme: a colour and a font style, back to the scope
-    // that carries it. The first rule to claim a pair keeps it, which is why a
-    // token can come back as `markup.deleted` when what it really is, is a
-    // string — the two share a colour in Dark+, and the colour is all Monaco is
-    // being given.
-    const scopes = new Map<string, string>()
-    for (const rule of monacoTheme.rules) {
-      const color = normalizeColor(rule.foreground)
-      if (color === undefined) continue
-      const key = `${color}|${rule.fontStyle ?? ''}`
-      if (!scopes.has(key)) scopes.set(key, rule.token)
+      // The reverse of the theme: a colour and a font style, back to the scope
+      // that carries it. The first rule to claim a pair keeps it, which is why a
+      // token can come back as `markup.deleted` when what it really is, is a
+      // string — the two share a colour in Dark+, and the colour is all Monaco is
+      // being given.
+      const scopes = new Map<string, string>()
+      for (const rule of monacoTheme.rules) {
+        const color = normalizeColor(rule.foreground)
+        if (color === undefined) continue
+        const pair = `${color}|${rule.fontStyle ?? ''}`
+        if (!scopes.has(pair)) scopes.set(pair, rule.token)
+      }
+
+      return { key, name, monacoId, colors: colorMap, scopes, monacoTheme }
     }
 
-    return { highlighter, colors: colorMap, scopes, monacoTheme, textmate }
+    const themes: Record<ThemeKey, HighlightTheme> = {
+      dark: readTheme('dark', SHIKI_THEME_DARK, MONACO_THEME_DARK),
+      light: readTheme('light', SHIKI_THEME_LIGHT, MONACO_THEME_LIGHT)
+    }
+
+    return { highlighter, themes, textmate }
   })()
 
   pending = started.catch((error: unknown) => {
@@ -296,21 +330,50 @@ function loadShiki(): Promise<Shiki> {
 }
 
 /**
- * The editor theme Shiki never got to define — `vs-dark` itself. Registered
- * before the first await in `installShiki`, so an editor is never asked for a
- * theme id that does not exist; the real theme replaces it a moment later.
+ * The editor theme Shiki never got to define — the base itself, one per palette.
+ * Registered before the first await in `installShiki`, so an editor is never
+ * asked for a theme id that does not exist; the real themes replace them a moment
+ * later.
  */
-const FALLBACK_THEME: MonacoApi.editor.IStandaloneThemeData = {
+const FALLBACK_DARK: MonacoApi.editor.IStandaloneThemeData = {
   base: 'vs-dark',
   inherit: true,
   rules: [],
   colors: {}
 }
 
+const FALLBACK_LIGHT: MonacoApi.editor.IStandaloneThemeData = {
+  base: 'vs',
+  inherit: true,
+  rules: [],
+  colors: {}
+}
+
+/** The Monaco theme id for the palette in force. */
+export function editorThemeId(): string {
+  return resolvedTheme.value === 'light' ? MONACO_THEME_LIGHT : MONACO_THEME_DARK
+}
+
+/** The palette in force, as the theme set it names. */
+function activeTheme(shiki: Shiki): HighlightTheme {
+  return resolvedTheme.value === 'light' ? shiki.themes.light : shiki.themes.dark
+}
+
+/**
+ * Point the highlighter at a theme before a provider is built from it. The
+ * provider is handed the theme's colour map, and a grammar's `tokenizeLine2`
+ * answers colour *indexes* into whichever theme the highlighter is currently
+ * set to — so the two have to be the same one. Always called, never cached: a
+ * `codeToHtml` for a document's fence moves the highlighter's theme itself.
+ */
+function useTheme(shiki: Shiki, theme: HighlightTheme): void {
+  shiki.highlighter.setTheme(theme.name)
+}
+
 let installing: Promise<void> | null = null
 
 /**
- * Register Shiki with Monaco: the theme, and the languages Monaco does not have.
+ * Register Shiki with Monaco: the themes, and the languages Monaco does not have.
  * Called from `loadMonaco`, once, before the first editor is created — a Monaco
  * theme has to exist before an editor asks for it by name.
  */
@@ -326,10 +389,13 @@ export function installShiki(monaco: typeof MonacoApi): Promise<void> {
         aliases: [language.id]
       })
     }
-    // Before the first await, so the id above is always defined.
-    monaco.editor.defineTheme(SHIKI_THEME_ID, FALLBACK_THEME)
+    // Before the first await, so the ids above are always defined.
+    monaco.editor.defineTheme(MONACO_THEME_DARK, FALLBACK_DARK)
+    monaco.editor.defineTheme(MONACO_THEME_LIGHT, FALLBACK_LIGHT)
     const shiki = await loadShiki()
-    monaco.editor.defineTheme(SHIKI_THEME_ID, shiki.monacoTheme)
+    for (const theme of Object.values(shiki.themes)) {
+      monaco.editor.defineTheme(theme.monacoId, theme.monacoTheme)
+    }
   })()
 
   installing = started.catch((error: unknown) => {
@@ -375,7 +441,8 @@ function loadGrammar(shiki: Shiki, key: string, loader: Loader): Promise<{
 /** The provider that hands Monaco one line at a time, in Shiki's colours. */
 function createProvider(
   shiki: Shiki,
-  grammar: ReturnType<HighlighterCore['getLanguage']>
+  grammar: ReturnType<HighlighterCore['getLanguage']>,
+  theme: HighlightTheme
 ): MonacoApi.languages.TokensProvider {
   return {
     getInitialState(): MonacoApi.languages.IState {
@@ -393,15 +460,41 @@ function createProvider(
       const tokens: MonacoApi.languages.IToken[] = []
       for (let index = 0; index < result.tokens.length; index += 2) {
         const metadata = result.tokens[index + 1] ?? 0
-        const color = normalizeColor(shiki.colors[EncodedTokenMetadata.getForeground(metadata)])
+        const color = normalizeColor(theme.colors[EncodedTokenMetadata.getForeground(metadata)])
         const style = styleOf(EncodedTokenMetadata.getFontStyle(metadata))
-        const scope = color === undefined ? undefined : shiki.scopes.get(`${color}|${style}`)
+        const scope = color === undefined ? undefined : theme.scopes.get(`${color}|${style}`)
         tokens.push({ startIndex: result.tokens[index] ?? 0, scopes: scope ?? '' })
       }
 
       return { tokens, endState: new ShikiState(result.ruleStack) }
     }
   }
+}
+
+/**
+ * The providers this Monaco has, by language id. A theme switch does not load a
+ * grammar again: it builds the same language's provider from the other palette
+ * and hands it over, which is what makes the re-colouring a re-tokenization of
+ * the open models rather than a reload of the editor.
+ */
+const providers = new Map<
+  string,
+  { grammar: ReturnType<HighlighterCore['getLanguage']> }
+>()
+
+/**
+ * Re-colour every language Monaco has been given, and the editor itself, for the
+ * palette in force. Called when the appearance changes; an editor already open
+ * takes the new theme without being reopened.
+ */
+export async function refreshEditorTheme(monaco: typeof MonacoApi): Promise<void> {
+  const shiki = await loadShiki()
+  const theme = activeTheme(shiki)
+  useTheme(shiki, theme)
+  for (const [languageId, { grammar }] of providers) {
+    monaco.languages.setTokensProvider(languageId, createProvider(shiki, grammar, theme))
+  }
+  monaco.editor.setTheme(theme.monacoId)
 }
 
 const highlighted = new Set<string>()
@@ -422,7 +515,10 @@ export async function highlightLanguage(monaco: typeof MonacoApi, languageId: st
   try {
     const shiki = await loadShiki()
     const { grammar } = await loadGrammar(shiki, key, loader)
-    monaco.languages.setTokensProvider(languageId, createProvider(shiki, grammar))
+    const theme = activeTheme(shiki)
+    useTheme(shiki, theme)
+    providers.set(languageId, { grammar })
+    monaco.languages.setTokensProvider(languageId, createProvider(shiki, grammar, theme))
   } catch {
     // A grammar that will not load is not a broken file: the id is released so
     // a later open can try again, and Monaco's tokenizer colours it meanwhile.
@@ -449,7 +545,9 @@ export async function highlightCode(code: string, fence: string): Promise<string
     const { name: language } = await loadGrammar(shiki, key, loader)
     return shiki.highlighter.codeToHtml(code, {
       lang: language,
-      theme: SHIKI_THEME,
+      // The fence is a piece of the document on screen, so it is coloured by the
+      // palette that screen is in.
+      theme: activeTheme(shiki).name,
       structure: 'inline'
     })
   } catch {

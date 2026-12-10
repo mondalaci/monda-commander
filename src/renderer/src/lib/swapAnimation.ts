@@ -1,3 +1,5 @@
+import { animationsEnabled } from '@renderer/composables/useAppearance'
+
 /**
  * How a Ctrl+U exchange of the two panes is shown: the card shuffle.
  *
@@ -73,6 +75,13 @@ function carryFilter(pane: HTMLElement, content: HTMLElement | null, copy: HTMLE
 
 /** Show a Ctrl+U exchange as two panes changing places. */
 export function playSwapAnimation({ host, left, right, contents, apply }: SwapScene): void {
+  // Nothing to show is not nothing to do: the exchange still has to happen, and
+  // with the animations off it happens without the copies that stand in for it.
+  if (!animationsEnabled.value) {
+    apply()
+    return
+  }
+
   const scene = host.getBoundingClientRect()
 
   const traveling = [

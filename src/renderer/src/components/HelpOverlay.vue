@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import type { HelpEntry, HelpPlacement } from '@renderer/lib/help'
+import AppearanceSettings from '@renderer/components/AppearanceSettings.vue'
 
 /**
  * The F1 help, drawn over the surface it explains rather than beside it. The
@@ -67,8 +68,16 @@ const entered = ref(false)
 /** The rendered cards, by entry id, for the measuring pass. */
 const cards = new Map<string, HTMLElement>()
 
+/**
+ * The settings panel, which is a surface of its own rather than a callout: it is
+ * fixed in the window's own corner, and the cards are placed around it as they
+ * are around the exit badge.
+ */
+const settingsPanel = ref<HTMLElement | null>(null)
+
 let frame: number | null = null
 let poll: number | null = null
+let panelObserver: ResizeObserver | null = null
 let disposed = false
 /** The entrance's two-frame wait is in progress; a later layout may measure but not restart it. */
 let entrancePending = false
@@ -342,6 +351,14 @@ async function layout(): Promise<void> {
   // its space is reserved before anything is laid out; a card may not sit under
   // it and lose half its text.
   placed.push({ x: vw / 2 - 150, y: vh - 36, w: 300, h: 28 })
+
+  // The settings panel is the other fixed surface, in the window's top-right
+  // corner, so a card is placed around it rather than over it.
+  if (settingsPanel.value !== null) {
+    const panel = settingsPanel.value.getBoundingClientRect()
+    placed.push({ x: panel.left, y: panel.top, w: panel.width, h: panel.height })
+  }
+
   const ordered = [...spots.value].sort((a, b) => layoutRank(a.entry) - layoutRank(b.entry))
 
   for (const spot of ordered) {
@@ -585,6 +602,13 @@ onMounted(async () => {
   await layout()
   window.addEventListener('resize', scheduleLayout)
   poll = window.setInterval(refreshIfStale, 500)
+  // The panel's own height follows its words — the resolved palette is named only
+  // while `System` is chosen, and wraps — so a card placed under the old box has
+  // to be asked to move when the box changes.
+  if (settingsPanel.value !== null) {
+    panelObserver = new ResizeObserver(scheduleLayout)
+    panelObserver.observe(settingsPanel.value)
+  }
   // A font that arrives after the first measure changes how the cards wrap. If
   // it is already loaded the first measure used it, and re-laying out merely for
   // its sake would put a needless correction on top of the entrance.
@@ -598,6 +622,8 @@ onBeforeUnmount(() => {
   window.removeEventListener('resize', scheduleLayout)
   if (frame !== null) cancelAnimationFrame(frame)
   if (poll !== null) window.clearInterval(poll)
+  panelObserver?.disconnect()
+  panelObserver = null
 })
 </script>
 
@@ -673,6 +699,18 @@ onBeforeUnmount(() => {
           stroke-linejoin="round"
         />
       </svg>
+    </div>
+
+    <!-- The settings live on the help screen: one panel, in the corner the cards
+         are placed around. It is interactive — the only part of this mode that
+         is — so the keyboard lets its own keys through (`App.vue`). -->
+    <div
+      ref="settingsPanel"
+      class="absolute right-3 top-3 rounded-md border border-accent-strong/70 bg-surface shadow-2xl ring-1 ring-black/50"
+      role="group"
+      aria-label="Settings"
+    >
+      <AppearanceSettings />
     </div>
 
     <!-- How to leave, always where the eye can find it, whatever else is on. -->

@@ -1,3 +1,5 @@
+import { animationsEnabled } from '@renderer/composables/useAppearance'
+
 /**
  * How a change to what the hide mode covers is shown: the entries that leave are
  * squeezed out where they stood while everything after them closes the gap by
@@ -86,6 +88,10 @@ export function playHideAnimation({
   beforeBox,
   collapse = 'y'
 }: HideScene): void {
+  // With the animations switched off the change is simply the new listing; the
+  // copies the caller took are left detached, so nothing has to be taken back.
+  if (!animationsEnabled.value) return
+
   const wasPlace = beforeBox ?? box
   const wasAt = new Map<string, number>()
   before.forEach((path, index) => wasAt.set(path, index))

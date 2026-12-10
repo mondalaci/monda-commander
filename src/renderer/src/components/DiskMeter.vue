@@ -17,12 +17,13 @@ import {
  * title's chip and a row of the filesystems dropdown. The reading rides inside
  * the bar, so it costs no width of its own.
  *
- * The label's colour follows the fill under it. On the pane's dark blue/grey a
- * white label is the right reading; on the warning gold and the full red it is
- * not — white on that gold is the one place this bar lost its contrast — so the
- * stretch of the label the fill covers is drawn dark instead, clipped at the
- * fill's own edge. The rest of the label stays white on the dark track, which is
- * why the two halves can meet mid-word and still read.
+ * The label's colour follows the fill under it. On the cursor band's blue/grey
+ * the palette's ordinary ink is the right reading; on the warning gold and the
+ * full red it is not — white on that gold was the one place this bar lost its
+ * contrast — so the stretch of the label the fill covers is drawn near-black
+ * instead, clipped at the fill's own edge. The rest of the label keeps the
+ * palette's ink on the track, which is why the two halves can meet mid-word and
+ * still read.
  */
 const props = defineProps<{
   used: number
@@ -93,8 +94,8 @@ const trackClip = computed(() => `inset(0 0 0 ${fraction.value * 100}%)`)
           <span>{{ usedLabel }} / {{ totalLabel }}</span>
         </span>
       </span>
-      <!-- The rest, over the dark track, white — clipped to exactly the other
-           side of the fill's edge, so the two copies never overlap. -->
+      <!-- The rest, over the track, in the palette's ink — clipped to exactly the
+           other side of the fill's edge, so the two copies never overlap. -->
       <span
         class="pointer-events-none absolute inset-0 z-10 flex items-center justify-center px-1.5"
         :style="{ clipPath: trackClip }"

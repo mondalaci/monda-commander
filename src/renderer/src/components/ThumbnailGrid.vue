@@ -7,6 +7,7 @@ import { playHideAnimation } from '@renderer/lib/hideAnimation'
 import { previewKindFor, type PreviewKind } from '@renderer/lib/preview'
 import { injectTargetApi } from '@renderer/lib/targetContext'
 import { morphing, whenNotMorphing } from '@renderer/lib/viewTransition'
+import { animationsEnabled } from '@renderer/composables/useAppearance'
 import { VIEW_ENTER_MAX, VIEW_ENTER_STEP_MS, thumbScaleFor } from '@shared/viewMode'
 import FileIcon from '@renderer/components/FileIcon.vue'
 
@@ -432,7 +433,7 @@ const SCROLL_ANIM_MS = 140
 let scrollAnimation = 0
 
 function setScrollTop(element: HTMLElement, target: number, animated: boolean): void {
-  if (!animated) {
+  if (!animated || !animationsEnabled.value) {
     cancelAnimationFrame(scrollAnimation)
     element.scrollTop = target
     return
@@ -484,6 +485,15 @@ function animateScaleTo(target: number): void {
   cancelAnimationFrame(zoomFrame)
   const from = scale.value
   if (from === target) return
+
+  // The zoom is a resize, and with the animations off it is a resize that has
+  // already happened: the grid is at the new rung, measured and revealed at once.
+  if (!animationsEnabled.value) {
+    scale.value = target
+    measure()
+    scrollCellIntoView(props.controller.state.cursor, 'nearest')
+    return
+  }
 
   const start = performance.now()
   const step = (now: number): void => {
@@ -678,7 +688,7 @@ defineExpose({ cellRect, hideModels })
 function cellClass(index: number): string {
   const entry = entries.value[index]
   const cursor = index === props.controller.state.cursor
-  const cursorBand = props.active ? 'bg-accent text-fg-bright' : 'bg-selection-inactive text-fg'
+  const cursorBand = props.active ? 'bg-cursor-band text-fg-bright' : 'bg-selection-inactive text-fg'
 
   let base: string
   if (entry && props.controller.isSelected(entry)) {

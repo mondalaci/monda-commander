@@ -425,6 +425,28 @@ export interface PdfInfo {
 }
 
 /**
+ * Which palette the app draws in. `system` is not a palette of its own: it says
+ * the window follows the desktop's light/dark preference, and stops following it
+ * the moment the user names one.
+ */
+export type ThemePreference = 'system' | 'light' | 'dark'
+
+/**
+ * How the app looks, as the one answer the whole window shares: the palette, and
+ * whether the app's transitions and visual motion are played at all. Remembered
+ * across launches, because both are deliberate answers rather than a state of the
+ * session.
+ */
+export interface AppearanceState {
+  theme: ThemePreference
+  /**
+   * Whether transitions, sweeps and mode morphs are played. Off makes every one
+   * of them instant — the same surface, without the movement between two states.
+   */
+  animations: boolean
+}
+
+/**
  * How a PDF display is sized: `width` fills the box's width and scrolls a page at
  * a time; `page` scales a whole page to fit the box, so the page's own aspect
  * decides how much of the width is used.

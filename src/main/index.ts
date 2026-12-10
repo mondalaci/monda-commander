@@ -1,6 +1,8 @@
 import { join } from 'node:path'
-import { app, BrowserWindow, Menu } from 'electron'
-import { APP_BACKGROUND, APP_ICON, resolvePreload } from './appPaths'
+import { app, BrowserWindow, Menu, nativeTheme } from 'electron'
+import { APP_ICON, resolvePreload } from './appPaths'
+import { registerAppearanceHandlers } from './ipc/appearance'
+import { windowBackground } from './appearance'
 import { registerFsHandlers } from './ipc/fs'
 import { registerRemoteHandlers } from './ipc/remote'
 import { targetRegistry } from './relay/registry'
@@ -88,7 +90,7 @@ function createWindow(): BrowserWindow {
     minHeight: 420,
     show: false,
     title: 'Monda Commander',
-    backgroundColor: APP_BACKGROUND,
+    backgroundColor: windowBackground(),
     icon: APP_ICON,
     frame: false,
     webPreferences: {
@@ -149,6 +151,7 @@ function createWindow(): BrowserWindow {
 // can go now.
 registerMediaScheme()
 registerMediaHandlers()
+registerAppearanceHandlers()
 registerFsHandlers()
 registerHideHandlers()
 registerKeyBarHandlers()
@@ -227,6 +230,15 @@ if (!gotLock) {
     clearPreviewCopies()
     registerMediaProtocol()
     void targetRegistry.init()
+
+    // A desktop that switches to its other appearance while the app is open
+    // repaints the page through the renderer's own watcher; the window's backing
+    // colour has to follow it, or the next resize opens a gap in the old shade.
+    nativeTheme.on('updated', () => {
+      const background = windowBackground()
+      for (const window of BrowserWindow.getAllWindows()) window.setBackgroundColor(background)
+    })
+
     if (!portalOnly) createWindow()
     void startPortalBackend()
 

@@ -2,7 +2,8 @@ import { execFile } from 'node:child_process'
 import { join } from 'node:path'
 import { BrowserWindow, screen, type Rectangle } from 'electron'
 import type { PickerAnswer, PickerRequest } from '@shared/portal'
-import { APP_BACKGROUND, APP_ICON, resolvePreload } from '../appPaths'
+import { APP_ICON, resolvePreload } from '../appPaths'
+import { windowBackground } from '../appearance'
 import { pinPageZoom } from '../pageZoom'
 
 /**
@@ -93,7 +94,7 @@ export function openPicker(request: PickerRequest, parentWindow: string): Picker
     minimizable: false,
     maximizable: false,
     title: request.title,
-    backgroundColor: APP_BACKGROUND,
+    backgroundColor: windowBackground(),
     icon: APP_ICON,
     webPreferences: {
       preload: resolvePreload(),

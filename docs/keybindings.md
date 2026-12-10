@@ -25,6 +25,18 @@ document's display offers selection rather than a playhead. `F1` again,
 `Escape`, or a click outside the cards puts it away. The title bar's `?` button,
 left of the window controls, is the same gesture by pointer.
 
+The settings are also a surface of their own, dropped from the gear left of the
+`?`: the palette and the animations switch, without the callouts — the gear is
+where a pointer looks for a setting, and it answers with settings rather than
+with help. `Escape` or a press elsewhere puts it away.
+
+Either way, the **settings panel** is the one interactive control cluster: the
+palette (Light, Dark, or System, which follows the desktop) and **Enable
+animations**, which is on by default and, when off, makes every transition, sweep
+and mode morph happen at once. `Tab` steps between those controls and wraps at
+the ends; `Enter` and `Space` press the focused one; on the help screen the cards
+are laid out around the panel rather than under it.
+
 ## Panes
 
 `Tab` switches panes, arrows/`Home`/`End`/`PgUp`/`PgDn` move the cursor

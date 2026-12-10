@@ -8,6 +8,7 @@ import { join } from 'node:path'
  * window resolve the same preload and icon without one importing the other.
  */
 export const APP_BACKGROUND = '#1e1e1e'
+export const APP_BACKGROUND_LIGHT = '#f3f3f3'
 export const APP_ICON = join(import.meta.dirname, '..', '..', 'resources', 'icon.png')
 
 /** The preload the windows share: ESM when the build produced it, CJS otherwise. */

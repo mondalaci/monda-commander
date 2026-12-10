@@ -1,10 +1,12 @@
 import type * as MonacoApi from 'monaco-editor'
+import { watch } from 'vue'
 import editorWorker from 'monaco-editor/editor/editor.worker?worker'
 import cssWorker from 'monaco-editor/languages/features/css/css.worker?worker'
 import htmlWorker from 'monaco-editor/languages/features/html/html.worker?worker'
 import jsonWorker from 'monaco-editor/languages/features/json/json.worker?worker'
 import tsWorker from 'monaco-editor/languages/features/typescript/ts.worker?worker'
-import { installShiki } from '@renderer/lib/shiki'
+import { installShiki, refreshEditorTheme } from '@renderer/lib/shiki'
+import { resolvedTheme } from '@renderer/composables/useAppearance'
 
 let pending: Promise<typeof MonacoApi> | null = null
 
@@ -57,6 +59,15 @@ export function loadMonaco(): Promise<typeof MonacoApi> {
     // the file.
     await installShiki(monaco).catch((error: unknown) => {
       console.error('Shiki did not start; the viewer falls back to Monaco', error)
+    })
+    // The palette can change while an editor is open — the help screen has the
+    // switch — so the editor follows it. The watcher lives as long as the module,
+    // which is as long as the window: there is nothing to stop it for.
+    watch(resolvedTheme, () => {
+      refreshEditorTheme(monaco).catch(() => {
+        // Shiki that would not start leaves the editor in Monaco's own colours;
+        // a switch has nothing to recolour.
+      })
     })
     return monaco
   })

@@ -3355,13 +3355,17 @@ supported on it. Speed is not the argument in either direction — measured on a
 193-line file, Shiki's JS engine tokenized in 0.6 ms and Oniguruma in 1.1 ms, and
 Monarch is in the same range.
 
-**The theme is `dark-plus` — VS Code's own dark theme — inherited over `vs-dark`.**
-The mapping is `@shikijs/monaco`'s `textmateThemeToMonacoTheme`, with one change:
-`inherit: true`. Without it Monaco drops `vs-dark` for good, and every language left
-on Monarch's tokenizer goes grey; with it, the two palettes coexist because they
-*are* the same VS Code dark family, and `dark-plus` is exactly what `vs-dark`
-approximates, so nothing about the editor's look moves. `installShiki` defines a
-`vs-dark` stand-in for the theme id before its first await, so an editor can never
+**The themes are `dark-plus` and `light-plus` — VS Code's own — inherited over
+`vs-dark` and `vs`.** The mapping is `@shikijs/monaco`'s
+`textmateThemeToMonacoTheme`, with one change: `inherit: true`. Without it Monaco
+drops the base for good, and every language left on Monarch's tokenizer goes grey;
+with it, the two palettes coexist because they *are* the same VS Code family, and
+`dark-plus` is exactly what `vs-dark` approximates, so nothing about the editor's
+dark look moves. Both are loaded up front, because the appearance can change while
+an editor is open: a switch is a *re-registration* — the same grammar's provider
+built again from the other palette's colour map and handed to Monaco, which
+re-tokenizes the open models — rather than a reload. `installShiki` defines the
+base stand-ins for both theme ids before its first await, so an editor can never
 ask for a theme that does not exist.
 
 **Colours cross the bridge as scopes.** Shiki hands back a token's *colour index*,
@@ -3390,7 +3394,7 @@ chunk rather than in the renderer's startup chunk.
 
 **A failure to start is a degraded viewer, not a broken one.** Every entry point is
 caught: a grammar that will not import leaves that language on Monarch's tokenizer,
-an editor whose theme was never upgraded gets the `vs-dark` stand-in, and a fence
+an editor whose themes were never upgraded gets the base stand-in, and a fence
 nothing knows stays plain.
 
 ## The terminal
@@ -3433,22 +3437,26 @@ the joined frame without a rebuild.
 
 ### The terminal is a surface of its own, not the app's chrome
 
-Its xterm `background` and `cursorAccent` are `--color-surface-2` (#2d2d30), and the
-`section` around it carries the same token (so the host's padding does not frame it
-in another colour). A TUI is entitled to lay its layout out against the host
-terminal's *default* background — `SGR 49`, which is what herdr leaves its sidebar
-and panes at while it paints only its chrome — and that only reads as panels if the
-background differs from the chrome drawn on top. Sharing the app's near-black
-`--color-bg` (#1e1e1e) put the two within a few units of each other (herdr's base is
-#1e1e2e) and flattened the whole UI, while a standard terminal background (GNOME's
-#2e3436) showed it correctly. It is not a colour-depth or capability problem: herdr
-emits only truecolour (`38;2` / `48;2`) and its colours arrive intact; the background
-was the only delta. The sixteen ANSI slots are **xterm's defaults** (`#cd0000`,
-`#00cd00`, `#0000ee`, `#5c5cff`, …), not VS Code's: ANSI standardises the slot names
-and not their RGB values, so any palette is opinionated, and `TERM=xterm-256color`
-makes xterm's the reference a CLI tool's colour choices are written against. That is
-the least surprising set to inherit; the foreground (#cccccc) and the surface stay the
-app's own.
+Its xterm `background` and `cursorAccent` are the `--terminal-*` tokens (the dark
+palette's `--color-surface-2`, #2d2d30, and the light palette's white page), and
+the `section` around it carries the same ground (so the host's padding does not
+frame it in another colour). A TUI is entitled to lay its layout out against the
+host terminal's *default* background — `SGR 49`, which is what herdr leaves its
+sidebar and panes at while it paints only its chrome — and that only reads as
+panels if the background differs from the chrome drawn on top. Sharing the app's
+near-black `--color-bg` (#1e1e1e) put the two within a few units of each other
+(herdr's base is #1e1e2e) and flattened the whole UI, while a standard terminal
+background (GNOME's #2e3436) showed it correctly. It is not a colour-depth or
+capability problem: herdr emits only truecolour (`38;2` / `48;2`) and its colours
+arrive intact; the background was the only delta. The sixteen ANSI slots are
+**xterm's defaults** (`#cd0000`, `#00cd00`, `#0000ee`, `#5c5cff`, …) in the dark
+palette and **VS Code's light terminal set** in the light one, not one set for
+both: ANSI standardises the slot names and not their RGB values, so any palette is
+opinionated, and `TERM=xterm-256color` makes xterm's the reference a CLI tool's
+colour choices are written against in the dark palette, while on a white page the
+light set is the one that carries. The theme is handed to xterm again
+(`term.options.theme`) when the palette changes, rather than the shell being
+reloaded to be recoloured.
 
 ## Keyboard and focus
 
@@ -3538,6 +3546,63 @@ one pane and no shell, has no row at all.
 Theme tokens are the design system — prefer `bg-surface`, `text-fg-dim`,
 `border-border` over raw hex values. The terminal resolves its font from the
 `--font-mono` token at runtime, so the mono font is defined in one place.
+
+### The palette is a choice, and the help is where its switch lives
+
+The app has two palettes, not a dark one and an inverted one. `@theme` carries the
+dark tokens (what the window was) and `html[data-theme='light']` carries the light
+palette's counterparts: `bg` a shade under the panels, `surface` the panels, the
+hairline visible without being a line drawing, and the colours that *mean*
+something — a folder, a program, an archive, a mark — deepened until they carry on
+a pale ground. `color-scheme` follows the palette too, because the platform draws
+the parts the app does not: a `<select>`'s open list, a caret, a checkbox.
+
+**The selection band is a token of its own.** `--color-cursor-band` is the surface
+under the row the keyboard is on, and in the light palette it is a pale blue that
+the rows' own colours sit on and that black text can be read against. The accent
+stays the blue of a button's fill and a focus ring, where `text-white` is still
+correct — so a cursor row could not go on borrowing it.
+
+A palette is not only CSS: the pieces the app hands to something else are given
+the palette in force and again when it changes. The **terminal** is a program's
+surface, so its ground and ink are its own tokens (`--terminal-*`), its sixteen
+ANSI slots are the light set VS Code's light terminal uses, and a live shell takes
+the theme again through xterm's options rather than a reload. The **viewer** loads
+both of Shiki's VS Code themes up front — a switch is a re-registration of the
+same grammars from the other colour map, which is what makes Monaco re-tokenize
+the open models — and the document viewer typesets again, because a mermaid
+drawing's colours and a fence's inline colours are baked in when they are drawn.
+The same principle is why a theme change is a *repaint* rather than a reload: a
+display that is playing, a document's scroll position and a shell's scrollback are
+all still where they were.
+
+**`System` is not a third palette.** It says the window follows the desktop's own
+preference, read through `matchMedia` and watched — and naming a palette stops the
+following. It is resolved in the main process too, for the window's backing colour:
+that shade shows in the moment before the page paints and in the gap a resize
+opens, and a light window backed with the dark shade would flash it. The renderer
+reads the remembered state *before it mounts*, which is the other half of the same
+promise: the first frame is already the palette it was left in.
+
+The switch itself is on the F1 help screen — the one surface the app already treats
+as "everything about what you are looking at" — as a panel in the window's corner
+that the callout cards are placed around, and the title bar's gear drops the same
+panel from the title bar as a popover of its own, without the callouts: the gear
+is where a pointer looks for a setting, and it answers with settings rather than
+with help. Each surface holds Tab inside the panel rather than let the focus reach
+a control the window behind is covering.
+
+**Animations are a switch, and it is one rule.** The app's motion is written all
+over its styles — a row's flash, a title slot growing, a card floating in, a bar
+creeping — so `html[data-animations='off']` zeroes every duration at once and lands
+each animation on its end state: the wall is simply there, the card is simply
+placed. The motion the app builds in JavaScript asks the same state before it
+starts: a mode morph runs its change without a flight, a hide-mode change is the
+new listing, the card shuffle is the swap, and the fill that creeps between
+progress reports steps when there is news instead. `lib/motion.ts` runs a Web
+Animations call for no time rather than not running it, because those flights have
+promises hanging off them — a gesture that never starts is a gesture that never
+settles.
 
 ### The renderer CSP
 

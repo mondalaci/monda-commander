@@ -5,6 +5,7 @@ import DOMPurify from 'dompurify'
 import { FAILSAFE_SCHEMA, load as loadYaml } from 'js-yaml'
 import { injectTargetApi } from '@renderer/lib/targetContext'
 import { highlightCode } from '@renderer/lib/shiki'
+import { animationsEnabled, resolvedTheme } from '@renderer/composables/useAppearance'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import { archiveDisplay } from '@shared/archive'
 import { resolveDocRef, splitFrontMatter, type DocFormat, type FrontMatter } from '@shared/doc'
@@ -106,46 +107,59 @@ function remember<K, V>(cache: Map<K, V>, key: K, value: V, max: number): void {
 let mermaidLoader: Promise<typeof import('mermaid').default> | null = null
 
 async function loadMermaid(): Promise<typeof import('mermaid').default> {
-  mermaidLoader ??= import('mermaid').then(({ default: mermaid }) => {
-    const root = getComputedStyle(document.documentElement)
-    const token = (name: string, fallback: string): string =>
-      root.getPropertyValue(name).trim() || fallback
-    mermaid.initialize({
-      startOnLoad: false,
-      // Strict sanitizes every label and ignores click handlers a diagram might
-      // carry: a document is untrusted input, and a diagram is not a program.
-      securityLevel: 'strict',
-      theme: 'dark',
-      fontFamily: token('--font-sans', 'sans-serif'),
-      themeVariables: {
-        background: 'transparent',
-        // Mermaid's dark theme keeps its own node fill and a light `#ccc` border
-        // whatever `primaryColor` says; both are pinned to the app's surfaces so
-        // a rectangle reads as part of the window rather than as a lit box.
-        mainBkg: token('--color-surface-2', '#2d2d30'),
-        nodeBorder: token('--color-border', '#3c3c3c'),
-        clusterBkg: token('--color-surface', '#252526'),
-        clusterBorder: token('--color-border', '#3c3c3c'),
-        edgeLabelBackground: token('--color-bg', '#1e1e1e'),
-        primaryColor: token('--color-surface-2', '#2d2d30'),
-        primaryTextColor: token('--color-fg', '#cccccc'),
-        primaryBorderColor: token('--color-border', '#3c3c3c'),
-        secondaryColor: token('--color-surface', '#252526'),
-        tertiaryColor: token('--color-bg-alt', '#181818'),
-        lineColor: token('--color-fg-dim', '#c0c0c0'),
-        textColor: token('--color-fg', '#cccccc'),
-        // Mermaid's dark theme drops a white-ish glow behind every node and
-        // strokes the shapes with a light-to-dark gradient. On the app's flat
-        // reading surface both read as glare around each rectangle rather than
-        // as depth, so the diagrams are drawn flat.
-        dropShadow: 'none',
-        useGradient: false,
-        fontSize: '14px'
-      }
-    })
-    return mermaid
-  })
+  mermaidLoader ??= import('mermaid').then(({ default: mermaid }) => mermaid)
   return mermaidLoader
+}
+
+/** The palette the loaded mermaid was last configured for. */
+let mermaidTheme: 'light' | 'dark' | null = null
+
+/**
+ * Point mermaid at the palette in force. It is called before each render rather
+ * than once, because the appearance can change while a document is open and the
+ * diagrams drawn after it must be drawn in the new one.
+ */
+function configureMermaid(mermaid: typeof import('mermaid').default): void {
+  const theme = resolvedTheme.value
+  if (mermaidTheme === theme) return
+  mermaidTheme = theme
+
+  const root = getComputedStyle(document.documentElement)
+  const token = (name: string, fallback: string): string =>
+    root.getPropertyValue(name).trim() || fallback
+  mermaid.initialize({
+    startOnLoad: false,
+    // Strict sanitizes every label and ignores click handlers a diagram might
+    // carry: a document is untrusted input, and a diagram is not a program.
+    securityLevel: 'strict',
+    theme: theme === 'light' ? 'default' : 'dark',
+    fontFamily: token('--font-sans', 'sans-serif'),
+    themeVariables: {
+      background: 'transparent',
+      // Mermaid's themes keep their own node fill and a light `#ccc` border
+      // whatever `primaryColor` says; both are pinned to the app's surfaces so
+      // a rectangle reads as part of the window rather than as a lit box.
+      mainBkg: token('--color-surface-2', '#2d2d30'),
+      nodeBorder: token('--color-border', '#3c3c3c'),
+      clusterBkg: token('--color-surface', '#252526'),
+      clusterBorder: token('--color-border', '#3c3c3c'),
+      edgeLabelBackground: token('--color-bg', '#1e1e1e'),
+      primaryColor: token('--color-surface-2', '#2d2d30'),
+      primaryTextColor: token('--color-fg', '#cccccc'),
+      primaryBorderColor: token('--color-border', '#3c3c3c'),
+      secondaryColor: token('--color-surface', '#252526'),
+      tertiaryColor: token('--color-bg-alt', '#181818'),
+      lineColor: token('--color-fg-dim', '#c0c0c0'),
+      textColor: token('--color-fg', '#cccccc'),
+      // Mermaid's dark theme drops a white-ish glow behind every node and
+      // strokes the shapes with a light-to-dark gradient. On the app's flat
+      // reading surface both read as glare around each rectangle rather than
+      // as depth, so the diagrams are drawn flat.
+      dropShadow: 'none',
+      useGradient: false,
+      fontSize: '14px'
+    }
+  })
 }
 
 /** One diagram's worth of failure, shown where the diagram would have been. */
@@ -413,7 +427,7 @@ async function drawDiagram(
     host.remove()
     return
   }
-  const cached = diagramCache.get(`${scaleKey}\u0000${trimmed}`)
+  const cached = diagramCache.get(`${resolvedTheme.value}\u0000${scaleKey}\u0000${trimmed}`)
   if (cached !== undefined) {
     if (token === renderToken) mountDiagram(host, cached, single, scaleKey)
     return
@@ -421,12 +435,20 @@ async function drawDiagram(
   let id = ''
   try {
     const mermaid = await loadMermaid()
+    configureMermaid(mermaid)
     if (token !== renderToken) return
     // Mermaid measures the diagram in the document, so it needs an id that is
     // unique in it; the token keeps a re-render from reusing a live one.
     id = `mc-mermaid-${key}`
     const { svg } = await mermaid.render(id, trimmed)
-    remember(diagramCache, `${scaleKey}\u0000${trimmed}`, svg, DIAGRAM_CACHE_MAX)
+    // The palette is part of what a drawing is: a diagram cached in the other
+    // theme's colours is a different drawing.
+    remember(
+      diagramCache,
+      `${resolvedTheme.value}\u0000${scaleKey}\u0000${trimmed}`,
+      svg,
+      DIAGRAM_CACHE_MAX
+    )
     // A re-render may have taken the document over while mermaid was measuring:
     // mounting now would leave an observer watching a tree nobody sees.
     if (token === renderToken) mountDiagram(host, svg, single, scaleKey)
@@ -601,7 +623,10 @@ function scrollToAnchor(id: string): void {
   const host = bodyEl.value
   if (host === null) return
   const target = host.querySelector<HTMLElement>(`[id="${CSS.escape(id)}"]`)
-  target?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  target?.scrollIntoView({
+    block: 'start',
+    behavior: animationsEnabled.value ? 'smooth' : 'auto'
+  })
 }
 
 /**
@@ -820,6 +845,15 @@ watch(
     }, LIVE_DEBOUNCE_MS)
   }
 )
+
+/*
+ * The palette is part of the drawing: the prose is CSS and follows at once, but
+ * a diagram's colours are baked into its SVG and a fence's into its inline
+ * colours, so the document is typeset again when the appearance changes.
+ */
+watch(resolvedTheme, () => {
+  void render()
+})
 
 onMounted(() => {
   void render()

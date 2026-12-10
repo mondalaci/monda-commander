@@ -1,5 +1,6 @@
 import type { EntryKind, GitStatus } from '@shared/types'
 import { isUnmerged as isConflicted } from '@shared/git'
+import { resolvedTheme } from '@renderer/composables/useAppearance'
 
 /**
  * How a row says what git thinks of it: a dot on the row's own icon, in the
@@ -13,59 +14,82 @@ import { isUnmerged as isConflicted } from '@shared/git'
  */
 
 /**
- * The palette the mark is drawn in. Hard-coded rather than taken from the theme
- * for the reason `fileIcon.ts` is: the colour is chosen per entry, from what git
- * said about it, so it cannot be a class. These are the hues the ecosystem already
- * taught everyone — a staged change reads green, a modification amber, a deletion
- * red, an untracked path the brighter green — with the amber deliberately shared
- * with the code icon's, since VS Code reads that pair the same way.
+ * The palette the mark is drawn in — one per appearance, because a dot sits on
+ * the row's own background. These are the hues the ecosystem already taught
+ * everyone (a staged change reads green, a modification amber, a deletion red,
+ * an untracked path the brighter green), deepened for the light palette the way
+ * VS Code's light theme deepens them: the dark set's pale amber and mint would
+ * be nearly invisible on white. It is hard-coded rather than taken from the
+ * theme for the reason `fileIcon.ts` is: the colour is chosen per entry, from
+ * what git said about it, so it cannot be a class.
  */
 const PALETTE = {
-  modified: '#e2c08d',
-  added: '#81b88b',
-  deleted: '#c74e39',
-  untracked: '#73c991',
-  conflicted: '#e4676b',
-  renamed: '#7fb3d5',
-  ignored: '#8c8c8c',
-  none: '#8c8c8c'
+  dark: {
+    modified: '#e2c08d',
+    added: '#81b88b',
+    deleted: '#c74e39',
+    untracked: '#73c991',
+    conflicted: '#e4676b',
+    renamed: '#7fb3d5',
+    ignored: '#8c8c8c',
+    none: '#8c8c8c'
+  },
+  light: {
+    modified: '#895503',
+    added: '#007100',
+    deleted: '#ad0707',
+    untracked: '#007100',
+    conflicted: '#ad0707',
+    renamed: '#007100',
+    ignored: '#6e7681',
+    none: '#6e7681'
+  }
 } as const
+
+/** The set the row's ground is. `resolvedTheme` is read here, so a mark drawn in
+ * a template follows a palette switch without a reload. */
+function palette(): (typeof PALETTE)['dark'] | (typeof PALETTE)['light'] {
+  return resolvedTheme.value === 'light' ? PALETTE.light : PALETTE.dark
+}
 
 /**
  * The three hues a changed line is drawn in inside the viewer, taken from the
- * mark palette above so the editor's gutter and a row's dot cannot say different
+ * dark palette above so the editor's gutter and a row's dot cannot say different
  * things: green for what HEAD does not have, amber for what it has differently,
  * red for a line taken away. The values are also written into `styles/diff.css`,
  * which the line itself is painted from; this copy is what the overview ruler —
- * a canvas the stylesheet cannot reach — is coloured with.
+ * a canvas the stylesheet cannot reach — is coloured with. They stay the dark
+ * set in both palettes: a diff's tint is a wash over the page, and these read as
+ * one on either ground.
  */
 export const DIFF_COLORS = {
-  added: PALETTE.added,
-  modified: PALETTE.modified,
-  deleted: PALETTE.deleted
+  added: PALETTE.dark.added,
+  modified: PALETTE.dark.modified,
+  deleted: PALETTE.dark.deleted
 } as const
 
 /** The colour a single status character is drawn in. */
 export function sideColor(side: string): string {
+  const colors = palette()
   switch (side) {
     case 'M':
     case 'T':
-      return PALETTE.modified
+      return colors.modified
     case 'A':
-      return PALETTE.added
+      return colors.added
     case 'D':
-      return PALETTE.deleted
+      return colors.deleted
     case 'R':
     case 'C':
-      return PALETTE.renamed
+      return colors.renamed
     case '?':
-      return PALETTE.untracked
+      return colors.untracked
     case 'U':
-      return PALETTE.conflicted
+      return colors.conflicted
     case '!':
-      return PALETTE.ignored
+      return colors.ignored
     default:
-      return PALETTE.none
+      return colors.none
   }
 }
 
@@ -507,6 +531,6 @@ export function dotStyle(found: GitRowMark, ring: boolean): Record<string, strin
   return {
     borderColor: color,
     backgroundColor: found.rollup ? 'transparent' : color,
-    ...(ring ? { boxShadow: '0 0 0 1px #1e1e1e' } : {})
+    ...(ring ? { boxShadow: '0 0 0 1px var(--color-bg)' } : {})
   }
 }

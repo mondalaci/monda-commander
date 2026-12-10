@@ -140,6 +140,11 @@ src/main/portal/install.ts  the `.portal` file, the D-Bus `.service` and the
                          user-level, written by `--install-portal`
 src/main/ipc/portal.ts   IPC: portal:current, portal:answer, portal:cancel
 src/main/ipc/hide.ts     IPC: hide:get, hide:set
+src/main/appearance.ts   the remembered palette (light/dark/system) and the
+                         animations switch, persisted in userData/appearance.json;
+                         the window's backing colour resolves from it
+src/main/ipc/appearance.ts  IPC: appearance:get, appearance:set (the setter
+                         recolours every window's backing)
 src/main/hideMode.ts     hide mode persisted in userData/hide-mode.json
 src/main/ipc/keyBar.ts   IPC: keybar:get, keybar:set
 src/main/keyBar.ts       whether the function key bar is shown, persisted in
@@ -286,6 +291,17 @@ src/renderer/src/composables/useDirectory.ts   per-pane navigation state + actio
 src/renderer/src/composables/useHideMode.ts    the hide mode's on/off state
 src/renderer/src/composables/useKeyBar.ts      whether the function key bar is shown:
                                                the app-wide state the chevron toggles
+src/renderer/src/composables/useAppearance.ts  the palette (light/dark/system, the
+                                               last following the desktop) and the
+                                               animations switch, applied to the
+                                               document element before the mount
+src/renderer/src/components/AppearanceSettings.vue  the palette's three answers and the
+                                               animations switch, drawn in the help
+                                               screen's panel and in the title
+                                               bar's settings popover
+src/renderer/src/lib/motion.ts         a Web Animations call the animations switch
+                                       answers: run for no time rather than not at
+                                       all, since flights settle promises
 src/renderer/src/composables/useQuickCd.ts     the app-wide quick cd directory list
 src/renderer/src/composables/useTransfers.ts    the window's running transfers and their progress
 src/renderer/src/composables/useProgressFill.ts  a byte bar that creeps between
@@ -2005,8 +2021,11 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   and the app's own theme colours — the node fill and border are `surface-2` and
   `border`, and `dropShadow: 'none'` with `useGradient: false` remove the dark
   theme's white-ish glow and light-to-dark gradient stroke, which read as a glare
-  around every rectangle on a flat reading surface. A diagram that will not parse
-  is shown as its source with a note instead of taking the document down.
+  around every rectangle on a flat reading surface. Mermaid is configured for the
+  palette in force (`dark`, or `default` on a light page) and a theme change
+  typesets the document again — a drawing's colours are baked into its SVG. A
+  diagram that will not parse is shown as its source with a note instead of taking
+  the document down.
   `mermaid` is imported only when a diagram is actually drawn — a folder of prose
   never pays for it.
   A drawing gets its **own viewport**: a diagram inside prose is fitted to the
@@ -2192,11 +2211,13 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   ~200 languages, installed over Monaco with `setTokensProvider` — the same door
   Monarch uses — so a language with a Shiki grammar is coloured by Shiki and one
   without keeps Monaco's tokenizer. The JavaScript regex engine is deliberate
-  (Oniguruma is WebAssembly, and the CSP has no `wasm-unsafe-eval`), `dark-plus` is
-  the theme and it **inherits** `vs-dark` so the leftover Monarch languages stay
-  coloured, and the grammars are one lazy chunk each (`lib/shikiLanguages.ts`, a
-  generated table). Fence highlighting in the document viewer is the same
-  highlighter (`highlightCode`).
+  (Oniguruma is WebAssembly, and the CSP has no `wasm-unsafe-eval`), `dark-plus`
+  and `light-plus` are both loaded and each **inherits** `vs-dark`/`vs` so the
+  leftover Monarch languages stay coloured, and the grammars are one lazy chunk
+  each (`lib/shikiLanguages.ts`, a generated table). A palette switch
+  re-registers each loaded language's provider from the other theme's colour map
+  and calls `editor.setTheme` — the grammar is not reloaded. Fence highlighting in
+  the document viewer is the same highlighter (`highlightCode`).
 - **The changed-line view is diffed in the renderer and shown interleaved**,
   against a HEAD baseline main reads (`git:file-base`, `git show HEAD:<rel>`):
   `lib/diff.ts` is a plain LCS over the two files' lines with the common
@@ -2234,8 +2255,11 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   which is what keeps a TUI's frames joined. `customGlyphs` does nothing under the
   DOM renderer.
 - **The terminal is a surface of its own**: xterm `background`/`cursorAccent` are
-  `--color-surface-2`, and the sixteen ANSI slots are **xterm's defaults**, not VS
-  Code's.
+  the `--terminal-*` tokens (the dark palette's `surface-2`, the light palette's
+  white page), and the sixteen ANSI slots are **xterm's defaults** in the dark
+  palette and VS Code's light terminal set in the light one. The theme is handed
+  over again through `term.options.theme` when the palette changes — a live shell
+  is not reloaded to be recoloured.
 - **A replay is parsed with the input side held.** `attachTerminal` hands a fresh
   view the session's history, and a terminal *answers* what it parses — device
   attributes, a cursor position, a colour — on the same `onData` a keystroke
@@ -2296,6 +2320,39 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **Tailwind v4 is configured CSS-first** (`@theme` in `styles/main.css`), no
   `tailwind.config.js`. Theme tokens are the design system — prefer `bg-surface`,
   `text-fg-dim`, `border-border` over raw hex.
+- **The light palette is the dark one's counterpart, switched by
+  `html[data-theme='light']`**, and `color-scheme` follows it so the platform's own
+  parts (a select's list, a caret) match. The row a cursor is on takes
+  `bg-cursor-band`, a token of its own: in light mode it is a pale blue the rows'
+  text sits on, while `accent` stays the button's blue (where `text-white` is
+  right). Do not paint a selection with `bg-accent` — black text on a button's blue
+  is the bug that split them.
+- **A palette reaches the things the app does not draw itself, in both
+  directions.** The terminal takes `--terminal-*` and its own ANSI set and is
+  re-themed through xterm's options when the palette changes; Shiki loads Dark+
+  and Light+ together and a switch re-registers the same grammars from the other
+  colour map (a `codeToHtml` of a fence moves Shiki's own current theme, which is
+  why a provider is always built right after `setTheme`); the document viewer
+  typesets again, since a mermaid drawing's and a fence's colours are baked in.
+- **`System` follows the desktop, and the main process answers the same question
+  for the window's backing colour** (`main/appearance.ts`, `nativeTheme`): the
+  backing shows before the first paint and in a resize's gap, so a light window
+  must not be backed dark. The renderer reads the state before it mounts
+  (`main.ts` / `picker/main.ts`), so the first frame is the remembered palette.
+- **Animations off is one CSS rule plus the JavaScript's own question.**
+  `html[data-animations='off']` zeroes every transition and animation onto its end
+  state; `lib/motion.ts` runs a Web Animations flight for no time (its `finished`
+  must still settle), and `withViewTransition`, `playHideAnimation`,
+  `playSwapAnimation` and the progress fill's creep ask `animationsEnabled` before
+  they build anything to animate.
+- **The settings live on the F1 help screen**, as a fixed panel in the window's
+  corner that the callout layout reserves room for (as it does the exit badge) and
+  that a `ResizeObserver` re-lays out when its words wrap. The title bar's gear
+  drops the same `AppearanceSettings` panel as a popover of its own — the gear
+  answers with settings, never with the callouts (`toggleSettings`), and the two
+  surfaces close each other. Either one keeps Tab inside the panel and lets
+  Enter/Space press the focused control. Do not add a second settings window
+  beside them.
 - **The search field rides `text-rendering: optimizeSpeed`** (`styles/search.css`),
   against the body's `optimizeLegibility`. The mono font's underscore is an 80%
   dash on a 7.2px cell, so a sub-pixel glyph origin makes adjacent `_` fuse into one

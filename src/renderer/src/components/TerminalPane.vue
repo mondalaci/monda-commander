@@ -2,6 +2,7 @@
 import { nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { FitAddon } from '@xterm/addon-fit'
 import { Terminal } from '@xterm/xterm'
+import { resolvedTheme } from '@renderer/composables/useAppearance'
 import type { Shell } from '@renderer/composables/useShell'
 
 // Read the mono stack from the theme rather than repeating it, so the terminal
@@ -19,6 +20,70 @@ function monoFontStack(): string {
 function themeColor(name: string, fallback: string): string {
   const value = getComputedStyle(document.documentElement).getPropertyValue(name).trim()
   return value || fallback
+}
+
+/**
+ * The sixteen ANSI slots, which the app does not theme itself: ANSI standardises
+ * the slot *names*, not their RGB values, so every concrete palette is
+ * opinionated. xterm's is the reference a `TERM=xterm-256color` terminal implies
+ * and the one Unix CLI tools' colour choices are written against. The light
+ * palette is VS Code's light terminal — the same names, deepened so that the
+ * brights do not disappear into a white page.
+ */
+const DARK_ANSI = {
+  black: '#000000',
+  red: '#cd0000',
+  green: '#00cd00',
+  yellow: '#cdcd00',
+  blue: '#0000ee',
+  magenta: '#cd00cd',
+  cyan: '#00cdcd',
+  white: '#e5e5e5',
+  brightBlack: '#7f7f7f',
+  brightRed: '#ff0000',
+  brightGreen: '#00ff00',
+  brightYellow: '#ffff00',
+  brightBlue: '#5c5cff',
+  brightMagenta: '#ff00ff',
+  brightCyan: '#00ffff',
+  brightWhite: '#ffffff'
+} as const
+
+const LIGHT_ANSI = {
+  black: '#000000',
+  red: '#cd3131',
+  green: '#00bc00',
+  yellow: '#949800',
+  blue: '#0451a5',
+  magenta: '#bc05bc',
+  cyan: '#0598bc',
+  white: '#555555',
+  brightBlack: '#666666',
+  brightRed: '#cd3131',
+  brightGreen: '#14ce14',
+  brightYellow: '#b5ba00',
+  brightBlue: '#0451a5',
+  brightMagenta: '#bc05bc',
+  brightCyan: '#0598bc',
+  brightWhite: '#a5a5a5'
+} as const
+
+/**
+ * The terminal's own surface, from the palette in force. It is a program's
+ * ground rather than the app's chrome — a TUI is entitled to lay its panels out
+ * against `SGR 49` and paint only its chrome — so it is its own token rather than
+ * `--color-bg`, which sits within a few units of it.
+ */
+function terminalTheme() {
+  const light = resolvedTheme.value === 'light'
+  return {
+    background: themeColor('--terminal-bg', light ? '#ffffff' : '#2d2d30'),
+    foreground: themeColor('--terminal-fg', light ? '#333333' : '#cccccc'),
+    cursor: themeColor('--terminal-fg', light ? '#333333' : '#cccccc'),
+    cursorAccent: themeColor('--terminal-bg', light ? '#ffffff' : '#2d2d30'),
+    selectionBackground: themeColor('--terminal-selection', light ? '#add6ff' : '#264f78'),
+    ...(light ? LIGHT_ANSI : DARK_ANSI)
+  }
 }
 
 // `shell` is the workspace's session. The view does not own it — it detaches on
@@ -313,42 +378,14 @@ function startTerminal(): void {
     lineHeight: 1.0,
     scrollback: 5000,
     allowProposedApi: true,
-    theme: {
-      // The terminal is a program's surface, not the app's own chrome, so it
-      // gets a background of its own. A TUI is entitled to lay its panels out
-      // against the host terminal's default background and paint only its
-      // chrome — herdr leaves its sidebar and panes at `SGR 49` and colours the
-      // rest — and that only reads if the background differs from the chrome it
-      // draws on top. Sharing `--color-bg` (#1e1e1e) put the two within a few
-      // units of each other, so the whole UI collapsed into one flat shade.
-      background: themeColor('--color-surface-2', '#2d2d30'),
-      foreground: '#cccccc',
-      cursor: '#cccccc',
-      cursorAccent: themeColor('--color-surface-2', '#2d2d30'),
-      selectionBackground: '#264f78',
-      // The sixteen ANSI slots take xterm's own defaults. ANSI standardises the
-      // slot *names*, not their RGB values, so every concrete palette is
-      // opinionated; xterm's is the reference a `TERM=xterm-256color` terminal
-      // implies and the one Unix CLI tools' colour choices are written against,
-      // which makes it the least surprising palette to inherit. (VS Code's,
-      // which this used to mirror, is a different opinionated set.)
-      black: '#000000',
-      red: '#cd0000',
-      green: '#00cd00',
-      yellow: '#cdcd00',
-      blue: '#0000ee',
-      magenta: '#cd00cd',
-      cyan: '#00cdcd',
-      white: '#e5e5e5',
-      brightBlack: '#7f7f7f',
-      brightRed: '#ff0000',
-      brightGreen: '#00ff00',
-      brightYellow: '#ffff00',
-      brightBlue: '#5c5cff',
-      brightMagenta: '#ff00ff',
-      brightCyan: '#00ffff',
-      brightWhite: '#ffffff'
-    }
+    theme: terminalTheme()
+  })
+
+  // The palette can change while a shell is up — the help screen has the switch —
+  // and the terminal's ground and ink are xterm's, not CSS's, so they are handed
+  // to it again rather than repainted by a stylesheet.
+  watch(resolvedTheme, () => {
+    if (term !== null) term.options.theme = terminalTheme()
   })
 
   fitAddon = new FitAddon()
@@ -520,7 +557,7 @@ defineExpose({ focusTerminal, lineHasContent, forwardKey })
 <template>
   <section
     ref="root"
-    class="relative isolate flex min-h-0 flex-col overflow-hidden bg-surface-2 transition-[flex-grow,flex-basis] duration-150 ease-out"
+    class="relative isolate flex min-h-0 flex-col overflow-hidden bg-[var(--terminal-bg)] transition-[flex-grow,flex-basis] duration-150 ease-out"
     :class="expanded ? 'grow basis-0' : 'grow-0 shrink-0 basis-7'"
     @focusin="emit('focused-change', true)"
     @focusout="onFocusOut"

@@ -1,4 +1,5 @@
 import { onBeforeUnmount, watch, type Ref } from 'vue'
+import { animationsEnabled } from '@renderer/composables/useAppearance'
 
 /** One real progress report: bytes done, the total, and what the transfer is. */
 export interface ProgressReport {
@@ -59,6 +60,14 @@ export function useProgressFill(
       return
     }
     const real = report.total > 0 ? Math.min(1, report.loaded / report.total) : 0
+    // With the animations off the bar is a reading of the last report rather
+    // than a walk toward the next one: it steps when there is news.
+    if (!animationsEnabled.value) {
+      value = real
+      paint()
+      frame = 0
+      return
+    }
     // The report is the floor; the lead covers the bytes still in flight. It is
     // held to a few per cent of the job so a fast link cannot run far ahead.
     const lead = Math.min(rate * 0.35, report.total * 0.03)
