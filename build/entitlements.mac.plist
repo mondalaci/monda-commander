@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+  <dict>
+    <!-- V8 compiles JavaScript while the app runs, and the hardened runtime
+         refuses both a JIT and unsigned executable pages without these two.
+         Every Electron app carries them; without them the app is killed on
+         launch. -->
+    <key>com.apple.security.cs.allow-jit</key>
+    <true/>
+    <key>com.apple.security.cs.allow-unsigned-executable-memory</key>
+    <true/>
+    <!-- node-pty is a native module unpacked from the asar, and the ad-hoc
+         fallback build (see electron-builder.yml) has no certificate chain for
+         library validation to check it against. electron-builder's own template
+         carries this key for the same reason, and warns that ad-hoc signing with
+         the hardened runtime needs it to stay launchable. -->
+    <key>com.apple.security.cs.disable-library-validation</key>
+    <true/>
+  </dict>
+</plist>

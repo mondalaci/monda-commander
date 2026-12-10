@@ -58,9 +58,19 @@ mac:
   target:
     - dmg
   category: public.app-category.utilities
-  # Ad-hoc signing (`-`), because an Apple Silicon app that is not signed at all
-  # is refused by the kernel, and there is no Developer ID behind this build. It
-  # is enough for the developer's own Mac; a public release needs a real
-  # certificate, hardenedRuntime back on, and notarization.
+  # Ad-hoc signing (`-`), so a Mac without a Developer ID still produces a
+  # runnable app: Apple Silicon refuses a bundle that is not signed at all, and
+  # electron-builder does not sign ad-hoc on its own when it finds no identity —
+  # it skips. That build is a download Gatekeeper refuses until its quarantine
+  # flag is cleared, which is the ad-hoc path's whole cost (docs/platforms.md).
+  # The signing workflow replaces this with the real identity when the
+  # certificate is in the environment (`.github/workflows/build.yml`).
   identity: '-'
-  hardenedRuntime: false
+  # The hardened runtime is what a Developer ID signature has to carry to be
+  # notarizable, and the entitlements it needs are in build/. electron-builder
+  # notarizes the app by itself — and staples the ticket — the moment
+  # APPLE_ID, APPLE_APP_SPECIFIC_PASSWORD and APPLE_TEAM_ID are set; there is
+  # deliberately no `notarize:` key, which can only switch that off.
+  hardenedRuntime: true
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.inherit.plist

@@ -89,7 +89,35 @@ jobs:
       # worth seeing on every platform.
       - run: npm run build
 
-      - run: npx electron-builder ${{ matrix.platform }} --publish never
+      - name: Package
+        if: runner.os != 'macOS'
+        run: npx electron-builder ${{ matrix.platform }} --publish never
+
+      # The Mac step is separate because it is the only one that can sign. A
+      # Developer ID certificate (`CSC_LINK`, a base64 `.p12`) puts a real
+      # signature on the bundle, and the Apple credentials let electron-builder
+      # notarize it and staple the ticket, so a download opens without a word
+      # from Gatekeeper. With the certificate absent — a fork, or a run before
+      # the secrets are added — the build keeps `identity: '-'` from
+      # electron-builder.yml: ad-hoc signed, and it runs on the Mac that made it
+      # once the quarantine flag is cleared (see docs/platforms.md).
+      - name: Package (macOS)
+        if: runner.os == 'macOS'
+        shell: bash
+        env:
+          CSC_LINK: ${{ secrets.MAC_CERTIFICATE }}
+          CSC_KEY_PASSWORD: ${{ secrets.MAC_CERTIFICATE_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_ID_PASS }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          args=(--mac --publish never)
+          if [[ -n "$CSC_LINK" ]]; then
+            # By kind, not by name: the certificate is matched wherever it was
+            # imported from, and a renamed or reissued one still signs.
+            args+=(-c.mac.identity="Developer ID Application")
+          fi
+          npx electron-builder "${args[@]}"
 
       # One artifact per thing a laptop wants, each holding the final file (or
       # folder) rather than one more archive to unpack. An artifact is a zip on

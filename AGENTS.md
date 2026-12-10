@@ -21,7 +21,9 @@ npm run build        # typecheck, then build main/preload/renderer into out/
 npm start            # preview the production build
 npm run typecheck    # tsc (main/preload) + vue-tsc (renderer)
 npm run dist:linux   # electron-builder AppImage + deb  (not yet verified end-to-end)
-npm run dist:mac     # the same on a Mac: a dmg (ad-hoc signed)
+npm run dist:mac     # the same on a Mac: a dmg — signed and notarized when the
+                     # signing env is set (CSC_LINK + the three APPLE_* vars),
+                     # ad-hoc signed otherwise
 npm run dist:win     # the same on Windows: the installer plus its unpacked tree
 ```
 
@@ -428,21 +430,35 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   AppImage and deb apart. The tree is only shippable that way because Windows
   needs no mode bits — `upload-artifact` gives every file `644` and keeps no
   symlinks, which is exactly why a `.app` cannot be an artifact at all (its
-  `Contents/MacOS` bits, framework symlinks and ad-hoc signature would all be
+  `Contents/MacOS` bits, framework symlinks and code signature would all be
   gone) and the disk image is the Mac's product instead. Nothing is zipped twice:
   `gh run download` unpacks the artifact on the way, and only a browser download
   wraps it once. Artifacts are not public, though — an artifact zip needs a
   signed-in account and expires — so a `v*` tag also publishes the installable
   files as release assets (`gh release create`/`upload` in the workflow's
   `release` job), which are plain URLs anyone can fetch.
-- **The Mac build is ad-hoc signed** (`mac.identity: '-'`,
-  `hardenedRuntime: false`). An Apple Silicon app that is not signed at all is
-  refused by the kernel, and electron-builder does not sign ad-hoc on its own
-  when it finds no identity — it skips. The result still carries the quarantine
-  flag when it arrives through a browser, so running it takes one
-  `xattr -dr com.apple.quarantine` (the same line `docs/platforms.md` gives). A
-  public release needs a Developer ID, `hardenedRuntime` back on and
-  notarization; none of that belongs in a test build.
+- **A Developer ID signature and a notarization ticket are what let a Mac
+  download open without a word from Gatekeeper**, and both come from repository
+  secrets — `MAC_CERTIFICATE` (a base64 `.p12`), `MAC_CERTIFICATE_PASSWORD`,
+  `APPLE_ID`, `APPLE_ID_PASS`, `APPLE_TEAM_ID` — read by the workflow's
+  `Package (macOS)` step. Electron-builder does the rest on its own: `CSC_LINK`
+  imports the certificate into a throwaway keychain, `mac.identity: '-'` in
+  `electron-builder.yml` is replaced on the command line by the certificate's
+  own kind (`-c.mac.identity="Developer ID Application"`, a *substring* the
+  identity list is filtered by, so a reissued certificate still matches), and
+  the three Apple variables make it notarize the bundle with `notarytool` and
+  staple the ticket to the `.app` before the disk image is made. There is no
+  `notarize:` key in the config because that option only ever switches
+  notarization **off** — the credentials' presence is the switch. A build
+  without them — a fork's, or a run before the secrets were added — keeps the
+  ad-hoc signature, which is the local path too: Apple Silicon refuses a bundle
+  that is not signed at all and electron-builder skips signing when it finds no
+  identity, so `identity: '-'` stays as the fallback, with the hardened runtime
+  on and `build/entitlements.mac.plist` needed to stay launchable under it. Such
+  a build carries the quarantine flag and takes one
+  `xattr -dr com.apple.quarantine` (the line `docs/platforms.md` gives); the
+  signed one needs nothing. The certificate belongs to a team rather than to an
+  app, so UHK Agent's signs this too.
 
 ### Platforms
 

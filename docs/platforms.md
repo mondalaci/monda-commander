@@ -39,7 +39,7 @@ always wraps it once — and `gh run download` unpacks it on the way, so what la
 is the final file or folder. The Windows folder is only shippable that way because
 an artifact stores every file as `644` and Windows does not care; a `.app` cannot
 be shippable that way at all (the exec bits and the framework symlinks are lost,
-and the ad-hoc signature with them), which is why the Mac artifact is the disk
+and the code signature with them), which is why the Mac artifact is the disk
 image. Which Mac one is wanted is `uname -m`: `arm64` for Apple Silicon, `x86_64`
 for an Intel MacBook.
 
@@ -70,9 +70,12 @@ than the installer.
 
 ### macOS
 
-The build is ad-hoc signed but not notarized, so a copy that came through a
-browser carries the quarantine flag and Gatekeeper refuses it. Clear the flag —
-this is the ad-hoc signature's whole cost, and it is done once per download:
+A build made by the workflow's Mac jobs is signed with a Developer ID and
+notarized, so a release opens like any other Mac app: drag it to `/Applications`
+and run it. `xattr` is needed only for a build that came without those secrets —
+a fork's, or one made before they were added — because that build is ad-hoc
+signed and a browser download carries the quarantine flag Gatekeeper refuses.
+Clear the flag; it is done once per download:
 
 ```bash
 open monda-commander-0.1.0-mac-arm64.dmg
@@ -84,6 +87,53 @@ open "/Applications/Monda Commander.app"
 (macOS 15 removed the right-click → *Open* bypass for quarantined apps; *System
 Settings → Privacy & Security → Open Anyway* is the pointer route to the same
 thing.)
+
+#### Signing and notarizing
+
+Getting a download past Gatekeeper takes two independent things — a Developer ID
+certificate to sign the bundle, and an Apple credential to have it notarized — so
+both halves are repository secrets, read by the `Package (macOS)` step of
+`.github/workflows/build.yml`:
+
+| secret | what it is |
+| --- | --- |
+| `MAC_CERTIFICATE` | a **Developer ID Application** certificate, base64 `.p12` |
+| `MAC_CERTIFICATE_PASSWORD` | the `.p12`'s own password |
+| `APPLE_ID` | the Apple developer account's address |
+| `APPLE_ID_PASS` | an app-specific password for it (appleid.apple.com → *Sign-In and Security*) |
+| `APPLE_TEAM_ID` | the team the certificate belongs to, 10 characters |
+
+A Developer ID certificate belongs to a team, not to an app, so the one already
+behind UHK Agent signs this too. Export it from Keychain Access (*My Certificates
+→ Developer ID Application → Export…*, as a `.p12` with a password) and put it in
+the form `CSC_LINK` takes:
+
+```bash
+base64 -i DeveloperIDApplication.p12 | pbcopy   # → MAC_CERTIFICATE
+security find-identity -v -p codesigning        # the name, and the team id in (…)
+```
+
+Then the build signs the bundle with the hardened runtime and
+`build/entitlements.mac.plist`, and electron-builder notarizes it with Apple's
+`notarytool` and staples the ticket to the `.app` before the disk image is made.
+Nothing else is needed: the secrets' presence *is* the switch, which is why
+`electron-builder.yml` carries no `notarize:` key — that option can only turn
+notarization off, while an absent credential already skips it. (electron-builder
+also takes an App Store Connect API key — `APPLE_API_KEY`, `APPLE_API_KEY_ID`,
+`APPLE_API_ISSUER` — which is the safer credential of the two, but the key is a
+file path, so the job would have to write the `.p8` out first.)
+
+What the signature buys is the first launch: without one, macOS 15 says *Apple
+could not verify "Monda Commander" is free of malware*, and the only ways past it
+are the `xattr` line above or *Privacy & Security → Open Anyway*. The `.dmg`
+itself is not notarized — the `.app` inside it is, and that is what Gatekeeper
+judges; the ticket is stapled, so a mounted copy opens offline too. To check a
+build by hand on a Mac:
+
+```bash
+codesign -dv --verbose=4 "/Applications/Monda Commander.app"   # who signed it
+spctl -a -vvv -t exec "/Applications/Monda Commander.app"      # notarized & accepted
+```
 
 ### Windows
 
