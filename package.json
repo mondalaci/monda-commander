@@ -47,7 +47,7 @@
     "@vitejs/plugin-vue": "^6.0.10",
     "@vue/tsconfig": "^0.9.1",
     "electron": "^44.8.0",
-    "electron-builder": "^26.15.3",
+    "electron-builder": "^26.18.1",
     "electron-vite": "^6.0.0",
     "tailwindcss": "^4.3.3",
     "typescript": "^5.9.3",
