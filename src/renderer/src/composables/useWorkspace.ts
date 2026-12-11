@@ -371,6 +371,11 @@ export function createWorkspace(id: string, label: string, target: Target): Work
      * read and treat "already idle" as a completed command; a command still
      * running shows up busy here and the idle watch finishes the job when it
      * exits.
+     *
+     * That same read is what decides whether a typed command takes the terminal
+     * (see `settleCommand`): the settle is exactly as long as "the eye has not
+     * settled yet", so it is the line between a `cd` and a program worth
+     * watching.
      */
     const COMMAND_SETTLE_MS = 150
 
@@ -387,6 +392,46 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     let pendingCommand: string | null = null
     let pendingCwd: string | null = null
     let pendingPane: PaneController | null = null
+
+    /**
+     * Whether the terminal is up because a command this workspace started is
+     * running, and whether anyone but us has touched it since: a Ctrl+O while a
+     * command runs means the user has the terminal, so giving the panes back at
+     * the end is only ours to do if nothing moved it in the meantime. The
+     * watcher is synchronous so that our own writes are still flagged when it
+     * fires.
+     */
+    let raisedForCommand = false
+    let terminalTaken = false
+    let writingTerminal = false
+
+    watch(
+      terminalExpanded,
+      () => {
+        if (!writingTerminal) terminalTaken = true
+      },
+      { flush: 'sync' }
+    )
+
+    /** Give a running command the screen; the panes are in its way. */
+    function raiseTerminalForCommand(): void {
+      if (terminalExpanded.value) return
+      writingTerminal = true
+      raisedForCommand = true
+      terminalExpanded.value = true
+      writingTerminal = false
+    }
+
+    /** Give the panes back, unless the user has taken the terminal meanwhile. */
+    function lowerTerminalAfterCommand(): void {
+      const ours = raisedForCommand && !terminalTaken
+      raisedForCommand = false
+      terminalTaken = false
+      if (!ours) return
+      writingTerminal = true
+      terminalExpanded.value = false
+      writingTerminal = false
+    }
 
     function refreshPanelsAtShellCwd(): Promise<void>[] {
       const target = shell.cwd.value
@@ -410,6 +455,9 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     function finishCommand(): void {
       if (!commandPending) return
       commandPending = false
+      // A command that was given the screen gives it back before the re-lists
+      // land, so the panes the user sees are the ones the command left behind.
+      lowerTerminalAfterCommand()
       const resolve = whenCommandFinished
       whenCommandFinished = null
       const command = pendingCommand
@@ -453,6 +501,9 @@ export function createWorkspace(id: string, label: string, target: Target): Work
 
     function noteCommandSubmitted(): void {
       commandPending = true
+      // A command is a new decision about the layout: a Ctrl+O before this line
+      // was typed was about what came before it, not about this command.
+      terminalTaken = false
       // Remember what was asked and from where, so a `cd` that leaves the shell
       // put can be answered for when the command is over. Both are read now
       // because the settle that ends the command may run after the shell's cwd
@@ -471,8 +522,17 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     async function settleCommand(): Promise<void> {
       if (!commandPending) return
       await shell.refreshState()
-      if (!commandPending || !shell.idle.value) return
-      finishCommand()
+      if (!commandPending) return
+      if (shell.idle.value) {
+        finishCommand()
+        return
+      }
+      // Still running, so it is a program rather than the `cd` the strip is
+      // answer enough for: it takes the screen, and `finishCommand` gives the
+      // panes back when it ends. This is the one read that decides both, which
+      // is why the terminal is raised a settle's width after the Enter rather
+      // than a timer of its own later.
+      if (!terminalTaken) raiseTerminalForCommand()
     }
 
     /**
@@ -523,25 +583,6 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     })
 
     /**
-     * Whether the terminal is up because a program this workspace started is
-     * running, and whether anyone but us has touched it since: a Ctrl+O while it
-     * runs means the user has the terminal, so the collapse at the end of a run
-     * is only ours to make if nothing moved it in the meantime. The watcher is
-     * synchronous so that our own two writes are still flagged when it fires.
-     */
-    let terminalForRun = false
-    let writingTerminal = false
-
-    watch(
-      terminalExpanded,
-      () => {
-        if (writingTerminal) return
-        terminalForRun = false
-      },
-      { flush: 'sync' }
-    )
-
-    /**
      * Run a file the user can run in the shell the panes already have, and
      * resolve when it is over. Its stdout and stderr are the terminal's, since
      * it is the shell's own foreground process rather than something spawned
@@ -563,25 +604,17 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       }
       if (!shell.started.value || !shell.sync.value || !shell.idle.value) return false
 
-      const restore = !terminalExpanded.value
-      if (restore) {
-        writingTerminal = true
-        terminalForRun = true
-        terminalExpanded.value = true
-        writingTerminal = false
-      }
+      // A program the user asked for from a row takes the screen at once rather
+      // than after the prompt's own delay: it is their whole intent, where a
+      // typed command is as likely to be a `cd`. `finishCommand` gives the panes
+      // back when it ends, unless Ctrl+O has taken the terminal since.
+      raiseTerminalForCommand()
 
       const finished = new Promise<void>((resolve) => {
         whenCommandFinished = resolve
       })
       shell.sendInput(`${shellQuote(entry.path)}\r`)
       await finished
-
-      if (restore && terminalForRun) {
-        writingTerminal = true
-        terminalExpanded.value = false
-        writingTerminal = false
-      }
       return true
     }
 

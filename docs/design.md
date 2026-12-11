@@ -1224,17 +1224,42 @@ hands the entry to its workspace, which types the quoted path into the shell's o
 line and submits it (`runInShell` in `useWorkspace.ts`), so it echoes and reaches
 the history like a real command line. The program's stdout and stderr *are* the
 terminal's: it is the shell's foreground process rather than something spawned
-behind its back, so there is nothing to pipe anywhere. The terminal is shown for as
-long as it runs — the run expands it, and collapses it again only if it was
-collapsed to begin with and no Ctrl+O touched it in between, since a program that
-holds the shell holds the terminal with it. When it is over is the same signal the
-panes already keep for a submitted command: `shell.idle`, the one that re-lists the
-panes at the shell's directory and releases the `await`. The panes' own view is
-left where it was for all of it: the terminal taking room and giving it back is the
-pane's box changing rather than the listing moving, which is a resize
-`onListResize` has no cursor to reveal for (see the footer's own note). A busy
+behind its back, so there is nothing to pipe anywhere. When it is over is the same
+signal the panes already keep for a submitted command: `shell.idle`, the one that
+re-lists the panes at the shell's directory and releases the `await`. A busy
 shell takes no second command, so Enter on an executable while one runs is refused
-with the pane's own notice rather than fed to whatever is running.
+with the pane's own notice rather than fed to whatever is running. The panes' own
+view is left where it was for all of it: the terminal taking room and giving it
+back is the pane's box changing rather than the listing moving, which is a resize
+`onListResize` has no cursor to reveal for (see the footer's own note).
+
+### A command that holds the shell holds the terminal
+
+Whichever door started it — Enter on a runnable row, or a line typed at the prompt
+— a program keeps the terminal up while it runs, and the panes come back when it
+ends. The rule is one place (`useWorkspace.ts`), because it is one question: the
+panes are in the way of what the shell is doing, and they are what the user wants
+back when it has stopped.
+
+The two doors differ only in when. A row's program is the user's whole intent, so
+the run raises the terminal at once (`raiseTerminalForCommand`). A typed line is as
+often a `cd` as a `find /`, and a command that is over before the eye settles must
+not take the panes away and return them in a blink — so the prompt's door rides the
+command settle (`COMMAND_SETTLE_MS`, 150ms): the one read that already asks "is
+this command over?" raises the terminal when the answer is no, and finishes the
+command when it is. One read, one timer, and the panes are out of the way about as
+soon as the shell is known to be busy. Both remember that the terminal is
+theirs to give back (`raisedForCommand`) and give the panes back at the same
+signal everything else hangs on: `finishCommand`, which is `shell.idle` arriving.
+
+Ctrl+O is the user's answer while it runs, and it wins: any change to the terminal
+that the app did not make itself (`terminalTaken`, told apart by the synchronous
+watcher around our own two writes) means the terminal is where the user put it, so
+the end of the command leaves it alone — a Ctrl+O that put the panes back stays
+put, and so does one that opened the terminal for a look. The flags are per
+command, and a submission is what starts one: a Ctrl+O made *between* commands was
+about what came before it, so the next long command is given the screen as usual,
+while a Ctrl+O made while the command runs keeps it where the user left it.
 
 ### Opening a file on a host is a copy here, opened here
 

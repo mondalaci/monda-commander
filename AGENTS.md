@@ -1277,8 +1277,17 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   `fs:write`: a write follows the link and would edit the target file.
 - **A runnable file is run on `Enter`, in the panes' own shell.** `shouldExecute`
   is the green rule less a `.desktop`; `runInShell` types the quoted path and
-  submits it, so it echoes and reaches history. The terminal is shown for as long
-  as it runs; the run ends on `shell.idle`. A busy shell refuses a second command.
+  submits it, so it echoes and reaches history. The run ends on `shell.idle`. A
+  busy shell refuses a second command.
+- **A command that holds the shell holds the terminal.** One rule
+  (`useWorkspace.ts`): a program still running gets the whole terminal, and the
+  panes come back when it ends. A row's run raises it at once; a line typed at the
+  prompt raises it from the command settle (`COMMAND_SETTLE_MS`, 150ms, the same
+  read that asks whether it is already over) and only if the shell is still busy,
+  so `cd` and `ls` never blink the layout. A Ctrl+O the app did not
+  make itself (`terminalTaken`) is the user's floor: the end of the command leaves
+  the terminal where they put it, and a submission is what starts the flags over —
+  a Ctrl+O *between* commands does not stand against the next one.
 - **`Space` on a folder adds up what it holds.** A listing knows a file's size
   but not a folder's, so the row's size column is blank until the gesture asks:
   `fs:dir-size` walks the tree in main and the pane keeps the answer by path
