@@ -93,11 +93,13 @@ mean removing the tree by hand needs `chmod -R u+rwx`; the generator's own wipe
 repairs the modes first.
 
 Both layers run in CI, in `.github/workflows/test.yml`: `unit` typechecks and
-tests on Linux, Windows and macOS on every push and pull request (no tree, so 24
-test cases run and 33 skip), and a `fixtures` job on ubuntu-22.04 installs
-ffmpeg, poppler, 7z and ImageMagick, regenerates the tree and runs both layers
-against it. That job also runs on a Monday cron, because a runner image can
-change what its tools write without anyone committing — which is the drift these
-checks exist to catch, and the reason the first two runs found bugs in the
-generator rather than in the app.
+tests on Linux, Windows and macOS on every push to `main` and every pull request
+(no tree, so 24 test cases run and 33 skip), and a `fixtures` job on ubuntu-22.04
+installs ffmpeg, poppler, 7z and ImageMagick, regenerates the tree and runs both
+layers against it. A commit that only touches `.md` files or `docs/` runs
+neither — it cannot move the app or its fixtures — while a commit that mixes
+prose with code still does. That job also runs on a Monday cron, because a
+runner image can change what its tools write without anyone committing — which
+is the drift these checks exist to catch, and the reason the first two runs found
+bugs in the generator rather than in the app.
 

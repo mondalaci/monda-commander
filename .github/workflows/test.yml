@@ -9,8 +9,20 @@ name: Test
 # ImageMagick changing what it writes, is nobody's commit.
 
 on:
+  # Topic branches are covered by their pull request, so a branch that has one
+  # does not pay for two runs. A push to a branch with no PR gets none.
   push:
+    branches: [main]
+    # A commit that only touches prose cannot move the app or its fixtures, and
+    # three `npm ci`s are a real price for it. A commit that mixes docs with
+    # code still runs: the filter skips only when *every* changed file matches.
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   pull_request:
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
   workflow_dispatch:
   schedule:
     # 04:17 UTC on Mondays: an off minute, because :00 is the scheduler's busiest
