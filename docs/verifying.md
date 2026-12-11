@@ -86,8 +86,18 @@ still runs the pure half — which is how it passes on a machine with no ffmpeg,
 7z or FreeCAD.
 
 A run is byte-identical in content — no randomness, mtimes derived from each
-path, encoders in bitexact mode, every archive and CAD document's clock frozen —
-so two generations differ only in `.git/index` and the fixtures that are
-unreadable on purpose. Those two mean removing the tree by hand needs
-`chmod -R u+rwx`; the generator's own wipe repairs the modes first.
+path, encoders in bitexact mode, each archive and CAD document's clock frozen,
+and the files an archive packs chmodded to one mode — so two generations differ
+only in `.git/index` and the fixtures that are unreadable on purpose. Those two
+mean removing the tree by hand needs `chmod -R u+rwx`; the generator's own wipe
+repairs the modes first.
+
+Both layers run in CI, in `.github/workflows/test.yml`: `unit` typechecks and
+tests on Linux, Windows and macOS on every push and pull request (no tree, so 24
+test cases run and 33 skip), and a `fixtures` job on ubuntu-22.04 installs
+ffmpeg, poppler, 7z and ImageMagick, regenerates the tree and runs both layers
+against it. That job also runs on a Monday cron, because a runner image can
+change what its tools write without anyone committing — which is the drift these
+checks exist to catch, and the reason the first two runs found bugs in the
+generator rather than in the app.
 
