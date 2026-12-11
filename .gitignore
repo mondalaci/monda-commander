@@ -10,3 +10,4 @@ resources/monda-relay-*
 *.tsbuildinfo
 monda-commander.com/
 test-dir/
+test-tree/

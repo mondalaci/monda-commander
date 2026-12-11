@@ -20,6 +20,7 @@ npm run dev:sandboxed # same, but keeps the renderer sandbox (needs setuid chrom
 npm run build        # typecheck, then build main/preload/renderer into out/
 npm start            # preview the production build
 npm run typecheck    # tsc (main/preload) + vue-tsc (renderer)
+npm run testdir      # generate ./test-tree, the fixture tree of every feature
 npm run dist:linux   # electron-builder AppImage + deb  (not yet verified end-to-end)
 npm run dist:mac     # the same on a Mac: a dmg — signed and notarized when the
                      # signing env is set (CSC_LINK + the three APPLE_* vars),

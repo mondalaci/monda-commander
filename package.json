@@ -16,6 +16,7 @@
     "typecheck": "npm run typecheck:node && npm run typecheck:web",
     "typecheck:node": "tsc --noEmit -p tsconfig.node.json",
     "typecheck:web": "vue-tsc --noEmit -p tsconfig.web.json",
+    "testdir": "node scripts/make-test-dir.mjs",
     "postinstall": "electron-builder install-app-deps",
     "portal:install": "npm run build && env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --install-portal",
     "portal:uninstall": "env -u ELECTRON_RUN_AS_NODE ./node_modules/.bin/electron . --uninstall-portal",

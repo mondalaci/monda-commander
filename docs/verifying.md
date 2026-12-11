@@ -47,3 +47,26 @@ conclusion at least once, so treat them as required steps.
   workspaces, remount the terminal view.** That is harmless (the shell survives
   and the buffer replays), but it does mean a running shell can look "reset"
   mid-test.
+
+## The fixture tree
+
+`npm run testdir` generates `./test-tree` (gitignored) from
+`scripts/make-test-dir.mjs`: one file or folder per thing the app can draw or
+do — every preview kind and codec branch, every archive format the reader and
+the writer take, awkward names and entries, three git states, a transfer set, a
+hide-mode folder. It is a *generated* tree, not a committed one, so it is always
+the current feature set; the script's section table is the checklist, and the
+tree's own `README.md` is the index.
+
+Everything is synthesizable on this box (ffmpeg for the codec matrix, 7z and tar
+for archives, FreeCAD for CAD documents, ImageMagick for stills — the PDFs are
+written by hand), and a section is skipped with a note when its tool is missing.
+`--big` adds the size-boundary fixtures (>64 MiB image, 512 MiB copy target, a
+90-second clip, a document past the reader's limit); `--only <id>` regenerates
+one section in place; `--list` prints the sections and what each covers.
+
+Two fixtures are meant to be unreadable (`odd-entries/perms/unreadable*`), so
+removing the tree by hand needs `chmod -R u+rwx`; the generator's own wipe
+handles it. A run is byte-identical in content — `.git/index` and the special
+entries are the only things a `diff -r` between two runs will complain about.
+
