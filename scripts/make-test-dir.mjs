@@ -174,6 +174,36 @@ function which(name) {
   return result.status === 0 ? result.stdout.trim() || null : null
 }
 
+/** Run one artifact's maker, and let a toolchain difference be a note. */
+function attempt(label, make) {
+  try {
+    make()
+  } catch (error) {
+    note(`${label}: ${String(error.message).split('\n')[0]}`)
+  }
+}
+
+let muxersOnce = null
+/** The muxers this ffmpeg was built with, asked once. */
+function ffmpegMuxers() {
+  if (muxersOnce === null) {
+    muxersOnce = tools.ffmpeg === null
+      ? ''
+      : run(tools.ffmpeg, ['-hide_banner', '-muxers'], { allow: [0, 1] }).stdout
+  }
+  return muxersOnce
+}
+
+/** Whether this ffmpeg carries a muxer by that name. */
+function canMux(name) {
+  return ffmpegMuxers()
+    .split('\n')
+    .some((line) => {
+      const fields = /^\s*[DE ]{2}\s+(\S+)\s/.exec(line)
+      return fields !== null && (fields[1] ?? '').split(',').includes(name)
+    })
+}
+
 let encodersOnce = null
 /** The encoders this ffmpeg was built with, asked once. */
 function ffmpegEncoders() {
@@ -416,21 +446,28 @@ function makeImages() {
 
   if (ffmpeg) {
     const ff = (args) => run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args])
-    if (ffmpegEncoders().includes('libaom-av1')) {
-      ff(['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10:duration=1', '-c:v', 'libaom-av1', '-still-picture', '1', abs('images/avif.avif')])
-    } else if (ffmpegEncoders().includes('libsvtav1')) {
-      ff(['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10:duration=1', '-c:v', 'libsvtav1', '-preset', '12', abs('images/avif.avif')])
+    if (!canMux('avif') || !ffmpegEncoders().includes('libaom-av1')) {
+      // AVIF arrived in ffmpeg 5.0; Ubuntu 22.04 ships 4.4.
+      note('images: this ffmpeg has no avif muxer — avif.avif is skipped')
     } else {
-      note('images: no AV1 encoder — avif.avif is skipped')
+      attempt('images: avif.avif', () =>
+        ff(['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10:duration=1', '-c:v', 'libaom-av1', '-crf', '40', abs('images/avif.avif')])
+      )
     }
-    ff(['-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=10:duration=1', '-plays', '0', '-f', 'apng', abs('images/apng.apng')])
+    attempt('images: apng.apng', () =>
+      ff(['-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=10:duration=1', '-plays', '0', '-f', 'apng', abs('images/apng.apng')])
+    )
     // The JPEG the Exif fixture is built from.
-    const plain = abs('images/.jpeg-plain.jpg')
-    ff(['-f', 'lavfi', '-i', 'testsrc2=size=480x320:rate=1:duration=1', '-frames:v', '1', '-q:v', '4', plain])
-    write('images/jpeg-exif-rotated.jpg', withOrientation(fs.readFileSync(plain), 6))
-    fs.rmSync(plain, { force: true })
+    attempt('images: jpeg-exif-rotated.jpg', () => {
+      const plain = abs('images/.jpeg-plain.jpg')
+      ff(['-f', 'lavfi', '-i', 'testsrc2=size=480x320:rate=1:duration=1', '-frames:v', '1', '-q:v', '4', plain])
+      write('images/jpeg-exif-rotated.jpg', withOrientation(fs.readFileSync(plain), 6))
+      fs.rmSync(plain, { force: true })
+    })
     // A grayscale JPEG for the PDF's scanned page.
-    ff(['-f', 'lavfi', '-i', 'testsrc2=size=800x600:rate=1:duration=1', '-frames:v', '1', '-pix_fmt', 'gray', '-q:v', '5', abs('images/.pdf-scan.jpg')])
+    attempt('images: the PDF scan page', () =>
+      ff(['-f', 'lavfi', '-i', 'testsrc2=size=800x600:rate=1:duration=1', '-frames:v', '1', '-pix_fmt', 'gray', '-q:v', '5', abs('images/.pdf-scan.jpg')])
+    )
   } else {
     // Without ffmpeg, ImageMagick can still carry the avif and the Exif tag.
     if (convert) {
