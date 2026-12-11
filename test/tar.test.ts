@@ -42,10 +42,9 @@ test('a tar is read entry by entry, with its modes and sizes', {
   assert.equal(byName.get('tree/binary.bin')?.size, 256)
   assert.equal(byName.get('tree/binary.bin')?.text.length, 256)
   assert.equal(byName.get('tree/empty-folder/')?.type, '5')
-  // The mode travels, whatever the umask of the machine that packed it was.
-  const mode = byName.get('tree/notes.md')?.mode ?? 0
-  assert.equal(mode & 0o400, 0o400)
-  assert.equal(mode & 0o111, 0)
+  // The mode travels exactly: the generator packs a tree it chmodded to 0644,
+  // so a reader that guessed, or a writer that flattened it, would show up.
+  assert.equal((byName.get('tree/notes.md')?.mode ?? 0) & 0o777, 0o644)
 })
 
 test('a long path arrives through the GNU L header intact', {

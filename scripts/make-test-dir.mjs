@@ -1090,8 +1090,35 @@ function staging(rel, files) {
     if (content === null) fs.mkdirSync(full, { recursive: true })
     else fs.writeFileSync(full, content)
   }
+  chmodFixed(abs(root))
   stampFixed(abs(root))
   return rel
+}
+
+/** One mode for a whole staging tree, so the archive bytes do not depend on the umask. */
+function chmodFixed(directory) {
+  const visit = (full) => {
+    let stats
+    try {
+      stats = fs.lstatSync(full)
+    } catch {
+      return
+    }
+    if (stats.isSymbolicLink()) return
+    try {
+      fs.chmodSync(full, stats.isDirectory() ? 0o755 : 0o644)
+    } catch {
+      // Never mind one mode.
+    }
+    if (stats.isDirectory()) {
+      try {
+        for (const entry of fs.readdirSync(full)) visit(path.join(full, entry))
+      } catch {
+        // Nothing to descend into.
+      }
+    }
+  }
+  visit(directory)
 }
 
 /** One timestamp for a whole staging tree, so the archive bytes do not drift. */
@@ -1144,7 +1171,7 @@ function makeArchives() {
       run(sevenZip, ['a', '-bd', '-bb0', ...args], { cwd })
     seven(['-tzip', abs('archives/tree.zip'), tree])
     seven(['-t7z', abs('archives/tree.7z'), tree])
-    seven(['-ttar', abs('archives/tree.tar'), tree])
+    if (tar === null) seven(['-ttar', abs('archives/tree.tar'), tree])
     // Single-file wrappers: 7z names the one member after the archive itself.
     seven(['-tgzip', abs('archives/single-file.txt.gz'), `${tree}/notes.md`])
     seven(['-tbzip2', abs('archives/single-file.txt.bz2'), `${tree}/notes.md`])
@@ -1166,10 +1193,13 @@ function makeArchives() {
       if (gnu) args.unshift(`--mtime=${FIXED_DATE}`, '--sort=name', '--format=gnu')
       run(tar, args)
     }
+    archive('archives/tree.tar', ['-cf'])
     archive('archives/tree.tar.gz', ['-czf'])
     archive('archives/tree.tar.bz2', ['-cjf'])
     archive('archives/tree.tar.xz', ['-cJf'])
-    for (const name of ['tree.tar.gz', 'tree.tar.bz2', 'tree.tar.xz']) freezeArchiveTime(`archives/${name}`)
+    for (const name of ['tree.tar', 'tree.tar.gz', 'tree.tar.bz2', 'tree.tar.xz']) {
+      freezeArchiveTime(`archives/${name}`)
+    }
 
     // Symlinks travel as symlinks, including a dangling one.
     const links = staging('links', {
