@@ -65,8 +65,29 @@ written by hand), and a section is skipped with a note when its tool is missing.
 90-second clip, a document past the reader's limit); `--only <id>` regenerates
 one section in place; `--list` prints the sections and what each covers.
 
-Two fixtures are meant to be unreadable (`odd-entries/perms/unreadable*`), so
-removing the tree by hand needs `chmod -R u+rwx`; the generator's own wipe
-handles it. A run is byte-identical in content — `.git/index` and the special
-entries are the only things a `diff -r` between two runs will complain about.
+Two things read the tree, and they answer different questions.
+
+**`npm run testdir -- --check`** — is the input what it claims? About a hundred
+assertions over the generated files, observed by tools that are *not* the app:
+`ffprobe` for the codec tags, `pdfinfo`/`pdftotext` for the page counts and the
+text layer, `7z` and `tar` for the archive and 3MF listings, `git` for the three
+repositories, and the bytes themselves for image headers, STL counts and GLB
+lengths. It must stay outside the app's code on purpose: an assertion that
+imported `DECODABLE_VIDEO_CODECS` would follow the app instead of pinning the
+file, and a fixture that stops exercising its branch would pass.
+
+**`npm test`** — does the app read it the way it should? `node:test` over the
+electron-free main-process modules (`gitStatus`, `imageSize`, `videoCodec`,
+`tar`, `archive`, the shared `selectMask`/`archive`/`doc`/`destination`), with
+the tree's own files as input. No build step: `test/tools/register.mjs` answers
+the `@shared/*` alias and extensionless imports, and Node 22 strips the types by
+itself. A test whose fixture is missing skips, so a checkout without a tree
+still runs the pure half — which is how it passes on a machine with no ffmpeg,
+7z or FreeCAD.
+
+A run is byte-identical in content — no randomness, mtimes derived from each
+path, encoders in bitexact mode, every archive and CAD document's clock frozen —
+so two generations differ only in `.git/index` and the fixtures that are
+unreadable on purpose. Those two mean removing the tree by hand needs
+`chmod -R u+rwx`; the generator's own wipe repairs the modes first.
 

@@ -15,6 +15,7 @@
  *   npm run testdir -- --out <dir>     somewhere else
  *   npm run testdir -- --only images   regenerate one section in place
  *   npm run testdir -- --big           add the size-boundary fixtures
+ *   npm run testdir -- --check         generate, then assert every fixture
  *   npm run testdir -- --list          show the sections and exit
  *
  * Everything is deterministic: no randomness the eye can see, and every mtime is
@@ -175,6 +176,9 @@ function which(name) {
 
 const tools = {
   ffmpeg: which('ffmpeg'),
+  ffprobe: which('ffprobe'),
+  pdfinfo: which('pdfinfo'),
+  pdftotext: which('pdftotext'),
   sevenZip: which('7z'),
   convert: which('convert') ?? which('magick'),
   gs: which('gs'),
@@ -450,7 +454,7 @@ function makeImages() {
   })
 
   if (BIG) {
-    writeBmp('images/bmp-66mb-refused.bmp', 4200, 5200, (x, y) => [(x * 7) % 256, (y * 11) % 256, ((x + y) * 13) % 256])
+    writeBmp('images/bmp-66mb-refused.bmp', 4400, 5600, (x, y) => [(x * 7) % 256, (y * 11) % 256, ((x + y) * 13) % 256])
   } else {
     note('images: bmp-66mb-refused.bmp is behind --big')
   }
@@ -1265,10 +1269,11 @@ function makeModels() {
   write('models/cube-ascii.stl', `solid cube\n${facets}\nendsolid cube\n`)
 
   // STL, binary
-  const binary = Buffer.alloc(84 + facets.length * 50)
+  const triangles = cubeTriangles()
+  const binary = Buffer.alloc(84 + triangles.length * 50)
   binary.write('monda-commander fixture, binary STL', 0, 'latin1')
-  binary.writeUInt32LE(cubeTriangles().length, 80)
-  cubeTriangles().forEach(([a, b, c], index) => {
+  binary.writeUInt32LE(triangles.length, 80)
+  triangles.forEach(([a, b, c], index) => {
     const face = CUBE_FACES.find((candidate) => candidate.corners.some((corner) => corner.join(',') === a.join(',')))
     const at = 84 + index * 50
     face.normal.forEach((value, axis) => binary.writeFloatLE(value, at + axis * 4))
@@ -2079,6 +2084,7 @@ const SECTIONS = [
       'The `fs:read-image` gates: >16 MiB downscaled, ≥64 MiB refused (`--big`)',
       'Undecodable content behind an image extension'
     ],
+    check: checkImages,
     make: makeImages
   },
   {
@@ -2091,6 +2097,7 @@ const SECTIONS = [
       'A container Chromium has nothing for (aiff), which the system must open',
       'A long clip for the transport bar and the ETA (`--big`)'
     ],
+    check: checkMedia,
     make: makeMedia
   },
   {
@@ -2103,6 +2110,7 @@ const SECTIONS = [
       'A blank page, and 200 pages for the windowed display',
       '`pdfinfo`/`pdftocairo` refusal on a broken file'
     ],
+    check: checkPdf,
     make: makePdf
   },
   {
@@ -2116,6 +2124,7 @@ const SECTIONS = [
       'Relative and remote images, relative and anchor links, a missing sibling',
       'A CRLF document, and one past the reader limit (`--big`)'
     ],
+    check: checkDocs,
     make: makeDocs
   },
   {
@@ -2129,6 +2138,7 @@ const SECTIONS = [
       'A deep tree for the extraction prefix, a nested zip, an empty zip',
       'A directory whose name ends in `.zip`, which must not be entered'
     ],
+    check: checkArchives,
     make: makeArchives
   },
   {
@@ -2139,6 +2149,7 @@ const SECTIONS = [
       'CAD documents main meshes through FreeCAD: step (one and two solids), iges, fcstd',
       'A name with a space, and a file that will not parse'
     ],
+    check: checkModels,
     make: makeModels
   },
   {
@@ -2151,6 +2162,7 @@ const SECTIONS = [
       'A binary and a file with an interior NUL, which must not open the viewer',
       'A runnable file (green, Enter runs it) and a `.desktop` (green, never run)'
     ],
+    check: checkCode,
     make: makeCode
   },
   {
@@ -2160,6 +2172,7 @@ const SECTIONS = [
       'One file per extension in `EXTENSION_ICONS`, one per name in `FILENAME_ICONS`',
       'Two names the table does not know, for the fallback tile'
     ],
+    check: checkIcons,
     make: makeIcons
   },
   {
@@ -2176,6 +2189,7 @@ const SECTIONS = [
       'Permission bits: exec, setuid, setgid, sticky, read-only, unreadable file and folder',
       'The date column at both ends of its range'
     ],
+    check: checkNames,
     make: makeNames
   },
   {
@@ -2186,6 +2200,7 @@ const SECTIONS = [
       'A wholly untracked directory, an ignored file and an ignored folder',
       'A clean work tree, a detached HEAD, and a merge conflict in progress'
     ],
+    check: checkGit,
     make: makeGit
   },
   {
@@ -2197,6 +2212,7 @@ const SECTIONS = [
       'A name collision in both shapes, for the conflict dialog',
       'A sparse 1 GiB file, and a 512 MiB file plus 3000 files (`--big`)'
     ],
+    check: checkTransfer,
     make: makeTransfer
   },
   {
@@ -2206,9 +2222,507 @@ const SECTIONS = [
       'A `.mchide` with a comment, a blank line, a folder and a name',
       'A newline in a name, which the format cannot spell and the menu refuses'
     ],
+    check: checkHide,
     make: makeHide
   }
 ]
+
+
+// ---------------------------------------------------------------------------
+// Checks — what each generated file claims, asserted without the app's own code
+// ---------------------------------------------------------------------------
+
+/**
+ * `--check` asks the tree whether it is still what the section table says it is.
+ *
+ * The observer here is deliberately *not* the app: the point is to catch a
+ * fixture that has stopped exercising its branch (an encoder that renames a
+ * codec tag, an ImageMagick that drops the EXIF tag, a 7z that names a wrapper's
+ * member differently). If this imported `DECODABLE_VIDEO_CODECS` or the archive
+ * reader, it would follow the app instead of pinning the file, and the day the
+ * app changed, the fixture would quietly agree with it.
+ */
+let checksPassed = 0
+let checksFailed = 0
+let failureLines = []
+
+function expect(claim, condition, detail) {
+  if (condition) {
+    checksPassed += 1
+    return
+  }
+  checksFailed += 1
+  failureLines.push(`    ✗ ${claim}${detail === undefined ? '' : ` — ${detail}`}`)
+}
+
+const bytesOf = (rel) => fs.readFileSync(abs(rel))
+const textOf = (rel) => fs.readFileSync(abs(rel), 'utf8')
+const sizeOf = (rel) => fs.statSync(abs(rel)).size
+
+/** PNG's IHDR, read here rather than through the app's reader. */
+function pngShape(base) {
+  if (base.subarray(0, 8).toString('latin1') !== '\u0089PNG\r\n\u001a\n') return null
+  return { width: base.readUInt32BE(16), height: base.readUInt32BE(20) }
+}
+
+/** A JPEG's stored shape and its EXIF orientation, read from the segment walk. */
+function jpegInfo(base) {
+  let at = 2
+  let width = null
+  let height = null
+  let orientation = null
+  while (at + 4 <= base.length && base[at] === 0xff) {
+    const marker = base[at + 1]
+    const length = base.readUInt16BE(at + 2)
+    if (marker === 0xe1) {
+      const payload = base.subarray(at + 4, at + 2 + length)
+      if (payload.subarray(0, 6).toString('latin1') === 'Exif\u0000\u0000') {
+        const tiff = payload.subarray(6)
+        const little = tiff.toString('latin1', 0, 2) === 'II'
+        const u16 = (offset) => (little ? tiff.readUInt16LE(offset) : tiff.readUInt16BE(offset))
+        const u32 = (offset) => (little ? tiff.readUInt32LE(offset) : tiff.readUInt32BE(offset))
+        const directory = u32(4)
+        const entries = u16(directory)
+        for (let index = 0; index < entries; index += 1) {
+          const entry = directory + 2 + index * 12
+          if (u16(entry) === 0x0112) orientation = u16(entry + 8)
+        }
+      }
+    }
+    if (marker >= 0xc0 && marker <= 0xc3) {
+      height = base.readUInt16BE(at + 5)
+      width = base.readUInt16BE(at + 7)
+      break
+    }
+    at += 2 + length
+  }
+  return { width, height, orientation }
+}
+
+function checkImages() {
+  const png = pngShape(bytesOf('images/png.png'))
+  expect('png.png is a 320×240 PNG', png?.width === 320 && png?.height === 240)
+
+  const exif = jpegInfo(bytesOf('images/jpeg-exif-rotated.jpg'))
+  expect('the rotated JPEG is stored 480×320', exif.width === 480 && exif.height === 320, `${exif.width}×${exif.height}`)
+  expect('and carries EXIF orientation 6, so the pane must swap it', exif.orientation === 6, String(exif.orientation))
+
+  expect(
+    'bmp-17mb is past the 16 MiB downscale gate',
+    sizeOf('images/bmp-17mb-downscaled.bmp') > 16 * 1024 * 1024
+  )
+  if (BIG) {
+    expect(
+      'bmp-66mb is past the 64 MiB refusal',
+      sizeOf('images/bmp-66mb-refused.bmp') >= 64 * 1024 * 1024
+    )
+  }
+
+  expect('broken.png is not an image at all', sizeOf('images/broken.png') < 200)
+
+  const avif = bytesOf('images/avif.avif')
+  expect(
+    'avif.avif is an ISO-BMFF file branded avif',
+    avif.toString('latin1', 4, 8) === 'ftyp' && avif.toString('latin1', 8, 32).includes('avif')
+  )
+  const ico = bytesOf('images/ico.ico')
+  expect('ico.ico has the ICO header', ico.readUInt32LE(0) === 0x00010000)
+  const webp = bytesOf('images/webp.webp')
+  expect(
+    'webp.webp is RIFF/WEBP',
+    webp.toString('latin1', 0, 4) === 'RIFF' && webp.toString('latin1', 8, 12) === 'WEBP'
+  )
+}
+
+function probeStream(rel, selector, field) {
+  const result = run(tools.ffprobe, [
+    '-v',
+    'error',
+    '-select_streams',
+    selector,
+    '-show_entries',
+    `stream=${field}`,
+    '-of',
+    'csv=p=0',
+    abs(rel)
+  ])
+  return (result.stdout.trim().split('\n')[0] ?? '').trim()
+}
+
+function checkMedia() {
+  if (tools.ffprobe === null) {
+    note('check: media needs ffprobe')
+    return
+  }
+
+  const videoTags = {
+    'media/h264-decodable.mp4': 'avc1',
+    'media/h264-decodable.mov': 'avc1',
+    'media/hevc-needs-transcode.mp4': 'hvc1',
+    'media/hevc-needs-transcode.mov': 'hvc1',
+    'media/av1-decodable.mp4': 'av01',
+    'media/mpeg4-needs-transcode.avi': 'FMP4'
+  }
+  for (const [rel, tag] of Object.entries(videoTags)) {
+    const found = probeStream(rel, 'v:0', 'codec_tag_string')
+    expect(`${rel} is tagged ${tag}`, found === tag, found)
+  }
+
+  const codecs = {
+    'media/vp9-decodable.webm': 'vp9',
+    'media/vp8-decodable.webm': 'vp8',
+    'media/tone.mp3': 'mp3',
+    'media/tone.m4a': 'aac',
+    'media/tone.wav': 'pcm_s16le',
+    'media/tone.flac': 'flac',
+    'media/tone.ogg': 'opus',
+    'media/tone.weba': 'opus',
+    'media/tone.aiff': 'pcm_s16be'
+  }
+  for (const [rel, codec] of Object.entries(codecs)) {
+    const selector = rel.startsWith('media/tone') ? 'a:0' : 'v:0'
+    const found = probeStream(rel, selector, 'codec_name')
+    expect(`${rel} decodes as ${codec}`, found === codec, found)
+  }
+}
+
+function pdfPages(rel) {
+  const report = run(tools.pdfinfo, [abs(rel)]).stdout
+  return Number(/^Pages:\s+(\d+)/m.exec(report)?.[1] ?? -1)
+}
+
+function pdfPageText(rel, page) {
+  return run(tools.pdftotext, ['-f', String(page), '-l', String(page), abs(rel), '-']).stdout
+}
+
+function checkPdf() {
+  if (tools.pdfinfo === null || tools.pdftotext === null) {
+    note('check: pdf needs pdfinfo and pdftotext')
+    return
+  }
+
+  expect('text-4-pages.pdf has four pages', pdfPages('pdf/text-4-pages.pdf') === 4)
+  expect(
+    'its first page carries a real text layer',
+    pdfPageText('pdf/text-4-pages.pdf', 1).includes('quick brown fox')
+  )
+  expect('rotated-page.pdf has two pages', pdfPages('pdf/rotated-page.pdf') === 2)
+  expect('mixed-page-sizes.pdf has three', pdfPages('pdf/mixed-page-sizes.pdf') === 3)
+  expect('long-200-pages.pdf has two hundred', pdfPages('pdf/long-200-pages.pdf') === 200)
+  expect('blank-page.pdf has one', pdfPages('pdf/blank-page.pdf') === 1)
+
+  const scanned = pdfPageText('pdf/image-only-no-text.pdf', 1).trim()
+  expect('the scanned page has no words to select', scanned === '', JSON.stringify(scanned))
+
+  const broken = spawnSync(tools.pdfinfo, [abs('pdf/broken.pdf')], { encoding: 'utf8' })
+  expect('broken.pdf is refused by poppler', broken.status !== 0)
+}
+
+function checkDocs() {
+  expect('front-matter.md opens with a YAML fence', textOf('docs/front-matter.md').startsWith('---\n'))
+  expect(
+    'kitchen-sink.md carries raw HTML for the sanitizer to strip',
+    textOf('docs/kitchen-sink.md').includes('<script>alert(')
+  )
+  expect(
+    'mermaid.md has its diagrams as fences',
+    textOf('docs/mermaid.md').split('\n').filter((line) => line === '~~~mermaid').length >= 5
+  )
+
+  const document = textOf('docs/links-and-images.md')
+  const targets = [...document.matchAll(/\]\(([^)\s]+)/g)].map((match) => match[1] ?? '')
+  const local = targets.filter(
+    (target) => target !== '' && !target.startsWith('#') && !/^[a-z][a-z0-9+.-]*:/i.test(target)
+  )
+  expect('the document links to something', local.length > 0)
+  for (const target of local) {
+    const exists = fs.existsSync(path.resolve(abs('docs'), target.split('#')[0] ?? ''))
+    // One picture is meant to be absent: the display must leave its alt text.
+    if (target.includes('missing')) {
+      expect(`${target} is absent, so its alt text shows`, !exists)
+    } else {
+      expect(`${target} resolves to a file beside the document`, exists)
+    }
+  }
+}
+
+function sevenPaths(rel) {
+  const listing = run(tools.sevenZip, ['l', '-slt', '-bd', abs(rel)]).stdout
+  return listing
+    .split('\n')
+    .filter((line) => line.startsWith('Path = '))
+    .map((line) => line.slice('Path = '.length))
+    .slice(1)
+}
+
+function tarNames(rel, verbose = false) {
+  const args = [verbose ? '-tvzf' : '-tzf', abs(rel)]
+  return run(tools.tar, args, { allow: [0, 1, 2] })
+    .stdout.split('\n')
+    .filter((line) => line.trim() !== '')
+}
+
+function checkArchives() {
+  if (tools.tar !== null) {
+    const names = tarNames('archives/tree.tar.gz')
+    expect('tree.tar.gz lists more than ten entries', names.length > 10, String(names.length))
+    expect(
+      'and the long path survived the gzip wrapper',
+      names.some((name) => name.length > 100 && name.endsWith('file.txt'))
+    )
+
+    const links = tarNames('archives/symlinks.tar.gz', true)
+    expect(
+      'symlinks.tar.gz keeps a symlink as a symlink',
+      links.some((line) => line.includes('link-to-file -> ../real.txt'))
+    )
+    expect(
+      'including the broken one',
+      links.some((line) => line.includes('link-broken -> ../nowhere-at-all'))
+    )
+
+    expect(
+      'hostile.tar.gz still holds the entry that climbs out',
+      tarNames('archives/hostile.tar.gz').includes('../escape-one-level.txt')
+    )
+  } else {
+    note('check: the tar family needs tar')
+  }
+
+  if (tools.sevenZip !== null) {
+    expect(
+      'a bz2 names no member of its own, which is why the reader infers one',
+      sevenPaths('archives/single-file.txt.bz2').length === 0
+    )
+    expect('an empty zip holds nothing', sevenPaths('archives/empty.zip').length === 0)
+    expect(
+      'deep.zip keeps its eight levels',
+      sevenPaths('archives/deep.zip').includes('a/b/c/d/e/f/g/h/file.txt')
+    )
+    expect(
+      'nested.zip holds another archive',
+      sevenPaths('archives/nested.zip').includes('tree.zip')
+    )
+    expect(
+      'cube.3mf is a package with a model part',
+      sevenPaths('models/cube.3mf').includes('3D/3dmodel.model')
+    )
+  } else {
+    note('check: the zip and 3mf fixtures need 7z')
+  }
+
+  expect(
+    'named-like-an-archive.zip is a directory, not an archive',
+    fs.statSync(abs('archives/named-like-an-archive.zip')).isDirectory()
+  )
+}
+
+function checkModels() {
+  const glb = bytesOf('models/cube.glb')
+  expect('cube.glb has the glTF magic', glb.toString('latin1', 0, 4) === 'glTF')
+  expect(
+    'and declares its own length',
+    glb.readUInt32LE(8) === glb.length,
+    `${glb.readUInt32LE(8)} of ${glb.length}`
+  )
+
+  expect('cube-ascii.stl is an ascii solid', textOf('models/cube-ascii.stl').startsWith('solid cube'))
+
+  const binary = bytesOf('models/cube-binary.stl')
+  expect(
+    'cube-binary.stl counts twelve triangles',
+    binary.readUInt32LE(80) === 12,
+    String(binary.readUInt32LE(80))
+  )
+  expect('and is the size that implies', binary.length === 84 + 12 * 50, String(binary.length))
+
+  const ply = textOf('models/cube.ply')
+  expect('cube.ply declares eight vertices', ply.includes('element vertex 8'))
+  expect('and twelve faces', ply.includes('element face 12'))
+
+  const obj = textOf('models/cube.obj').split('\n')
+  expect('cube.obj has eight vertices', obj.filter((line) => line.startsWith('v ')).length === 8)
+  expect('and six quad faces', obj.filter((line) => line.startsWith('f ')).length === 6)
+
+  expect('box.step is an ISO 10303 document', textOf('models/box.step').startsWith('ISO-10303-21;'))
+  expect(
+    'box.iges carries IGES sections',
+    textOf('models/box.iges')
+      .split('\n')
+      .some((line) => line.length > 72 && line[72] === 'S')
+  )
+}
+
+function checkCode() {
+  for (const [name] of Object.entries(SCRIPTS)) {
+    expect(`code/${name} opens with a shebang`, textOf(`code/${name}`).startsWith('#!'))
+  }
+
+  expect(
+    'binary.bin has a NUL, so the viewer must refuse it',
+    bytesOf('code/binary.bin').includes(0)
+  )
+  expect('runme.sh is executable', (fs.statSync(abs('code/runme.sh')).mode & 0o111) !== 0)
+  expect(
+    'program.desktop is executable but a .desktop, which is never run',
+    (fs.statSync(abs('code/program.desktop')).mode & 0o111) !== 0
+  )
+}
+
+function checkIcons() {
+  const source = fs.readFileSync(path.join(REPO, 'src/renderer/src/lib/fileIcon.ts'), 'utf8')
+  const extensions = tableKeys(source, 'const EXTENSION_ICONS')
+  const filenames = tableKeys(source, 'const FILENAME_ICONS')
+
+  const missing = extensions.filter(
+    (extension) => !fs.existsSync(abs(`icons/extension/sample.${extension}`))
+  )
+  expect('every extension in the icon table has a file', missing.length === 0, missing.join(' '))
+
+  const missingNames = filenames.filter((name) => !fs.existsSync(abs(`icons/filename/${name}`)))
+  expect('and every name in it', missingNames.length === 0, missingNames.join(' '))
+
+  expect(
+    'two names are there for the fallback tile',
+    fs.existsSync(abs('icons/extension/unknown-extension.qqq')) &&
+      fs.existsSync(abs('icons/filename/no-icon-here.txt'))
+  )
+}
+
+function checkNames() {
+  const names = fs.readdirSync(abs('odd-names'))
+  expect(
+    'a name fills the filesystem’s 255 bytes',
+    names.some((name) => Buffer.byteLength(name) === 255)
+  )
+  expect('a name holds a newline', fs.existsSync(abs('odd-names/newline\nhere.txt')))
+  expect(
+    'the three mask-syntax names are literal, not patterns',
+    ['[abc]-literal.txt', 'question?-literal.txt', 'star*-literal.txt'].every((name) =>
+      fs.existsSync(abs(`odd-names/select/${name}`))
+    )
+  )
+
+  expect('a unix socket is a socket', fs.lstatSync(abs('odd-entries/special/unix-socket')).isSocket())
+  expect('a fifo is a fifo', fs.lstatSync(abs('odd-entries/special/fifo')).isFIFO())
+  expect(
+    'unreadable.txt is unreadable',
+    (fs.statSync(abs('odd-entries/perms/unreadable.txt')).mode & 0o777) === 0
+  )
+  expect(
+    'the two hard links are one inode',
+    fs.statSync(abs('odd-entries/hardlinks/one.txt')).ino ===
+      fs.statSync(abs('odd-entries/hardlinks/two.txt')).ino
+  )
+  expect(
+    'a broken link points nowhere',
+    fs.readlinkSync(abs('odd-entries/links/link-broken')) === '../../nowhere'
+  )
+  expect(
+    'a circular pair points at itself',
+    fs.readlinkSync(abs('odd-entries/links/circular-a')) === 'circular-b'
+  )
+}
+
+function checkGit() {
+  if (tools.git === null) {
+    note('check: git states need git')
+    return
+  }
+
+  const status = (rel) =>
+    run(tools.git, ['-C', abs(rel), 'status', '--porcelain=v2', '-z', '--branch'], { env: GIT_ENV }).stdout
+
+  const dirty = status('git/worktree')
+  for (const code of ['1 .M ', '1 MM ', '1 .D ', '2 R. ', '1 D. ', '? new.txt', '? newdir/']) {
+    expect(`git/worktree carries ${JSON.stringify(code)}`, dirty.includes(code))
+  }
+  expect('the dirty tree is on main', dirty.includes('# branch.head main'))
+
+  expect(
+    'git/clean has no changes at all',
+    status('git/clean')
+      .split('\0')
+      .filter((record) => record !== '' && !record.startsWith('#'))
+      .length === 0
+  )
+  expect('git/detached is detached', status('git/detached').includes('# branch.head (detached)'))
+  expect('git/conflicted is unmerged', status('git/conflicted').includes('u UU '))
+}
+
+function countFiles(directory) {
+  let count = 0
+  const visit = (full) => {
+    for (const entry of fs.readdirSync(full, { withFileTypes: true })) {
+      if (entry.isDirectory()) visit(path.join(full, entry.name))
+      else count += 1
+    }
+  }
+  visit(abs(directory))
+  return count
+}
+
+function checkTransfer() {
+  expect(
+    'bulk holds twelve folders of thirty files, and the deep path',
+    countFiles('transfer/bulk') === 362,
+    String(countFiles('transfer/bulk'))
+  )
+  expect(
+    'every folder really holds thirty',
+    [...Array(12).keys()].every(
+      (index) => countFiles(`transfer/bulk/folder-${String(index + 1).padStart(2, '0')}`) === 30
+    )
+  )
+  expect(
+    'the collision pair really differ',
+    textOf('transfer/collide/name.txt') !== textOf('transfer/destination/name.txt')
+  )
+  const sparse = fs.statSync(abs('transfer/single/sparse-1g.bin'))
+  expect(
+    'the sparse file is 1 GiB apparent and far less on disk',
+    sparse.size >= 1024 ** 3 && sparse.blocks * 512 < sparse.size / 100
+  )
+}
+
+function checkHide() {
+  const names = textOf('hide/with-mchide/.mchide')
+    .split('\n')
+    .filter((line) => line !== '' && !line.startsWith('#'))
+  expect('.mchide lists three names', names.length === 3, String(names.length))
+  expect(
+    'one of them is a folder',
+    fs.statSync(abs(`hide/with-mchide/${names[1] ?? ''}`)).isDirectory()
+  )
+  expect(
+    'a name the format cannot spell is there to be refused',
+    fs.existsSync(abs('hide/unspellable/has a\nnewline.txt'))
+  )
+}
+
+/** Run each section's checks, and answer whether everything held. */
+function runChecks(selected) {
+  const started = checksFailed
+  for (const section of selected) {
+    if (typeof section.check !== 'function') continue
+    failureLines = []
+    const passedBefore = checksPassed
+    try {
+      section.check()
+    } catch (error) {
+      checksFailed += 1
+      failureLines.push(`    ✗ threw: ${String(error.message).split('\n')[0]}`)
+    }
+    const passed = checksPassed - passedBefore
+    if (failureLines.length === 0) {
+      console.log(`${section.id.padEnd(10)} ok (${passed} checks)`)
+    } else {
+      console.log(`${section.id.padEnd(10)} ${failureLines.length} failed`)
+      for (const line of failureLines) console.log(line)
+    }
+  }
+  return checksFailed === started
+}
 
 for (const section of SECTIONS) section.dirs ??= [section.id]
 
@@ -2303,6 +2817,7 @@ function writeReadme() {
       'npm run testdir -- --out ~/test-tree # somewhere else',
       'npm run testdir -- --only images     # one section, in place',
       'npm run testdir -- --big             # add the size-boundary fixtures',
+      'npm run testdir -- --check           # generate, then assert every claim',
       'npm run testdir -- --list            # the sections, and what each covers',
       '~~~',
       '',
@@ -2389,6 +2904,18 @@ async function main() {
   console.log(`  ${'total'.padEnd(10)} ${String(total.files).padStart(6)} files  ${human(total.bytes).padStart(9)}`)
   console.log(`  ${OUT}`)
   console.log(`  ${((Date.now() - started) / 1000).toFixed(1)}s`)
+
+  if (flag('check')) {
+    console.log('')
+    const ok = runChecks(selected)
+    console.log('')
+    if (!ok) {
+      console.log(`  ${checksPassed} checks, ${checksFailed} failed`)
+      process.exitCode = 1
+    } else {
+      console.log(`  ${checksPassed} checks, none failed`)
+    }
+  }
 
   if (notes.length > 0) {
     console.log('\nskipped:')

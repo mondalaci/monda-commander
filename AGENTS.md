@@ -21,6 +21,7 @@ npm run build        # typecheck, then build main/preload/renderer into out/
 npm start            # preview the production build
 npm run typecheck    # tsc (main/preload) + vue-tsc (renderer)
 npm run testdir      # generate ./test-tree, the fixture tree of every feature
+npm test             # node:test over the app's pure readers, on that tree
 npm run dist:linux   # electron-builder AppImage + deb  (not yet verified end-to-end)
 npm run dist:mac     # the same on a Mac: a dmg — signed and notarized when the
                      # signing env is set (CSC_LINK + the three APPLE_* vars),
@@ -28,7 +29,9 @@ npm run dist:mac     # the same on a Mac: a dmg — signed and notarized when th
 npm run dist:win     # the same on Windows: the installer plus its unpacked tree
 ```
 
-There is no linter or test runner configured yet.
+There is no linter configured yet. `npm test` is the test runner — `node:test`
+against the electron-free main-process readers, with the generated fixture tree
+as its input (see [`docs/verifying.md`](docs/verifying.md), "The fixture tree").
 
 **Do not visually or interactively test changes unless explicitly asked.** The
 user does the visual and interaction testing by default; launching, restarting or
