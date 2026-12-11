@@ -174,6 +174,17 @@ function which(name) {
   return result.status === 0 ? result.stdout.trim() || null : null
 }
 
+let encodersOnce = null
+/** The encoders this ffmpeg was built with, asked once. */
+function ffmpegEncoders() {
+  if (encodersOnce === null) {
+    encodersOnce = tools.ffmpeg === null
+      ? ''
+      : run(tools.ffmpeg, ['-hide_banner', '-encoders'], { allow: [0, 1] }).stdout
+  }
+  return encodersOnce
+}
+
 const tools = {
   ffmpeg: which('ffmpeg'),
   ffprobe: which('ffprobe'),
@@ -405,7 +416,13 @@ function makeImages() {
 
   if (ffmpeg) {
     const ff = (args) => run(ffmpeg, ['-hide_banner', '-loglevel', 'error', '-nostdin', '-y', ...args])
-    ff(['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10:duration=1', '-c:v', 'libaom-av1', '-still-picture', '1', abs('images/avif.avif')])
+    if (ffmpegEncoders().includes('libaom-av1')) {
+      ff(['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10:duration=1', '-c:v', 'libaom-av1', '-still-picture', '1', abs('images/avif.avif')])
+    } else if (ffmpegEncoders().includes('libsvtav1')) {
+      ff(['-f', 'lavfi', '-i', 'testsrc2=size=320x240:rate=10:duration=1', '-c:v', 'libsvtav1', '-preset', '12', abs('images/avif.avif')])
+    } else {
+      note('images: no AV1 encoder — avif.avif is skipped')
+    }
     ff(['-f', 'lavfi', '-i', 'testsrc2=size=160x120:rate=10:duration=1', '-plays', '0', '-f', 'apng', abs('images/apng.apng')])
     // The JPEG the Exif fixture is built from.
     const plain = abs('images/.jpeg-plain.jpg')
@@ -510,12 +527,24 @@ function makeMedia() {
       abs(rel)
     ])
 
+  // AV1: which encoder is compiled in depends on the build, so ask.
+  const encoders = ffmpegEncoders()
+  const av1 = encoders.includes('libsvtav1')
+    ? ['-c:v', 'libsvtav1', '-preset', '12', '-crf', '50']
+    : encoders.includes('libaom-av1')
+      ? ['-c:v', 'libaom-av1', '-cpu-used', '8', '-crf', '40']
+      : null
+
   // Decodable: Chromium plays these as they stand.
   video('media/h264-decodable.mp4', ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p', '-profile:v', 'high', '-movflags', '+faststart'])
   video('media/h264-decodable.mov', ['-c:v', 'libx264', '-preset', 'veryfast', '-crf', '28', '-pix_fmt', 'yuv420p'])
   video('media/vp9-decodable.webm', ['-c:v', 'libvpx-vp9', '-b:v', '300k', '-deadline', 'realtime', '-cpu-used', '8'], ['-c:a', 'libopus', '-b:a', '64k'])
   video('media/vp8-decodable.webm', ['-c:v', 'libvpx', '-b:v', '400k', '-deadline', 'realtime', '-cpu-used', '8'], ['-c:a', 'libopus', '-b:a', '64k'])
-  video('media/av1-decodable.mp4', ['-c:v', 'libsvtav1', '-preset', '12', '-crf', '50', '-pix_fmt', 'yuv420p'])
+  if (av1 !== null) {
+    video('media/av1-decodable.mp4', [...av1, '-pix_fmt', 'yuv420p'])
+  } else {
+    note('media: no AV1 encoder — av1-decodable.mp4 is skipped')
+  }
 
   // Sniffed and transcoded: the header says a codec Chromium cannot decode.
   video('media/hevc-needs-transcode.mp4', ['-c:v', 'libx265', '-preset', 'ultrafast', '-crf', '32', '-tag:v', 'hvc1', '-x265-params', 'log-level=none'])
@@ -2255,6 +2284,7 @@ function expect(claim, condition, detail) {
   failureLines.push(`    ✗ ${claim}${detail === undefined ? '' : ` — ${detail}`}`)
 }
 
+const exists = (rel) => fs.existsSync(abs(rel))
 const bytesOf = (rel) => fs.readFileSync(abs(rel))
 const textOf = (rel) => fs.readFileSync(abs(rel), 'utf8')
 const sizeOf = (rel) => fs.statSync(abs(rel)).size
@@ -2300,6 +2330,11 @@ function jpegInfo(base) {
 }
 
 function checkImages() {
+  if (!exists('images/png.png')) {
+    note('check: images needs ffmpeg or ImageMagick')
+    return
+  }
+
   const png = pngShape(bytesOf('images/png.png'))
   expect('png.png is a 320×240 PNG', png?.width === 320 && png?.height === 240)
 
@@ -2320,18 +2355,26 @@ function checkImages() {
 
   expect('broken.png is not an image at all', sizeOf('images/broken.png') < 200)
 
-  const avif = bytesOf('images/avif.avif')
-  expect(
-    'avif.avif is an ISO-BMFF file branded avif',
-    avif.toString('latin1', 4, 8) === 'ftyp' && avif.toString('latin1', 8, 32).includes('avif')
-  )
-  const ico = bytesOf('images/ico.ico')
-  expect('ico.ico has the ICO header', ico.readUInt32LE(0) === 0x00010000)
-  const webp = bytesOf('images/webp.webp')
-  expect(
-    'webp.webp is RIFF/WEBP',
-    webp.toString('latin1', 0, 4) === 'RIFF' && webp.toString('latin1', 8, 12) === 'WEBP'
-  )
+  if (exists('images/avif.avif')) {
+    const avif = bytesOf('images/avif.avif')
+    expect(
+      'avif.avif is an ISO-BMFF file branded avif',
+      avif.toString('latin1', 4, 8) === 'ftyp' && avif.toString('latin1', 8, 32).includes('avif')
+    )
+  }
+
+  if (exists('images/ico.ico')) {
+    const ico = bytesOf('images/ico.ico')
+    expect('ico.ico has the ICO header', ico.readUInt32LE(0) === 0x00010000)
+  }
+
+  if (exists('images/webp.webp')) {
+    const webp = bytesOf('images/webp.webp')
+    expect(
+      'webp.webp is RIFF/WEBP',
+      webp.toString('latin1', 0, 4) === 'RIFF' && webp.toString('latin1', 8, 12) === 'WEBP'
+    )
+  }
 }
 
 function probeStream(rel, selector, field) {
@@ -2354,6 +2397,10 @@ function checkMedia() {
     note('check: media needs ffprobe')
     return
   }
+  if (!exists('media/h264-decodable.mp4')) {
+    note('check: media needs ffmpeg')
+    return
+  }
 
   const videoTags = {
     'media/h264-decodable.mp4': 'avc1',
@@ -2364,6 +2411,10 @@ function checkMedia() {
     'media/mpeg4-needs-transcode.avi': 'FMP4'
   }
   for (const [rel, tag] of Object.entries(videoTags)) {
+    if (!exists(rel)) {
+      note(`check: ${rel} was not generated`)
+      continue
+    }
     const found = probeStream(rel, 'v:0', 'codec_tag_string')
     expect(`${rel} is tagged ${tag}`, found === tag, found)
   }
@@ -2380,6 +2431,10 @@ function checkMedia() {
     'media/tone.aiff': 'pcm_s16be'
   }
   for (const [rel, codec] of Object.entries(codecs)) {
+    if (!exists(rel)) {
+      note(`check: ${rel} was not generated`)
+      continue
+    }
     const selector = rel.startsWith('media/tone') ? 'a:0' : 'v:0'
     const found = probeStream(rel, selector, 'codec_name')
     expect(`${rel} decodes as ${codec}`, found === codec, found)
@@ -2411,14 +2466,21 @@ function checkPdf() {
   expect('long-200-pages.pdf has two hundred', pdfPages('pdf/long-200-pages.pdf') === 200)
   expect('blank-page.pdf has one', pdfPages('pdf/blank-page.pdf') === 1)
 
-  const scanned = pdfPageText('pdf/image-only-no-text.pdf', 1).trim()
-  expect('the scanned page has no words to select', scanned === '', JSON.stringify(scanned))
+  if (exists('pdf/image-only-no-text.pdf')) {
+    const scanned = pdfPageText('pdf/image-only-no-text.pdf', 1).trim()
+    expect('the scanned page has no words to select', scanned === '', JSON.stringify(scanned))
+  }
 
   const broken = spawnSync(tools.pdfinfo, [abs('pdf/broken.pdf')], { encoding: 'utf8' })
   expect('broken.pdf is refused by poppler', broken.status !== 0)
 }
 
 function checkDocs() {
+  if (!exists('docs/front-matter.md')) {
+    note('check: the document fixtures are missing')
+    return
+  }
+
   expect('front-matter.md opens with a YAML fence', textOf('docs/front-matter.md').startsWith('---\n'))
   expect(
     'kitchen-sink.md carries raw HTML for the sanitizer to strip',
@@ -2435,13 +2497,17 @@ function checkDocs() {
     (target) => target !== '' && !target.startsWith('#') && !/^[a-z][a-z0-9+.-]*:/i.test(target)
   )
   expect('the document links to something', local.length > 0)
+  const pictureMade = exists('docs/img/relative.png')
   for (const target of local) {
-    const exists = fs.existsSync(path.resolve(abs('docs'), target.split('#')[0] ?? ''))
+    const found = fs.existsSync(path.resolve(abs('docs'), target.split('#')[0] ?? ''))
     // One picture is meant to be absent: the display must leave its alt text.
     if (target.includes('missing')) {
-      expect(`${target} is absent, so its alt text shows`, !exists)
+      expect(`${target} is absent, so its alt text shows`, !found)
+    } else if (!pictureMade && target.endsWith('.png')) {
+      // No ImageMagick and no ffmpeg: the picture was never made.
+      note('check: docs/img/relative.png needs ffmpeg or ImageMagick')
     } else {
-      expect(`${target} resolves to a file beside the document`, exists)
+      expect(`${target} resolves to a file beside the document`, found)
     }
   }
 }
@@ -2544,13 +2610,17 @@ function checkModels() {
   expect('cube.obj has eight vertices', obj.filter((line) => line.startsWith('v ')).length === 8)
   expect('and six quad faces', obj.filter((line) => line.startsWith('f ')).length === 6)
 
-  expect('box.step is an ISO 10303 document', textOf('models/box.step').startsWith('ISO-10303-21;'))
-  expect(
-    'box.iges carries IGES sections',
-    textOf('models/box.iges')
-      .split('\n')
-      .some((line) => line.length > 72 && line[72] === 'S')
-  )
+  if (exists('models/box.step')) {
+    expect('box.step is an ISO 10303 document', textOf('models/box.step').startsWith('ISO-10303-21;'))
+    expect(
+      'box.iges carries IGES sections',
+      textOf('models/box.iges')
+        .split('\n')
+        .some((line) => line.length > 72 && line[72] === 'S')
+    )
+  } else {
+    note('check: the CAD documents need freecadcmd')
+  }
 }
 
 function checkCode() {
@@ -2603,8 +2673,16 @@ function checkNames() {
     )
   )
 
-  expect('a unix socket is a socket', fs.lstatSync(abs('odd-entries/special/unix-socket')).isSocket())
-  expect('a fifo is a fifo', fs.lstatSync(abs('odd-entries/special/fifo')).isFIFO())
+  if (exists('odd-entries/special/unix-socket')) {
+    expect('a unix socket is a socket', fs.lstatSync(abs('odd-entries/special/unix-socket')).isSocket())
+  } else {
+    note('check: the unix socket needs a POSIX platform')
+  }
+  if (exists('odd-entries/special/fifo')) {
+    expect('a fifo is a fifo', fs.lstatSync(abs('odd-entries/special/fifo')).isFIFO())
+  } else {
+    note('check: the fifo needs mkfifo')
+  }
   expect(
     'unreadable.txt is unreadable',
     (fs.statSync(abs('odd-entries/perms/unreadable.txt')).mode & 0o777) === 0

@@ -1,0 +1,95 @@
+name: Test
+
+# The build workflow packages on tags; this one asks the questions that answer
+# before a release: does a clean checkout typecheck, does the app's own reading
+# of the fixture tree still hold, and is the tree still what it claims.
+#
+# `schedule` is not a fallback for the others — it is the only trigger that can
+# notice the runner moving under us. An image update, a newer ffmpeg or
+# ImageMagick changing what it writes, is nobody's commit.
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    # 04:17 UTC on Mondays: an off minute, because :00 is the scheduler's busiest
+    # and a queued job can start an hour late.
+    - cron: '17 4 * * 1'
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    name: ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      # One platform failing is information about that platform; it must not
+      # cancel the others.
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-22.04
+          - os: windows-2022
+          - os: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      # The same typecheck the packaging build runs, and on the same three
+      # platforms: a clean checkout that does not compile is worth seeing
+      # everywhere.
+      - run: npm run typecheck
+
+      # No tree and no tools here: the pure tests run, the ones that need a
+      # fixture skip themselves.
+      - run: npm test
+
+  fixtures:
+    name: fixtures + tools
+    runs-on: ubuntu-22.04
+    # The failure report below needs to open an issue; everything else is read.
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      # What the generator needs that a bare image does not carry. FreeCAD is
+      # not in apt, so the CAD section is skipped and said so.
+      - name: Install the generators
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y ffmpeg poppler-utils p7zip-full imagemagick
+
+      - run: npm ci
+
+      # Generate, then assert every fixture is what its section claims — the
+      # observers here are ffprobe, poppler, 7z, tar, git and the bytes.
+      - run: npm run testdir -- --check
+
+      # And now the file-based half of the suite has its input.
+      - run: npm test
+
+      # A failed scheduled run emails nobody. The others are visible on the
+      # commit or the pull request; this one is only visible if it says so.
+      - name: Report a scheduled failure
+        if: failure() && github.event_name == 'schedule'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh issue create \
+            --title "The fixture tree broke on the runner" \
+            --body "A scheduled run of the fixtures job failed. Runner tools change without a commit, which is what this job is for: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}"
