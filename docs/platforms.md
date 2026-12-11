@@ -175,7 +175,9 @@ Windows — a letter that answers `statfs` is a drive. The occupancy chip's own
 meter is a single `statfs` everywhere.
 
 **What counts as a program** is the platform's: an exec bit plus a name the icon
-table does not recognize on Unix, and on Windows a name in PATHEXT
+table does not recognize as data on Unix (an interpreted script's name — `.mjs`,
+`.py` — is the exception, since the exec bit turns its source into a program), and
+on Windows a name in PATHEXT
 (`exe`, `com`, `bat`, `cmd`, `msi`) — there is no exec bit there. Windows does not
 run it from the command line either: `shouldExecute` is false and the system opens
 the file, which is what ShellExecute does with a program there anyway. The green

@@ -1,7 +1,7 @@
 import type { PaneEntry } from '@renderer/composables/useDirectory'
 import { isKnownName } from '@renderer/lib/fileIcon'
 import { isWindows } from '@renderer/lib/platform'
-import { isDesktopEntry, PROGRAM_EXTENSIONS } from '@shared/program'
+import { isDesktopEntry, isScriptName, PROGRAM_EXTENSIONS } from '@shared/program'
 
 /** The text after a name's last dot, or '' when it has no extension. */
 function extensionOf(name: string): string {
@@ -27,6 +27,12 @@ const WINDOWS_PROGRAMS = new Set(['exe', 'com', 'bat', 'cmd', 'msi'])
  * nothing (`libfoo.so.2`, which is why the test is on the extension the icon
  * table would use and not on a "does it end in .so" one).
  *
+ * A script is the case the table's answer has to be set aside for: `.mjs` and
+ * `.py` are known to it as source code, but a `+x` one with a shebang is a
+ * program the user asked to be able to run, and its exec bit is that request
+ * (`SCRIPT_EXTENSIONS` in `shared/program.ts`). The distinction is interpreted
+ * against compiled: a `+x` `.c` or `.html` stays a file of its own kind.
+ *
  * Directories are executable by definition, so they are excluded outright: a
  * green name on every folder, socket and device node would say nothing at all.
  *
@@ -37,6 +43,7 @@ export function isRunnable(entry: PaneEntry): boolean {
   if (entry.kind !== 'file') return false
   if (isWindows) return WINDOWS_PROGRAMS.has(extensionOf(entry.name))
   if ((entry.mode & 0o111) === 0) return false
+  if (isScriptName(entry.name)) return true
   if (PROGRAM_EXTENSIONS.has(extensionOf(entry.name))) return true
   return !isKnownName(entry.name)
 }

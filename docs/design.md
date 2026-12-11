@@ -1163,7 +1163,11 @@ data. So a screenshot that happens to be `+x`, a `.deb`, and every directory (al
 directories are executable) keep their ordinary color, while a compiled binary
 with no extension and a `libfoo.so.2` are named in green — the latter because the
 test is on the extension the icon table would use, and its last dotted part names
-nothing. The color is `text-runnable` (`main.css`, `--color-runnable`), and it
+nothing. A script is the one kind whose exec bit overrules the table: `.mjs` and
+`.py` are known there as source code, but an executable one with a shebang is a
+program, and `SCRIPT_EXTENSIONS` names the interpreted languages that answer that
+way — while a `+x` `.c`, `.html` or `.json` stays a file of its own kind. The
+color is `text-runnable` (`main.css`, `--color-runnable`), and it
 goes on the row's *name span* by way of `nameClass`, not on the row: the icon
 keeps the color its own type gives it, the size and date beside the name take the
 plain `text-fg` rather than a dim of it, and a marked row keeps the green too —

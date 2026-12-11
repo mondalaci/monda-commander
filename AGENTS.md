@@ -1256,8 +1256,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 ### Files
 
 - **A file the user can run is named in green** — `isRunnable` needs both an exec
-  bit and a name the icon table has not recognized as data. The color goes on the
-  name span (`nameClass`); `text-selected` overrides it on the cursor-over-mark row.
+  bit and a name the icon table has not recognized as data, except that an
+  interpreted script's name (`SCRIPT_EXTENSIONS`: `.mjs`, `.py`, …) is source the
+  exec bit turns into a program. The color goes on the name span (`nameClass`);
+  `text-selected` overrides it on the cursor-over-mark row.
 - **A broken symlink's target is red** — `kind` is `symlink` only when `stat`
   through the link failed; only the target span takes the color.
 - **A symlink is retargeted, never written through.** `Shift+F4` puts an input on
