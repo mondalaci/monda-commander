@@ -521,6 +521,13 @@ function onKey(event: KeyboardEvent): void {
     return
   }
 
+  // The dialog-wide chords are claimed before the name field's text handling,
+  // exactly as the app claims them before an input: a save dialog opens with the
+  // keyboard in the field, so these would otherwise be swallowed there until the
+  // user left it. `Alt+S` moves the keyboard into the search box itself.
+  if (onAltKey(event)) return
+  if (onTileZoomKey(event)) return
+
   // The name field is a text field: the arrows, Home, End, Backspace and typing
   // are its own, and the dialog keeps three keys. Enter answers, Escape cancels,
   // and Down leaves the field for the listing, as it does in a save dialog.
@@ -554,8 +561,6 @@ function onKey(event: KeyboardEvent): void {
     return
   }
 
-  if (onAltKey(event)) return
-  if (onTileZoomKey(event)) return
   if (event.ctrlKey || event.metaKey || event.altKey) return
   // The wall is a grid: up and down are a row, which is what `cellsPerRow` holds,
   // and left and right are a cell.
