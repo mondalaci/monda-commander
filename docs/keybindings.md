@@ -521,7 +521,8 @@ All of them are the pane's own gestures, and no shell is behind them here to wan
 them first.
 
 A dialog that saves a file asks for its name as well: the footer's field is focused
-at open, its text selected, and typing replaces the proposed name. There `Enter`
+at open, its filename part selected (the extension is kept), and typing replaces
+the stem. There `Enter`
 answers with what the field says, `Escape` cancels, `↓` leaves the field for the
 listing (the arrows then move the cursor again), and `Tab` reaches the footer's
 buttons. Entering a file row fills the field with its name rather than answering —
@@ -529,7 +530,7 @@ a save lands on the name, and saving over an existing file is a `Replace` questi
 the dialog asks before anything is written. `Ctrl+S` answers from anywhere in the
 dialog — the field, the listing, a focused button — and the accept button's hover
 text names the key, so a save never depends on where the keyboard happens to be.
-`Alt+N` puts the keyboard back in the field and selects the name, so `↓` out of it
+`Alt+N` puts the keyboard back in the field and selects the filename part, so `↓` out of it
 is not a one-way trip; the field's hover text names that key too. A save-files
 request names no file: its names are the application's, and only the folder is
 chosen.

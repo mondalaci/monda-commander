@@ -141,10 +141,18 @@ const acceptHint = computed(() =>
   isSave.value ? `Answers the save from wherever the keyboard is (${PICKER_SAVE_LABEL})` : undefined
 )
 
-/** Put the keyboard in the name field with its text selected, so typing replaces it. */
+/**
+ * Put the keyboard in the name field with its stem selected, so typing replaces
+ * the filename but keeps the extension — the classic save and rename gesture. A
+ * dotfile or extension-less name selects whole.
+ */
 function focusName(): void {
-  nameInput.value?.focus()
-  nameInput.value?.select()
+  const input = nameInput.value
+  if (!input) return
+  input.focus()
+  const dot = input.value.lastIndexOf('.')
+  if (dot > 0) input.setSelectionRange(0, dot)
+  else input.select()
 }
 /** Why the name is not a file: a path separator, or the folder's own name. */
 const nameError = computed(() => {
@@ -293,8 +301,8 @@ const overwriteConfirm = ref<HTMLButtonElement | null>(null)
 watch(overwrite, async (target) => {
   await nextTick()
   if (target === null) {
-    // Back to the field the question came from, its text still selected, so the
-    // next keystroke replaces the name that was taken.
+    // Back to the field the question came from, its filename still selected, so
+    // the next keystroke replaces the name that was taken.
     focusName()
     return
   }
@@ -497,9 +505,9 @@ function onKey(event: KeyboardEvent): void {
     return
   }
 
-  // The name field's own door: `Alt+N` puts the keyboard back in it, what is
-  // there selected, from the listing or a footer button as readily as from
-  // typing — so `Down` out of the field is not a one-way trip.
+  // The name field's own door: `Alt+N` puts the keyboard back in it, the
+  // filename part selected, from the listing or a footer button as readily as
+  // from typing — so `Down` out of the field is not a one-way trip.
   if (
     isSave.value &&
     event.altKey &&
@@ -615,8 +623,8 @@ onMounted(async () => {
   request.value = asked
   document.title = asked.title
   // A save dialog starts on the name it was asked to propose, in the field: the
-  // name is the gesture's first half, and its text is selected so typing replaces
-  // it, exactly as the transfer and compress dialogs do.
+  // name is the gesture's first half, and its filename part is selected so typing
+  // replaces the stem and keeps the extension, as the pane's rename does.
   saveName.value = asked.mode === 'save' ? asked.currentName : ''
   await nextTick()
   if (asked.mode === 'save') {

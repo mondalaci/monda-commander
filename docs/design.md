@@ -4520,7 +4520,8 @@ to be written, so the pane alone cannot make the answer — it can only say the
 folder. The dialog's footer grows the field the portal's `current_name` seeds, put
 in front of the pane's keys the way a save dialog's name entry is: typing is the
 field's, `Enter` answers with what it says, and `Down` leaves it for the listing —
-`Alt+N` is the way back, selecting the name so typing replaces it. The keys are not
+`Alt+N` is the way back, selecting the filename part so typing replaces the stem
+and keeps the extension. The keys are not
 drawn on the dialog as chips; the field and the accept button each name their own
 chord in a hover text (`shared/portal.ts`), so the footer reads as one gesture
 rather than as a row of key-caps.
