@@ -8,10 +8,11 @@ import { sshArgs } from './ssh'
 
 /**
  * A remote target is only useful if its relay is there and the same version as
- * the app's, so the connection bootstraps it: one ssh round trip reads `$HOME`
- * and checks the installed relay's `--version`, and a mismatch or a missing file
- * uploads the built binary to `~/.monda/monda-relay` before the real connection
- * opens.
+ * the app's, so the connection bootstraps it: one ssh round trip reads the
+ * host's home and XDG data directory and checks the installed relay's
+ * `--version`, and a mismatch or a missing file uploads the built binary to
+ * `$XDG_DATA_HOME/monda/monda-relay` (usually `~/.local/share/monda/monda-relay`)
+ * before the real connection opens.
  *
  * This is the *slow* path, and it is deliberately off the common one. A daemon
  * that is already running tells the connection its own version in its `hello`
@@ -90,23 +91,32 @@ function sshRun(target: Target, command: string, stdin?: Buffer): Promise<SshRes
 
 /**
  * Where the relay lives on the host. An absolute `relayPath` is used as it is;
- * anything else — including a bare `~/.monda/monda-relay` — is placed under the
- * home directory the host reported, because the app cannot assume the path a
- * remote shell would expand.
+ * anything else goes under the XDG data directory the host reported, in the
+ * app's own subdirectory.
  */
-function remotePathFor(target: Target, home: string): string {
+function remotePathFor(target: Target, dataHome: string): string {
   const given = target.relayPath?.trim()
   if (given && given.startsWith('/')) return given
-  return `${home}/.monda/monda-relay`
+  return `${dataHome}/monda/monda-relay`
 }
 
 /**
- * The marker that makes the answer readable: ssh's stdout on a login shell is
+ * The default remote install spelled as a shell expression, so the host's own
+ * `$XDG_DATA_HOME` (default `~/.local/share`) decides where it lives. This is
+ * the same path `remotePathFor` computes from the probe's answer.
+ */
+const REMOTE_RELAY = '"${XDG_DATA_HOME:-$HOME/.local/share}/monda/monda-relay"'
+const REMOTE_DATA_HOME = '"${XDG_DATA_HOME:-$HOME/.local/share}"'
+
+/**
+ * The markers that make the answer readable: ssh's stdout on a login shell is
  * the shell's, and a profile that prints something of its own would otherwise
- * read as the home directory. Everything before the marker is ignored, and a
- * missing marker is a failure to reach the host rather than an empty `$HOME`.
+ * read as the home or data directory. Everything before a marker is ignored, and
+ * a missing home marker is a failure to reach the host rather than an empty
+ * `$HOME`.
  */
 const HOME_MARKER = 'monda-home '
+const DATA_MARKER = 'monda-data '
 
 /**
  * The one bootstrap command: it answers both questions in a single round trip,
@@ -116,9 +126,8 @@ const HOME_MARKER = 'monda-home '
  */
 function probeCommand(target: Target): string {
   const given = target.relayPath?.trim()
-  const binary =
-    given && given.startsWith('/') ? quote(given) : '"$HOME/.monda/monda-relay"'
-  return `printf '${HOME_MARKER}%s\\n' "$HOME"; exec ${binary} --version`
+  const binary = given && given.startsWith('/') ? quote(given) : REMOTE_RELAY
+  return `printf '${HOME_MARKER}%s\\n' "$HOME"; printf '${DATA_MARKER}%s\\n' ${REMOTE_DATA_HOME}; exec ${binary} --version`
 }
 
 /** The protocol a locally run relay answers with, or null when it cannot say. */
@@ -169,14 +178,18 @@ export async function bundledRelayVersion(): Promise<number | null> {
   return bundledVersion
 }
 
-function homeFrom(stdout: string): string | null {
+function markedValue(stdout: string, marker: string): string | null {
   for (const line of stdout.split('\n')) {
-    if (line.startsWith(HOME_MARKER)) {
-      const home = line.slice(HOME_MARKER.length).trim()
-      return home === '' ? null : home
+    if (line.startsWith(marker)) {
+      const value = line.slice(marker.length).trim()
+      return value === '' ? null : value
     }
   }
   return null
+}
+
+function homeFrom(stdout: string): string | null {
+  return markedValue(stdout, HOME_MARKER)
 }
 
 /**
@@ -211,6 +224,7 @@ export async function ensureRemoteRelay(
   if (home === null) {
     throw new Error(`Could not reach ${target.user}@${target.host}: ${sshReason(probe.stderr)}`)
   }
+  const dataHome = markedValue(probe.stdout, DATA_MARKER) ?? `${home}/.local/share`
 
   if (probe.code === 0 && probe.stdout.includes(`version ${RELAY_VERSION}`)) return
 
@@ -221,7 +235,7 @@ export async function ensureRemoteRelay(
     phase: `Uploading the relay (${megabytes(payload.length)})…`,
     value: 0.7
   })
-  const remotePath = remotePathFor(target, home)
+  const remotePath = remotePathFor(target, dataHome)
   const dir = remotePath.slice(0, remotePath.lastIndexOf('/'))
   const quotedPath = quote(remotePath)
   const upload = `mkdir -p ${quote(dir)} && cat > ${quotedPath}.tmp && chmod +x ${quotedPath}.tmp && mv ${quotedPath}.tmp ${quotedPath}`

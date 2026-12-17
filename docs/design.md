@@ -3952,8 +3952,9 @@ pty streams and watch events, exercised over a local pipe with no network and no
 deployment, before ssh enters the picture. A protocol that is wrong is found
 there, cheaply. The relay is also installed on a remote automatically: on first
 connect the app reads the remote `$HOME`, checks the relay's `--version`, and
-uploads the built binary to `~/.monda/monda-relay` if it is missing or stale — so
-a version bump carries the relay to every host.
+uploads the built binary to `$XDG_DATA_HOME/monda/monda-relay` (usually
+`~/.local/share/monda/monda-relay`) if it is missing or stale — so a version bump
+carries the relay to every host.
 
 ### Connecting costs one handshake, and a listing one round trip
 
@@ -4130,10 +4131,11 @@ on an event and never polls a WAN link.
 
 But a remote relay is not *itself* that channel's guest. The relay runs as a
 **daemon** on the host and the channel only dials it: `monda-relay --server`
-listens on a unix socket under the user's home (`~/.monda/relay.sock`, 0600 —
-home rather than `$XDG_RUNTIME_DIR` because a later ssh login may have a different
-runtime directory and reattaching must not depend on that), holds every session,
-and is started by the first `--connect` that finds it missing. It is started
+listens on a unix socket in the user's XDG state directory
+(`$XDG_STATE_HOME/monda/relay.sock`, usually `~/.local/state/monda/relay.sock`,
+0600 — state rather than `$XDG_RUNTIME_DIR` because a later ssh login may have a
+different runtime directory and reattaching must not depend on that), holds every
+session, and is started by the first `--connect` that finds it missing. It is started
 detached (`setsid`, stdio to `/dev/null`), so a hangup on the ssh channel cannot
 reach it. What ssh launches is `monda-relay --connect`: a thin proxy that reaches
 the daemon and shovels bytes to and from it. A dropped ssh therefore kills the

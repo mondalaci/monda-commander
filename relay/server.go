@@ -2,8 +2,8 @@ package main
 
 // The persistent relay: a daemon that outlives any one connection.
 //
-// `--server` listens on a unix socket in the user's own home and holds every
-// session there. `--connect` is what ssh actually launches: it reaches that
+// `--server` listens on a unix socket in the user's XDG state directory and
+// holds every session there. `--connect` is what ssh actually launches: it reaches that
 // daemon (starting one if none is up, or replacing a stale-version one) and then
 // is nothing but a byte pipe between the ssh channel and the socket. So a
 // dropped ssh kills the pipe and nothing else — the shells keep running and a
@@ -24,19 +24,33 @@ import (
 	"time"
 )
 
-// Where the daemon listens and how it is found. Under the user's home rather
-// than $XDG_RUNTIME_DIR because a later ssh login may have a different runtime
+func homeDir() string {
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return os.TempDir()
+	}
+	return home
+}
+
+// The daemon's persistent state follows XDG: $XDG_STATE_HOME (default
+// ~/.local/state), under the app's own directory. It stays out of
+// $XDG_RUNTIME_DIR because a later ssh login may have a different runtime
 // directory than the one that started the daemon, and reattaching must not
-// depend on that. MONDA_RELAY_SOCK overrides it, which is what a test uses.
+// depend on that.
+func xdgStateHome() string {
+	if dir := os.Getenv("XDG_STATE_HOME"); dir != "" && filepath.IsAbs(dir) {
+		return dir
+	}
+	return filepath.Join(homeDir(), ".local", "state")
+}
+
+// Where the daemon listens and how it is found. MONDA_RELAY_SOCK overrides the
+// XDG location, which is what a test uses.
 func socketPath() string {
 	if path := os.Getenv("MONDA_RELAY_SOCK"); path != "" {
 		return path
 	}
-	home, err := os.UserHomeDir()
-	if err != nil || home == "" {
-		home = os.TempDir()
-	}
-	return filepath.Join(home, ".monda", "relay.sock")
+	return filepath.Join(xdgStateHome(), "monda", "relay.sock")
 }
 
 func pidPath() string     { return socketPath() + ".pid" }

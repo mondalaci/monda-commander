@@ -19,7 +19,7 @@ export interface Target {
   user: string
   host: string
   port?: number
-  /** Overrides the relay's path on a remote host; defaults to PATH lookup. */
+  /** Overrides the relay's path on a remote host; defaults to `$XDG_DATA_HOME/monda/monda-relay`. */
   relayPath?: string
 }
 

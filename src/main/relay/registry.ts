@@ -355,7 +355,7 @@ export class TargetRegistry {
     const remoteRelay =
       target.relayPath && target.relayPath.startsWith('/')
         ? target.relayPath
-        : '~/.monda/monda-relay'
+        : '"${XDG_DATA_HOME:-$HOME/.local/share}/monda/monda-relay"'
     // `--connect` reaches the persistent daemon on the host (starting it if it
     // is not up) rather than being the relay itself, which is what lets a
     // dropped channel be redialled without taking the sessions with it.
