@@ -61,7 +61,7 @@ import HoldRing from '@renderer/components/HoldRing.vue'
 import PlaybackOsd from '@renderer/components/PlaybackOsd.vue'
 import { hideMode, hideToggleTick, toggleHideMode } from '@renderer/composables/useHideMode'
 import { pdfView, setPdfFit, setPdfZoom } from '@renderer/composables/usePdfView'
-import { archiveDisplay } from '@shared/archive'
+import { archiveDisplay, isArchivePath } from '@shared/archive'
 import { readableLocation, relativeLocation } from '@shared/find'
 import { docFormatFor, type DocFormat } from '@shared/doc'
 import { HIDE_MODE_OFF_TOOLTIP, HIDE_MODE_TOOLTIP } from '@shared/hide'
@@ -2059,7 +2059,11 @@ const stageVideoUrl = computed(() => {
   return mediaUrlFor(stage.target.path, stage.target.encode ? stageFrom.value : 0, stage.api.target.id)
 })
 
-/** An image being displayed on behalf of another pane, as a `data:` URL. */
+/**
+ * An image being displayed on behalf of another pane: a stream URL into the
+ * original file (so the display gets its full resolution), or a `data:` URL for
+ * an entry inside an archive, which has no file to stream.
+ */
 const stageFrame = ref<string | null>(null)
 
 /** A model being displayed on behalf of another pane: the payload the viewer parses. */
@@ -2572,6 +2576,15 @@ async function loadStage(stage: StageRequest): Promise<void> {
   }
 
   if (stage.target.kind !== 'image') return
+
+  // The footer's read is downscaled to keep its payload small, which is far too
+  // little for a display: a non-archive file is streamed straight from disk (or
+  // the host) through `mc-media` as its original bytes. An archive entry has no
+  // file to stream and still travels as a data URL.
+  if (!isArchivePath(stage.target.path)) {
+    stageFrame.value = mediaUrlFor(stage.target.path, 0, stage.api.target.id)
+    return
+  }
 
   const result = await stage.api.fs.readImage(stage.target.path)
   if (token !== stageToken) return

@@ -2246,6 +2246,13 @@ one image, which is exactly why the small-file path skips it. Only a file that i
 both past 64 MiB and undecodable by the platform is refused, and its reserved space
 is given back.
 
+The display does not use that downscaled read: `fs:readImage` is sized for the
+160px strip, so a 20 MiB photo would reach an enlarged pane as a 512px thumbnail.
+A non-archive image is instead served through `mc-media` as its original file
+(on a relay target, chunk by chunk through the connection), and the `<img>` lets
+Chromium scale the original into the pane. Only an archive entry, which has no
+file to stream, still travels as a `data:` URL from `fs:readImage`.
+
 ### Video
 
 A video cannot be read whole the way an image can — one frame's worth is a hundred
@@ -3636,9 +3643,9 @@ settles.
 ### The renderer CSP
 
 It lives in `src/renderer/index.html`. Dev-only allowances (`ws://localhost:*`,
-`'unsafe-inline'` styles) are required for Vite HMR, and `img-src data:` /
-`media-src mc-media:` are what let a footer show a preview the renderer has no URL
-of its own for.
+`'unsafe-inline'` styles) are required for Vite HMR, and `img-src data: mc-media:` /
+`media-src mc-media:` let a footer show a preview and a display stream an image,
+clip or audio file the renderer has no URL of its own for.
 
 ### A hover text is the app's own chip, and a `title` is how one is written
 

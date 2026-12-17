@@ -3,6 +3,7 @@ import { Readable } from 'node:stream'
 import { spawn, type ChildProcess } from 'node:child_process'
 import { ipcMain, protocol } from 'electron'
 import { audioMimeFor } from '@shared/audio'
+import { imageMimeFor } from '@shared/image'
 import {
   codecNeedsTranscode,
   MEDIA_SCHEME,
@@ -203,8 +204,10 @@ const REMOTE_MEDIA_CHUNK = 1 * 1024 * 1024
 async function serveRemote(requested: MediaRequest, request: Request): Promise<Response> {
   const { targetId, path: target } = requested
   const audioMime = audioMimeFor(target)
-  const videoMime = audioMime === null ? videoMimeFor(target) : null
-  const mime = audioMime ?? videoMime
+  const imageMime = audioMime === null ? imageMimeFor(target) : null
+  const videoMime =
+    audioMime === null && imageMime === null ? videoMimeFor(target) : null
+  const mime = audioMime ?? imageMime ?? videoMime
   if (mime === null) return new Response('Not previewable', { status: 415 })
 
   let stat: Awaited<ReturnType<typeof targetRegistry.request>>
@@ -554,11 +557,12 @@ export function registerMediaProtocol(): void {
 
     const target = requested.path
     const audioMime = audioMimeFor(target)
+    const imageMime = audioMime === null ? imageMimeFor(target) : null
     const mime = videoMimeFor(target)
     // Whether the extension alone names a container Chromium has nothing for,
     // which needs no reading to know: nothing inside it could be playable.
     const byExtension = mime === null
-    if (audioMime === null && byExtension && !needsTranscode(target)) {
+    if (audioMime === null && imageMime === null && byExtension && !needsTranscode(target)) {
       return new Response('Not previewable', { status: 403 })
     }
 
@@ -568,6 +572,13 @@ export function registerMediaProtocol(): void {
       if (!stats.isFile()) return new Response('Not a file', { status: 403 })
     } catch {
       return new Response('Not found', { status: 404 })
+    }
+
+    // An image is a whole file the renderer can draw, and the display streams it
+    // as it stands rather than reading a downscaled preview: the footer's data
+    // URL is small enough for a 160px strip and far too small for a pane.
+    if (imageMime !== null) {
+      return serveFile(target, imageMime, stats.size, request.headers.get('range'), request.method)
     }
 
     // An audio file is a whole file the element's own audio stack decodes, so it

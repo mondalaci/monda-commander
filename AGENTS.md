@@ -86,9 +86,10 @@ relay/videoCodec.go      the same walk on a host, answering fs:videoCodec so a
 relay/stream.go          fs:readStream: a file pushed as one 32 KiB BLOB frame per
                          read syscall in one request, so a per-file copy has neither
                          a round trip per chunk nor a bar that steps by one
-src/main/media.ts        mc-media scheme: ranged audio/video stream + live ffmpeg transcode;
-                         a relay target's clip is proxied range by range over its
-                         connection, so it plays without being copied first
+src/main/media.ts        mc-media scheme: ranged audio/video/image stream + live ffmpeg
+                         transcode; a relay target's clip or original image is proxied
+                         range by range over its connection, so it plays/draws without
+                         being copied first
 src/main/pdf.ts          poppler-backed PDF pages: page count and every page's
                          shape (pdfinfo), page -> PNG rasterization (pdftocairo),
                          a page's word boxes for the selection layer (pdftotext
@@ -628,10 +629,12 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 - **A remote preview follows the asking pane, not the pane drawing it.** A display
   is rendered by the other pane, so `StageRequest.api` carries the asking pane's
   target and every read the stage makes goes through it — an image, a document's
-  relative pictures, a PDF's pages, a model's bytes, a clip's stream. Images/docs
-  use `fs:read`/`fs:readImage`; video/audio stream through `mc-media` with the
-  target in the URL (ranged over the relay); a PDF or a model is copied under the
-  session's temp tree by `src/main/remotePreview.ts` and the local reader is
+  relative pictures, a PDF's pages, a model's bytes, a clip's stream. Documents and
+  archive images use `fs:read`/`fs:readImage`; a file's original image, video and
+  audio stream through `mc-media` with the target in the URL (ranged over the
+  relay, so an enlarged image is never the 512px footer thumbnail); a PDF or a
+  model is copied under the session's temp tree by `src/main/remotePreview.ts`
+  and the local reader is
   pointed at it (an image's shape is read from a small prefix instead), with the
   same row hairline from `preview:progress` while it copies. A remote
   clip that needs an encode is the one
