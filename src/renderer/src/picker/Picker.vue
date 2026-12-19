@@ -3,6 +3,7 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } f
 import FilePanel from '@renderer/components/FilePanel.vue'
 import MountMenu from '@renderer/components/MountMenu.vue'
 import { useDirectory, type PaneController } from '@renderer/composables/useDirectory'
+import { filterAccepts, filterHidesAnything } from '@shared/portal'
 import { createTargetApi } from '@renderer/lib/targetApi'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import { isMountMenuKey, type MountMenuRequest } from '@renderer/lib/mountMenu'
@@ -10,10 +11,15 @@ import { loadPaneState } from '@renderer/lib/paneState'
 import { loadPreviewSupport } from '@renderer/lib/preview'
 import type { DirEntry } from '@shared/types'
 import {
+  PICKER_FILTER_KEY,
+  PICKER_FILTER_LABEL,
   PICKER_NAME_KEY,
   PICKER_NAME_LABEL,
   PICKER_SAVE_KEY,
   PICKER_SAVE_LABEL,
+  filterExtension,
+  filterMatchesQuery,
+  withExtension,
   type PickerRequest
 } from '@shared/portal'
 
@@ -113,6 +119,274 @@ function chooseMount(mount: string): void {
 
 const title = computed(() => request.value?.title ?? 'Open File')
 const acceptLabel = computed(() => request.value?.acceptLabel ?? 'Open')
+
+/**
+ * The portal request's file-type filters, as the footer's selector offers
+ * them: every filter the asking application named, plus "All files" so a file
+ * whose name matches none of them can still be picked. An index into the
+ * request's own `filters` is the answer's value, and -1 is the "All files"
+ * choice — the portal's spelling of no selected filter.
+ */
+interface FilterOption {
+  value: number
+  label: string
+}
+
+const filterOptions = computed<FilterOption[]>(() => {
+  const filters = request.value?.filters ?? []
+  if (filters.length === 0) return []
+  return [
+    ...filters.map((filter, index) => ({
+      value: index,
+      label: filter.name === '' ? 'Files' : filter.name
+    })),
+    { value: -1, label: 'All files' }
+  ]
+})
+
+const selectedFilter = ref(-1)
+
+const currentFilterLabel = computed(
+  () =>
+    filterOptions.value.find((option) => option.value === selectedFilter.value)?.label ??
+    'All files'
+)
+
+const filterHint = `The file type the dialog filters by and answers with (${PICKER_FILTER_LABEL})`
+
+/**
+ * The file-type list, as a popover of its own rather than a stock select: a
+ * stock list is one long column and its type-ahead only jumps between options.
+ * This one lays the formats in columns and narrows them incrementally as the
+ * search field is typed into, with the grid navigable from the keyboard. The
+ * trigger is the field in the dialog bar; the panel opens upward from it.
+ */
+const filterPanelOpen = ref(false)
+const filterQuery = ref('')
+const activeFilter = ref(0)
+const filterColumns = ref(3)
+const filterMaxHeight = ref(0)
+const filterButton = ref<HTMLButtonElement | null>(null)
+const filterPanel = ref<HTMLElement | null>(null)
+const filterSearchInput = ref<HTMLInputElement | null>(null)
+const filterList = ref<HTMLElement | null>(null)
+
+const filteredFilterOptions = computed(() =>
+  filterOptions.value.filter((option) => filterMatchesQuery(option.label, filterQuery.value))
+)
+
+watch(filterQuery, () => {
+  activeFilter.value = 0
+})
+
+watch(activeFilter, async (index) => {
+  if (!filterPanelOpen.value) return
+  await nextTick()
+  filterList.value
+    ?.querySelector<HTMLElement>(`[data-filter-index="${index}"]`)
+    ?.scrollIntoView({ block: 'nearest' })
+})
+
+/**
+ * Open the file-type panel with its search focused. The search starts empty —
+ * so the whole list is offered — and the keyboard starts on the current type.
+ * A printable key pressed on the trigger opens it with that character already
+ * typed, which keeps the pointer door and the keyboard's incremental search one
+ * gesture.
+ */
+async function openFilterPanel(initialQuery = ''): Promise<void> {
+  if (filterOptions.value.length === 0) return
+  filterColumns.value = window.innerWidth >= 860 ? 3 : 2
+  // The panel opens upward from the field, so its ceiling is the space the
+  // window actually has above the trigger — not an arbitrary row cap that
+  // would scroll a list the dialog could already show whole.
+  const anchorTop = filterButton.value?.getBoundingClientRect().top ?? window.innerHeight
+  filterMaxHeight.value = Math.max(160, Math.floor(anchorTop - 16))
+  filterQuery.value = initialQuery
+  const current = filteredFilterOptions.value.findIndex(
+    (option) => option.value === selectedFilter.value
+  )
+  activeFilter.value = current >= 0 ? current : 0
+  filterPanelOpen.value = true
+  await nextTick()
+  const input = filterSearchInput.value
+  if (input === null) return
+  input.focus()
+  if (initialQuery === '') input.select()
+}
+
+function closeFilterPanel(refocus = true): void {
+  if (!filterPanelOpen.value) return
+  filterPanelOpen.value = false
+  filterQuery.value = ''
+  if (refocus) void nextTick(() => filterButton.value?.focus())
+}
+
+function toggleFilterPanel(): void {
+  if (filterPanelOpen.value) closeFilterPanel()
+  else void openFilterPanel()
+}
+
+/**
+ * A click on the panel's background, its hint line or a scrollbar keeps the
+ * incremental search focused rather than dropping the keyboard to the dialog
+ * behind the still-open panel. A click on an option is its own gesture.
+ */
+function onFilterPanelClick(event: MouseEvent): void {
+  const target = event.target
+  if (target instanceof HTMLInputElement) return
+  if (target instanceof Element && target.closest('button') !== null) return
+  filterSearchInput.value?.focus()
+}
+
+function extensionForFilter(value: number): string | null {
+  const wanted = request.value
+  if (wanted === null || value < 0) return null
+  const filter = wanted.filters[value]
+  return filter === undefined ? null : filterExtension(filter)
+}
+
+/**
+ * A save's filename follows the format picked: the extension its filter's glob
+ * spells replaces the one the name already carries (or is appended when there
+ * is none), and a filter without a simple suffix leaves the name as typed.
+ */
+function applyFilterExtension(value: number): void {
+  if (!isSave.value) return
+  const extension = extensionForFilter(value)
+  if (extension === null) return
+  const next = withExtension(saveName.value, extension)
+  if (next === saveName.value) return
+  saveName.value = next
+  saveError.value = null
+}
+
+function chooseFilter(value: number): void {
+  applyFilterExtension(value)
+  selectedFilter.value = value
+  closeFilterPanel()
+}
+
+/**
+ * The open panel's own keys: arrows move through the grid by column or row,
+ * Tab steps one option and wraps, Enter takes the active one and Escape puts the
+ * panel away without leaving the dialog. Printable characters, Backspace and
+ * Delete fall through to the search field, so typing narrows the list as it
+ * goes. Alt+F comes back to the search when a pointer left it elsewhere.
+ */
+function onFilterPanelKey(event: KeyboardEvent): void {
+  if (
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    event.code === PICKER_FILTER_KEY
+  ) {
+    event.preventDefault()
+    filterSearchInput.value?.focus()
+    filterSearchInput.value?.select()
+    return
+  }
+
+  const options = filteredFilterOptions.value
+  const count = options.length
+  const columns = filterColumns.value
+  const move = (delta: number): void => {
+    if (count === 0) return
+    activeFilter.value = Math.min(Math.max(activeFilter.value + delta, 0), count - 1)
+  }
+
+  switch (event.key) {
+    case 'ArrowRight':
+      event.preventDefault()
+      move(1)
+      break
+    case 'ArrowLeft':
+      event.preventDefault()
+      move(-1)
+      break
+    case 'ArrowDown':
+      event.preventDefault()
+      move(columns)
+      break
+    case 'ArrowUp':
+      event.preventDefault()
+      move(-columns)
+      break
+    case 'Home':
+      event.preventDefault()
+      activeFilter.value = 0
+      break
+    case 'End':
+      event.preventDefault()
+      activeFilter.value = Math.max(0, count - 1)
+      break
+    case 'Enter': {
+      event.preventDefault()
+      const option = options[activeFilter.value]
+      if (option) chooseFilter(option.value)
+      break
+    }
+    case 'Escape':
+      event.preventDefault()
+      event.stopPropagation()
+      closeFilterPanel()
+      break
+    case 'Tab':
+      event.preventDefault()
+      if (count > 0) {
+        const delta = event.shiftKey ? -1 : 1
+        activeFilter.value = (activeFilter.value + delta + count) % count
+      }
+      break
+  }
+}
+
+function onFilterWindowResize(): void {
+  if (filterPanelOpen.value) closeFilterPanel(false)
+}
+
+function onFilterWindowBlur(): void {
+  if (filterPanelOpen.value) closeFilterPanel(false)
+}
+
+/**
+ * A press anywhere outside the panel and its trigger puts the panel away and is
+ * otherwise left to do what it would have done — a popover, as the app's menus
+ * are, not a layer that eats the click.
+ */
+function onFilterPointerDown(event: PointerEvent): void {
+  if (!filterPanelOpen.value) return
+  const target = event.target
+  if (!(target instanceof Node)) return
+  if (filterPanel.value?.contains(target)) return
+  if (target instanceof Element && target.closest('#picker-filter') !== null) return
+  closeFilterPanel(false)
+}
+
+/**
+ * Apply the selected portal filter to the pane's listing: a filter with globs
+ * narrows the files to those the globs accept, while folders and ".." remain
+ * walkable. A filter made only of MIME types (or "All files") hides nothing, as
+ * the portal's own rule says.
+ */
+function applyFilterSelection(): void {
+  const wanted = request.value
+  if (wanted === null) return
+  const filter = selectedFilter.value >= 0 ? wanted.filters[selectedFilter.value] : undefined
+  if (filter === undefined || !filterHidesAnything(filter)) {
+    pane.setRowFilter(null)
+    return
+  }
+  pane.setRowFilter((row) => row.kind === 'directory' || filterAccepts(filter, row.name))
+}
+
+// Changing the type changes which rows are on screen, so a mark made under the
+// old type must not linger unseen into an answer under the new one.
+watch(selectedFilter, () => {
+  applyFilterSelection()
+  pane.clearSelection()
+})
 
 /**
  * A save dialog asks for a name as well as a place: the answer is a path that
@@ -272,8 +546,11 @@ function pathsToReturn(): string[] {
 }
 
 function answer(paths: string[]): void {
+  const wanted = request.value
+  const filter =
+    wanted !== null && wanted.filters.length > 0 ? selectedFilter.value : -1
   // A plain object, not a reactive proxy: the bridge refuses to clone one.
-  void window.mc.portal.answer({ paths, choices: {}, filter: -1 })
+  void window.mc.portal.answer({ paths, choices: {}, filter })
 }
 
 /** A file already at a path, as the listing's own reader sees it. */
@@ -423,6 +700,12 @@ function onAltKey(event: KeyboardEvent): boolean {
     requestMountMenu()
     return true
   }
+  if (event.code === PICKER_FILTER_KEY) {
+    if (filterOptions.value.length === 0) return false
+    event.preventDefault()
+    void openFilterPanel()
+    return true
+  }
   return false
 }
 
@@ -461,6 +744,11 @@ function onKey(event: KeyboardEvent): void {
     }
     return
   }
+
+  // The open file-type panel is the whole of the keyboard while it is up: its
+  // own handler moves through the grid, takes a search keystroke and closes it,
+  // and nothing behind it — the pane, the dialog's other chords — may move.
+  if (filterPanelOpen.value) return
 
   // The filesystems dropdown holds the keyboard only when it was engaged — a
   // click or Alt+M. A hover peek opens under the pointer without taking the
@@ -552,6 +840,29 @@ function onKey(event: KeyboardEvent): void {
     return
   }
 
+  // The file-type trigger opens its panel on Down/Up, and a printable key typed
+  // on it opens the panel with that first character already in the search —
+  // incrementally searchable straight from the field. Enter/Space are the
+  // button's own click and fall through to it.
+  if (filterButton.value !== null && document.activeElement === filterButton.value) {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      void openFilterPanel()
+      return
+    }
+    if (
+      event.key.length === 1 &&
+      event.key !== ' ' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      event.preventDefault()
+      void openFilterPanel(event.key)
+      return
+    }
+  }
+
   // A focused button's Enter and Space are its own — Tab reaches the footer's
   // buttons — rather than activating the row behind it.
   if (
@@ -618,6 +929,9 @@ function onKey(event: KeyboardEvent): void {
 
 onMounted(async () => {
   window.addEventListener('keydown', onKey, true)
+  document.addEventListener('pointerdown', onFilterPointerDown)
+  window.addEventListener('resize', onFilterWindowResize)
+  window.addEventListener('blur', onFilterWindowBlur)
   const asked = await window.mc.portal.current()
   if (asked === null) {
     // A window not opened for a request has nothing to answer; closing it is
@@ -627,10 +941,20 @@ onMounted(async () => {
   }
   request.value = asked
   document.title = asked.title
-  // A save dialog starts on the name it was asked to propose, in the field: the
-  // name is the gesture's first half, and its filename part is selected so typing
-  // replaces the stem and keeps the extension, as the pane's rename does.
-  saveName.value = asked.mode === 'save' ? asked.currentName : ''
+  // The portal names the filter to start on; when it names none, the first one
+  // is the default, as it is in the platform dialogs. With no filters there is
+  // no selector and no filter to answer with.
+  selectedFilter.value =
+    asked.filters.length > 0 ? (asked.currentFilter >= 0 ? asked.currentFilter : 0) : -1
+  applyFilterSelection()
+  // A save dialog starts on the name it was asked to propose, its extension
+  // matching the selected format when that format's filter names one.
+  const proposed = asked.mode === 'save' ? asked.currentName : ''
+  const initialExtension = extensionForFilter(selectedFilter.value)
+  saveName.value =
+    asked.mode === 'save' && initialExtension !== null
+      ? withExtension(proposed, initialExtension)
+      : proposed
   await nextTick()
   if (asked.mode === 'save') {
     focusName()
@@ -650,13 +974,16 @@ onMounted(async () => {
   // an existing file — the one a Replace question is about — is in view (and in
   // the preview) before the name is confirmed.
   if (asked.mode === 'save' && asked.currentName !== '') {
-    const index = pane.state.allRows.findIndex((row) => row.name === asked.currentName)
+    const index = pane.state.entries.findIndex((row) => row.name === asked.currentName)
     if (index >= 0) pane.moveTo(index)
   }
 })
 
 onBeforeUnmount(() => {
   window.removeEventListener('keydown', onKey, true)
+  document.removeEventListener('pointerdown', onFilterPointerDown)
+  window.removeEventListener('resize', onFilterWindowResize)
+  window.removeEventListener('blur', onFilterWindowBlur)
 })
 </script>
 
@@ -732,6 +1059,136 @@ onBeforeUnmount(() => {
         {{ shownNameError }}
       </span>
     </div>
+
+    <!-- The asking application's file-type filters. Choosing one narrows the
+         listing to its globs (folders stay walkable) and rides back on the
+         answer as the portal's current_filter, which is how a save dialog
+         knows which format to write. "All files" is always offered so a file
+         matching no filter can still be picked. The field opens a multi-column
+         panel of formats with its own incremental search, above the bar so it
+         has the pane's room to lay them out. -->
+    <div
+      v-if="filterOptions.length > 0"
+      class="relative flex h-10 shrink-0 items-center gap-2 border-t border-border bg-surface px-3"
+    >
+      <label
+        for="picker-filter"
+        class="shrink-0 text-ui-sm text-fg-dim"
+        :title="filterHint"
+      >
+        File type
+      </label>
+      <div class="relative min-w-0 flex-1">
+        <button
+          id="picker-filter"
+          ref="filterButton"
+          type="button"
+          class="flex w-full min-w-0 items-center justify-between gap-2 rounded border border-border bg-bg-alt px-2 py-1 text-left text-ui text-fg outline-none hover:bg-hover focus:border-accent-strong"
+          :title="filterHint"
+          aria-haspopup="listbox"
+          :aria-expanded="filterPanelOpen"
+          @click="toggleFilterPanel"
+        >
+          <span class="min-w-0 truncate">{{ currentFilterLabel }}</span>
+          <svg
+            viewBox="0 0 24 24"
+            class="h-3 w-3 shrink-0 text-fg-dim transition-transform"
+            :class="filterPanelOpen ? 'rotate-180' : ''"
+            fill="none"
+            stroke="currentColor"
+            stroke-width="2"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+            aria-hidden="true"
+          >
+            <path d="m6 9 6 6 6-6" />
+          </svg>
+        </button>
+
+        <div
+          v-if="filterPanelOpen"
+          ref="filterPanel"
+          class="absolute bottom-full left-0 right-0 z-40 mb-2 flex flex-col overflow-hidden rounded-md border border-border bg-surface shadow-xl"
+          :style="{ maxHeight: `${filterMaxHeight}px` }"
+          @keydown="onFilterPanelKey"
+          @click="onFilterPanelClick"
+          @pointerdown.stop
+          @contextmenu.prevent
+        >
+          <div class="shrink-0 border-b border-border p-2">
+            <input
+              ref="filterSearchInput"
+              v-model="filterQuery"
+              type="text"
+              class="w-full rounded border border-border bg-bg-alt px-2 py-1 text-ui text-fg outline-none focus:border-accent-strong"
+              placeholder="Search file types"
+              spellcheck="false"
+              autocomplete="off"
+              aria-label="Search file types"
+            />
+          </div>
+          <div ref="filterList" role="listbox" class="min-h-0 flex-1 overflow-y-auto p-1">
+            <p
+              v-if="filteredFilterOptions.length === 0"
+              class="px-2 py-1.5 text-ui-sm text-fg-dim"
+            >
+              No matching file types
+            </p>
+            <div
+              v-else
+              class="grid gap-0.5"
+              :style="{ gridTemplateColumns: `repeat(${filterColumns}, minmax(0, 1fr))` }"
+            >
+              <button
+                v-for="(option, index) in filteredFilterOptions"
+                :key="option.value"
+                type="button"
+                role="option"
+                :aria-selected="option.value === selectedFilter"
+                :data-filter-index="index"
+                class="flex h-7 min-w-0 items-center justify-between gap-1 rounded px-2 text-left text-ui-sm"
+                :class="
+                  index === activeFilter
+                    ? 'bg-accent/25 text-fg-bright'
+                    : option.value === selectedFilter
+                      ? 'text-fg-bright hover:bg-hover'
+                      : 'text-fg hover:bg-hover'
+                "
+                @mouseenter="activeFilter = index"
+                @click="chooseFilter(option.value)"
+              >
+                <span class="min-w-0 truncate">{{ option.label }}</span>
+                <svg
+                  v-if="option.value === selectedFilter"
+                  viewBox="0 0 24 24"
+                  class="h-3 w-3 shrink-0"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2.5"
+                  stroke-linecap="round"
+                  stroke-linejoin="round"
+                  aria-hidden="true"
+                >
+                  <path d="m5 12.5 4.5 4.5L19 7" />
+                </svg>
+              </button>
+            </div>
+          </div>
+          <div
+            class="flex shrink-0 items-center justify-between gap-2 border-t border-border px-2.5 py-1 text-2xs text-fg-dim"
+          >
+            <span>Type to search · Arrows move · Enter choose</span>
+            <kbd
+              class="rounded border border-border bg-bg-alt px-1 py-0.5 font-mono text-2xs leading-none"
+            >
+              Esc
+            </kbd>
+          </div>
+        </div>
+      </div>
+    </div>
+
+
 
     <footer
       class="flex h-12 shrink-0 items-center gap-2 border-t border-border bg-surface px-3"

@@ -9,7 +9,7 @@ import type {
   PortalFilter,
   PortalFilterEntry
 } from '@shared/portal'
-import { compileMask } from '@shared/selectMask'
+export { filterAccepts, filterHidesAnything } from '@shared/portal'
 
 /**
  * The portal's vocabulary in and out — the D-Bus-free half of the backend.
@@ -110,23 +110,6 @@ export function selectionFor(request: PickerRequest, answer: PickerAnswer): Port
     choices,
     filter: chosen ?? null
   }
-}
-
-/**
- * Whether a filter hides a name. A filter made only of MIME types hides nothing:
- * mapping a name to a MIME type is a database's job (`xdg-mime`), and the portal
- * spec allows the user to pick a file no filter matches — so the globs decide,
- * and a filter with none of them is the "everything" case.
- */
-export function filterAccepts(filter: PortalFilter, name: string): boolean {
-  const globs = filter.entries.filter((entry) => entry.kind === 0)
-  if (globs.length === 0) return true
-  return globs.some((entry) => compileMask(entry.pattern, true)(name))
-}
-
-/** Whether a filter is worth applying at all — see `filterAccepts`. */
-export function filterHidesAnything(filter: PortalFilter): boolean {
-  return filter.entries.some((entry) => entry.kind === 0)
 }
 
 function parseFilters(value: unknown): PortalFilter[] {

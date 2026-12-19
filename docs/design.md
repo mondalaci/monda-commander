@@ -4538,10 +4538,13 @@ rather than as a row of key-caps.
 answering, so overwriting a file is named and seen first. `Ctrl+S` is the answer
 from wherever the keyboard is — the field, the listing, a focused button — and the
 accept button's hover text names it (`shared/portal.ts`), because `Enter` from the
-listing has the row's meaning and must keep it. The name is written
-exactly as typed, with no extension conjured from the filters — the portal does not
-ask a backend to make one, and the file's own application is where a suffix
-belongs. A file the name already lands on is a question the dialog asks itself
+listing has the row's meaning and must keep it. A save's filename follows the
+chosen file-type filter: the extension its simple glob spells (`*.step` ->
+`.step`) replaces the name's trailing extension, or is appended when the name has
+none; a MIME-only filter, "All files" or a wildcard without a fixed suffix leaves
+the name as typed, and the initial filter's extension is applied to the
+`current_name` the application proposed as well. The name is otherwise written
+exactly as typed. A file the name already lands on is a question the dialog asks itself
 (`Replace`), because the portal hands the path over and writes nothing: the app
 that asked would otherwise replace it silently. `SaveFiles` is the other shape —
 the names are the application's and only the folder is chosen — so it gets no field
@@ -4579,5 +4582,22 @@ nothing.** A filter is a list of glob/MIME entries; the globs are compiled with
 the same `compileMask` a mark dialog uses (`*.tar.gz` is a dot, not a regex
 "any"). MIME entries are not mapped to names — that is a database's job and the
 spec lets the user pick a file no filter matches — so a filter made only of MIME
-types hides nothing. "All files" is always offered, which is the same rule from
-the other side.
+types hides nothing. The picker offers every filter the asking application sent
+in a `File type` field above the footer, with "All files" always offered at its
+end — the same rule from the other side. `Alt+F` opens the field from anywhere in
+the dialog, and a click or a printable key on the focused field opens it too (the
+key starts the incremental search). The field opens a popover laid out in
+columns (three on the usual dialog width, two on a narrow one) with a search
+field at its top; typing narrows the options incrementally through
+`filterMatchesQuery` (whitespace-separated terms, case-insensitive), arrows move
+through the grid, `Tab` steps one option, `Home`/`End` go to the ends, `Enter`
+takes the active one and `Escape` closes the panel rather than the dialog. A
+press outside the panel puts it away and lands where it was aimed. Choosing one
+narrows the pane's listing to the names its globs accept through `setRowFilter`,
+leaving folders and `..` walkable so a type filter never locks the user out of
+the tree; changing the type drops marks, since a mark hidden by the new type must
+not ride into the answer. The choice starts on the portal's `current_filter`, or
+the first filter when it names none, and it rides back on the answer as the
+portal's `current_filter` — which is how an application such as FreeCAD knows
+which format an export was asked to write (its default 3MF filter must not be
+the only one a user can pick). "All files" answers with no filter at all.

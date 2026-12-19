@@ -576,6 +576,15 @@ export interface PaneController {
   openSearch(): void
   updateSearch(query: string): boolean
   closeSearch(): void
+  /**
+   * Replace the dialog's own entry filter, or clear it with null. A folder and
+   * the ".." row survive every such filter — a type filter is about the files a
+   * folder holds, never about being unable to walk through its folders — and the
+   * incremental search narrows the filtered rows on top. The picker is the one
+   * caller: the portal request's glob filter is a filter of its own rather than
+   * the user's search.
+   */
+  setRowFilter(filter: ((row: PaneEntry) => boolean) | null): void
   beginRename(): void
   cancelRename(): void
   commitRename(name: string): Promise<void>
@@ -1215,15 +1224,32 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   /**
+   * The dialog's own entry filter, or null for none. It is separate from the
+   * user's incremental search: the portal request hands the picker file-type
+   * filters, and choosing one narrows the listing to the names its globs accept
+   * while folders still stay walkable.
+   */
+  let rowFilter: ((row: PaneEntry) => boolean) | null = null
+
+  /**
    * The rows matching a query, the ".." row always among them: it survives every
    * filter, so it is never hidden by a search. An empty query is no filter at
    * all. Both `filteredRows` and the acceptance test below read this, so what the
-   * listing shows and what a keystroke is judged by can never disagree.
+   * listing shows and what a keystroke is judged by can never disagree. The
+   * dialog's entry filter runs first, with folders left in so a type filter
+   * never locks the user out of a folder.
    */
   function matchRows(query: string): PaneEntry[] {
+    const predicate = rowFilter
+    const rows =
+      predicate === null
+        ? state.allRows
+        : state.allRows.filter(
+            (row) => row.isParent || row.kind === 'directory' || predicate(row)
+          )
     const needle = query.trim().toLowerCase()
-    if (!needle) return state.allRows
-    return state.allRows.filter((row) => row.isParent || row.name.toLowerCase().includes(needle))
+    if (!needle) return rows
+    return rows.filter((row) => row.isParent || row.name.toLowerCase().includes(needle))
   }
 
   /**
@@ -1289,6 +1315,11 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     state.searchActive = false
     state.searchQuery = ''
     applyFilter()
+  }
+
+  function setRowFilter(filter: ((row: PaneEntry) => boolean) | null): void {
+    rowFilter = filter
+    applyFilter(current())
   }
 
   /**
@@ -3687,6 +3718,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     openSearch,
     updateSearch,
     closeSearch,
+    setRowFilter,
     beginRename,
     cancelRename,
     commitRename,

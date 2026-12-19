@@ -174,7 +174,8 @@ src/shared/portal.ts     the portal's file dialog as the picker sees it: the
                          request (mode, title, accept label, multiple/directory,
                          filters, choices, the suggested folder and name) and the
                          answer (paths, chosen options, the filter used), plus the
-                         save and name chords the handler and the chips share
+                         save and name chords and the filter glob/MIME matchers
+                         the listing and the main protocol share
 src/shared/image.ts      extension -> previewable image MIME map
 src/shared/pdf.ts        the one PDF extension the panes render in-app, and its MIME
 src/shared/doc.ts        the documents the app typesets itself: markdown and mermaid
@@ -224,9 +225,12 @@ src/renderer/src/picker/Picker.vue  the dialog: a drag header, one FilePanel, an
                                  the accept/cancel footer; Enter answers on a file
                                  and Escape cancels (keys are its own — see
                                  docs/keybindings.md). A save request adds the
-                                 name field the pane cannot supply, asks before it
-                                 replaces a file, and `save-files` answers the
-                                 chosen folder with the application's names. It
+                                 name field the pane cannot supply, a request with
+                                 portal filters adds the `Alt+F` file-type field:
+                                 a multi-column, incrementally searchable popover
+                                 that narrows the listing and returns the chosen
+                                 filter, and `save-files` answers
+                                 the chosen folder with the application's names. It
                                  hosts the same app-wide state and surfaces as a
                                  workspace — `loadPaneState`, `loadPreviewSupport`,
                                  the mounts menu — so its pane is not a lesser one
@@ -427,6 +431,19 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   application's and only the folder is chosen. The open branch's mark/cursor
   selection rules must never leak into the two saves, and a save inside an archive
   stands down (there is no path to answer at).
+- **The portal's file-type filters are the dialog's, not the search's.**
+  `Picker.vue` renders them in a `File type` field (always with `All files`)
+  whose `Alt+F` shortcut opens a multi-column popover with its own incremental
+  search (`filterMatchesQuery`), and applies the chosen one through
+  `useDirectory`'s `setRowFilter`, which keeps folders and `..` walkable and
+  combines with the listing's own search. The chosen index rides on
+  `PickerAnswer.filter` so `selectionFor` returns the matching `current_filter`;
+  answering `-1` says no filter, and a MIME-only filter hides nothing. A save's
+  name follows that choice through `filterExtension`/`withExtension` (the simple
+  glob's suffix replaces the trailing extension, or is appended), and a filter
+  without one leaves the name alone. Do not drop the returned filter: FreeCAD's
+  export format is chosen by it, so answering without it collapses every export
+  to the first `.3mf` filter.
 - **Every platform's artifact is built on that platform**, by
   `.github/workflows/build.yml` — never cross-built from Linux. There are two
   native pieces: `node-pty` (whose prebuilds differ per OS and arch, and which

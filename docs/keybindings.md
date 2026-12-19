@@ -535,6 +535,20 @@ is not a one-way trip; the field's hover text names that key too. A save-files
 request names no file: its names are the application's, and only the folder is
 chosen.
 
+When the asking application sent file-type filters, the bar above the footer
+offers them in a **File type** field (`All files` included). `Alt+F` opens it
+from anywhere in the dialog; a click, `Enter`/`Space` or `↑`/`↓` on the focused
+field does the same, and a printable key on it opens the field with that
+character already in its incremental search. The field drops a multi-column
+panel of formats with a search box: typing narrows the options as it goes,
+arrows move through the grid (`←`/`→` a column, `↑`/`↓` a row), `Tab`/`Shift+Tab`
+step one option, `Home`/`End` go to the ends, `Enter` chooses the active one, and
+`Escape` closes the panel before cancelling the dialog. `Alt+F` inside the open
+panel returns to its search. Choosing another type filters the listing's files
+to that type's globs; folders and `..` remain, and in a save dialog the name's
+extension follows the chosen type (`*.step` swaps `.3mf` for `.step`). The
+chosen type is what the answer reports to the asking application.
+
 The picker's pane is always this machine's: the application that asked can only
 open a local file, so there is no host switch, no terminal and no second pane.
 `docs/design.md`, "The file picker", has the reasoning.
