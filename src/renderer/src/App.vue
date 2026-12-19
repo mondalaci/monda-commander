@@ -1131,6 +1131,14 @@ const SPLIT_SNAP = 0.02
 
 const splitRatio = ref(DEFAULT_SPLIT)
 
+/**
+ * Whether the panes carry the flex-grow transition that eases a re-centre.
+ * Dragging must track the pointer without a lag, so the transition is armed
+ * only for the gesture that restores the split to the middle.
+ */
+const splitAnimating = ref(false)
+let splitAnimationTimer: ReturnType<typeof setTimeout> | null = null
+
 /** Off-centre is what puts the re-centre button on the handle. */
 const splitCentered = computed(() => splitRatio.value === DEFAULT_SPLIT)
 
@@ -1156,7 +1164,14 @@ function clampSplit(ratio: number): number {
 }
 
 function centerSplit(): void {
+  if (splitRatio.value === DEFAULT_SPLIT) return
+  if (splitAnimationTimer !== null) clearTimeout(splitAnimationTimer)
+  splitAnimating.value = true
   splitRatio.value = DEFAULT_SPLIT
+  splitAnimationTimer = setTimeout(() => {
+    splitAnimating.value = false
+    splitAnimationTimer = null
+  }, 200)
 }
 
 /**
@@ -1174,6 +1189,11 @@ function startSplitDrag(event: PointerEvent): void {
   if (span <= 0) return
 
   event.preventDefault()
+  if (splitAnimationTimer !== null) {
+    clearTimeout(splitAnimationTimer)
+    splitAnimationTimer = null
+  }
+  splitAnimating.value = false
   const startX = event.clientX
   const startRatio = splitRatio.value
 
@@ -5109,6 +5129,7 @@ onBeforeUnmount(() => {
         <FilePanel
           :key="`${activeWorkspace.id}:left:${leftPaneTarget.id}`"
           ref="leftPanel"
+          :class="splitAnimating ? 'transition-[flex-grow] duration-150 ease-out' : ''"
           :controller="left"
           :tab-target="activeWorkspace.target"
           :connect-steps="leftConnectSteps"
@@ -5189,6 +5210,7 @@ onBeforeUnmount(() => {
         <FilePanel
           :key="`${activeWorkspace.id}:right:${rightPaneTarget.id}`"
           ref="rightPanel"
+          :class="splitAnimating ? 'transition-[flex-grow] duration-150 ease-out' : ''"
           :controller="right"
           :tab-target="activeWorkspace.target"
           :connect-steps="rightConnectSteps"
