@@ -7,8 +7,8 @@ import { windowBackground } from '../appearance'
 import { pinPageZoom } from '../pageZoom'
 
 /**
- * The window a portal request is shown in: one pane, no shell, no tabs — the
- * app's listing and its previews, wearing a dialog's header and footer.
+ * The window a portal request is shown in: one pane, its command line, no tabs —
+ * the app's listing and its previews, wearing a dialog's header and footer.
  *
  * It is deliberately not the main window put into a mode. A picker belongs to
  * the application that asked, has to sit over that application's window, and must

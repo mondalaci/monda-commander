@@ -2,19 +2,33 @@
 import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import FilePanel from '@renderer/components/FilePanel.vue'
 import MountMenu from '@renderer/components/MountMenu.vue'
+import TerminalPane from '@renderer/components/TerminalPane.vue'
 import { useDirectory, type PaneController } from '@renderer/composables/useDirectory'
+import { toggleHideMode } from '@renderer/composables/useHideMode'
+import { homeDir } from '@renderer/composables/useQuickCd'
+import { createShell } from '@renderer/composables/useShell'
 import { filterAccepts, filterHidesAnything } from '@shared/portal'
 import { createTargetApi } from '@renderer/lib/targetApi'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import { isMountMenuKey, type MountMenuRequest } from '@renderer/lib/mountMenu'
 import { loadPaneState } from '@renderer/lib/paneState'
 import { loadPreviewSupport } from '@renderer/lib/preview'
+import {
+  directoryChange,
+  directoryChangeReason,
+  resolveDirectoryTarget
+} from '@renderer/lib/directoryChange'
+import { parentDir } from '@renderer/lib/paths'
+import { shellQuote } from '@renderer/lib/quote'
+import { isArchivePath, splitArchivePath } from '@shared/archive'
 import type { DirEntry } from '@shared/types'
 import {
   PICKER_FILTER_KEY,
   PICKER_FILTER_LABEL,
   PICKER_NAME_KEY,
   PICKER_NAME_LABEL,
+  PICKER_OPEN_KEY,
+  PICKER_OPEN_LABEL,
   PICKER_SAVE_KEY,
   PICKER_SAVE_LABEL,
   filterExtension,
@@ -25,8 +39,8 @@ import {
 
 /**
  * The file dialog another application asked for, as a window of its own: a dialog
- * header, one pane (the app's listing, marks, previews and all), and a footer
- * with the accept button.
+ * header, one pane (the app's listing, marks, previews and all), its command
+ * line under the pane, and a footer with the accept button.
  *
  * The pane is always this machine's. The asking app can only open a local file, so
  * a remote pane's path would be meaningless to it — the picker never offers one.
@@ -53,6 +67,189 @@ const pane: PaneController = useDirectory('left', {
   api,
   // The dialog never runs a file: Enter here is the answer, not the shell.
   run: async () => 'The file dialog does not run files'
+})
+
+/**
+ * The dialog's bottom command line is the app's shell, the same collapsed
+ * `TerminalPane` a workspace shows: the dialog is a pane, and the pane comes
+ * with its command line. It is a local shell, like the pane itself, and its id
+ * carries a per-window suffix because two dialogs can be open at once and pty
+ * sessions are keyed by id across the app.
+ */
+const shell = createShell(
+  `picker-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`,
+  api.pty
+)
+const terminalRef = ref<InstanceType<typeof TerminalPane> | null>(null)
+const panelHost = ref<HTMLElement | null>(null)
+const terminalExpanded = ref(false)
+const terminalFocused = ref(false)
+const archiveMode = computed(() => isArchivePath(pane.state.path))
+const terminalCwd = computed(() => {
+  const inside = splitArchivePath(pane.state.path)
+  return inside ? parentDir(inside.archive) : pane.state.path
+})
+
+/**
+ * Panel -> shell cwd sync, the workspace's own gesture: the pane's folder is
+ * typed into the shell's prompt with its echo erased, and a `cd` at the command
+ * line moves the dialog's pane to the folder the shell ended in. The erase and
+ * history-forget spellings are `useWorkspace.ts`'s.
+ */
+const ERASE_ECHO = "printf '\\033[1A\\033[2K'"
+const FORGET_LINE = '[ -n "$BASH_VERSION" ] && history -d "$HISTCMD" 2>/dev/null'
+let pendingPush: string | null = null
+let pendingTimer: number | null = null
+
+function clearPendingPush(): void {
+  pendingPush = null
+  if (pendingTimer === null) return
+  window.clearTimeout(pendingTimer)
+  pendingTimer = null
+}
+
+function pushCwdToShell(): void {
+  if (!shell.started.value || !shell.sync.value || !shell.idle.value) return
+  if (shell.inputLine.value.length > 0) return
+  if (pane.state.path === '') return
+  const target = terminalCwd.value
+  if (!target || target === shell.cwd.value || target === pendingPush) return
+  pendingPush = target
+  if (pendingTimer !== null) window.clearTimeout(pendingTimer)
+  pendingTimer = window.setTimeout(clearPendingPush, 3000)
+  shell.write(`cd ${shellQuote(target)} && ${ERASE_ECHO}; ${FORGET_LINE}\r`)
+}
+
+watch(
+  [() => pane.state.path, shell.idle, shell.started, shell.inputLine, shell.sync],
+  pushCwdToShell
+)
+
+watch(shell.cwd, (next) => {
+  if (!next || pane.state.path === '') return
+  if (pendingPush !== null) {
+    if (next === pendingPush) clearPendingPush()
+    return
+  }
+  if (isArchivePath(pane.state.path)) return
+  if (next === pane.state.path) return
+  void pane.navigateTo(next)
+})
+
+/**
+ * A command typed at the command line is a change the user asked for: the
+ * dialog's pane stays quiet while it runs, re-lists when it ends, and a
+ * long-running command gets the whole pane area just as it does in a workspace.
+ * A `cd` that did not take is reported in the pane's notice.
+ */
+const COMMAND_SETTLE_MS = 150
+let commandPending = false
+let commandSettleTimer: number | null = null
+let pendingCommand: string | null = null
+let pendingCwd: string | null = null
+let raisedForCommand = false
+let terminalTaken = false
+let writingTerminal = false
+let paneMuted = false
+
+watch(
+  terminalExpanded,
+  () => {
+    if (!writingTerminal) terminalTaken = true
+  },
+  { flush: 'sync' }
+)
+
+function raiseTerminalForCommand(): void {
+  if (terminalExpanded.value) return
+  writingTerminal = true
+  raisedForCommand = true
+  terminalExpanded.value = true
+  writingTerminal = false
+}
+
+function lowerTerminalAfterCommand(): void {
+  const ours = raisedForCommand && !terminalTaken
+  raisedForCommand = false
+  terminalTaken = false
+  if (!ours) return
+  writingTerminal = true
+  terminalExpanded.value = false
+  writingTerminal = false
+}
+
+function mutePaneForCommand(): void {
+  if (paneMuted || pane.state.path !== shell.cwd.value) return
+  paneMuted = true
+  pane.beginSelfChange()
+}
+
+function unmutePaneAfterCommand(): void {
+  if (!paneMuted) return
+  paneMuted = false
+  pane.endSelfChange()
+}
+
+async function reportFailedDirectoryChange(
+  command: string | null,
+  cwd: string | null
+): Promise<void> {
+  if (!command || !cwd) return
+  if (shell.cwd.value !== cwd) return
+  const change = directoryChange(command)
+  if (!change || change.target === '') return
+  const path = resolveDirectoryTarget(change.target, cwd, homeDir.value)
+  if (!path) return
+  const result = await api.fs.list(path)
+  if (result.ok) return
+  pane.state.error = `${change.name}: ${change.target}: ${directoryChangeReason(result.error)}`
+}
+
+function finishCommand(): void {
+  if (!commandPending) return
+  commandPending = false
+  lowerTerminalAfterCommand()
+  const command = pendingCommand
+  const cwd = pendingCwd
+  pendingCommand = null
+  pendingCwd = null
+  unmutePaneAfterCommand()
+  const target = shell.cwd.value
+  const refreshes: Promise<void>[] = []
+  if (target && pane.state.path === target) refreshes.push(pane.refresh())
+  void Promise.all(refreshes).then(() => reportFailedDirectoryChange(command, cwd))
+}
+
+function noteCommandSubmitted(): void {
+  commandPending = true
+  terminalTaken = false
+  pendingCommand = shell.cwd.value ? shell.lastCommand.value : null
+  pendingCwd = shell.cwd.value
+  mutePaneForCommand()
+  if (commandSettleTimer !== null) window.clearTimeout(commandSettleTimer)
+  commandSettleTimer = window.setTimeout(() => {
+    commandSettleTimer = null
+    void settleCommand()
+  }, COMMAND_SETTLE_MS)
+}
+
+async function settleCommand(): Promise<void> {
+  if (!commandPending) return
+  await shell.refreshState()
+  if (!commandPending) return
+  if (shell.idle.value) {
+    finishCommand()
+    return
+  }
+  if (!terminalTaken) raiseTerminalForCommand()
+}
+
+watch(shell.commandSeq, noteCommandSubmitted)
+watch(shell.idle, (idleNow) => {
+  if (idleNow) finishCommand()
+})
+watch(shell.started, (started) => {
+  if (!started) finishCommand()
 })
 
 /**
@@ -410,10 +607,13 @@ const saveName = ref('')
  */
 const nameHint = `The name the file is saved under (${PICKER_NAME_LABEL})`
 
-/** The accept button's hover text, for the save whose answer the chord makes. */
-const acceptHint = computed(() =>
-  isSave.value ? `Answers the save from wherever the keyboard is (${PICKER_SAVE_LABEL})` : undefined
-)
+/** The accept button's hover text, naming the chord that answers the dialog. */
+const acceptHint = computed(() => {
+  if (request.value === null) return undefined
+  if (isSave.value) return `Answers the save from wherever the keyboard is (${PICKER_SAVE_LABEL})`
+  if (isSaveFiles.value) return `Answers the choice from wherever the keyboard is (${PICKER_OPEN_LABEL})`
+  return `Answers the open from wherever the keyboard is (${PICKER_OPEN_LABEL})`
+})
 
 /**
  * Put the keyboard in the name field with its stem selected, so typing replaces
@@ -668,41 +868,140 @@ function activateRow(): void {
 }
 
 /**
+ * Claim a key for the dialog. `preventDefault` alone is not enough once the
+ * command line is focused: xterm listens in the capture phase on its own
+ * textarea and does not consult `defaultPrevented`, so without stopping
+ * propagation a navigation key would also reach the shell.
+ */
+function consume(event: KeyboardEvent): void {
+  event.preventDefault()
+  event.stopPropagation()
+}
+
+function toggleTerminal(): void {
+  if (terminalExpanded.value) {
+    collapseTerminal()
+    return
+  }
+  terminalExpanded.value = true
+}
+
+function collapseTerminal(): void {
+  terminalExpanded.value = false
+  void nextTick(() => terminalRef.value?.focusTerminal())
+}
+
+/**
+ * Collapsed, the strip is the command line and holds focus so typing reaches the
+ * shell. Expanded, it is the terminal and the pane gives way to it.
+ */
+function focusPanes(): void {
+  if (overwrite.value !== null || filterPanelOpen.value) return
+  if (mountMenu.value?.focused) return
+  if (terminalExpanded.value || archiveMode.value) {
+    panelHost.value?.focus()
+    return
+  }
+  terminalRef.value?.focusTerminal()
+}
+
+function focusIsUnclaimed(): boolean {
+  const active = document.activeElement
+  if (!active || active === document.body) return true
+  return active === panelHost.value && !terminalExpanded.value
+}
+
+/** A real text field owns its keys — but xterm's own textarea is the command line. */
+function isTextInputTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false
+  if (target.closest('.xterm') !== null) return false
+  return (
+    target instanceof HTMLInputElement ||
+    target instanceof HTMLTextAreaElement ||
+    target instanceof HTMLSelectElement ||
+    target.isContentEditable
+  )
+}
+
+/**
+ * The command line is the dialog's default focus target, but a click on non-
+ * focusable chrome can drop focus to `<body>`, and the window manager's
+ * activation click does the same. Put it back wherever nothing else legitimately
+ * claims it, as `App.vue` does.
+ */
+function restoreFocus(): void {
+  if (overwrite.value !== null || filterPanelOpen.value) return
+  if (mountMenu.value !== null) return
+  if (document.activeElement instanceof HTMLButtonElement) return
+  if (isTextInputTarget(document.activeElement)) return
+  if (!focusIsUnclaimed()) return
+  focusPanes()
+}
+
+function onFocusDrop(): void {
+  window.setTimeout(restoreFocus, 0)
+}
+
+/**
+ * Whether the command line holds something typed, read from the terminal as
+ * well as the model so a readline-recalled or completed line counts. A disabled
+ * terminal inside an archive holds nothing that the keys could act on.
+ */
+function shellHasInput(): boolean {
+  if (archiveMode.value) return false
+  return shell.inputLine.value.length > 0 || (terminalRef.value?.lineHasContent() ?? false)
+}
+
+/**
  * The pane's own gestures that are not the cursor: `Alt+S` opens the incremental
  * search (its input takes the keyboard, and typing filters the rows) and closes
  * it again, `Alt+T` switches between the listing and the thumbnail wall, `Alt+C`
- * puts the quick cd bookmarks in the pane's rows, and `Alt+M` drops the
- * filesystems from the occupancy chip. They are mc's keys for the same things —
- * Search, ChangeListingFormat, and the panel list — plus the app's own mounts
- * menu, and no shell is behind them here to want them first, as readline does in
- * the browser.
+ * puts the quick cd bookmarks in the pane's rows, `Alt+.` toggles the app-wide
+ * hide mode, `Alt+O` answers an open or choose-folder dialog, and `Alt+M` drops
+ * the filesystems from the occupancy chip. They are mc's keys for the same
+ * things — Search, ChangeListingFormat, ShowHidden and the panel list — plus the
+ * app's own mounts menu and the accept chord. While the command line is
+ * collapsed these are the pane's; an expanded terminal owns its own Alt chords.
  */
 function onAltKey(event: KeyboardEvent): boolean {
   if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey) return false
   if (event.code === 'KeyT') {
-    event.preventDefault()
+    consume(event)
     panel.value?.toggleView()
     return true
   }
   if (event.code === 'KeyS') {
-    event.preventDefault()
-    if (pane.state.searchActive) pane.closeSearch()
-    else pane.openSearch()
+    consume(event)
+    if (pane.state.searchActive) {
+      pane.closeSearch()
+      focusPanes()
+    } else pane.openSearch()
     return true
   }
   if (event.code === 'KeyC') {
-    event.preventDefault()
+    consume(event)
     pane.toggleQuickCd()
+    if (!pane.state.quickCd) focusPanes()
+    return true
+  }
+  if (event.code === 'Period' || event.key === '.') {
+    consume(event)
+    void toggleHideMode()
+    return true
+  }
+  if (event.code === PICKER_OPEN_KEY && !isSave.value) {
+    consume(event)
+    void accept()
     return true
   }
   if (event.code === 'KeyM') {
-    event.preventDefault()
+    consume(event)
     requestMountMenu()
     return true
   }
   if (event.code === PICKER_FILTER_KEY) {
     if (filterOptions.value.length === 0) return false
-    event.preventDefault()
+    consume(event)
     void openFilterPanel()
     return true
   }
@@ -721,7 +1020,7 @@ function onTileZoomKey(event: KeyboardEvent): boolean {
   // where `event.code` would never say `Equal`.
   const key = event.key
   if (key !== '=' && key !== '+' && key !== '-' && key !== '0') return false
-  event.preventDefault()
+  consume(event)
   if (key === '0') pane.resetTileScale()
   else if (key === '-') pane.stepTileScale(-1)
   else pane.stepTileScale(1)
@@ -739,7 +1038,7 @@ function onKey(event: KeyboardEvent): void {
   // arrows, and nothing behind it may move.
   if (overwrite.value !== null) {
     if (event.key === 'Escape') {
-      event.preventDefault()
+      consume(event)
       overwrite.value = null
     }
     return
@@ -756,26 +1055,41 @@ function onKey(event: KeyboardEvent): void {
   const mounts = mountMenu.value
   if (mounts !== null) {
     if (event.key === 'Escape') {
-      event.preventDefault()
-      event.stopPropagation()
+      consume(event)
       closeMountMenu()
       return
     }
     // Alt+M again is the chip clicked a second time: an engaged menu goes.
     if (mounts.focused && isMountMenuKey(event)) {
-      event.preventDefault()
-      event.stopPropagation()
+      consume(event)
       closeMountMenu()
       return
     }
     if (mounts.focused) {
-      if (!mountMenuRef.value?.ownsKey(event.target)) {
-        event.preventDefault()
-        event.stopPropagation()
-      }
+      if (!mountMenuRef.value?.ownsKey(event.target)) consume(event)
       return
     }
   }
+
+  // Ctrl+O turns the command line into the full terminal and back, as it does
+  // in a workspace. It is app chrome, claimed above the expanded terminal so it
+  // can always close it.
+  if (
+    event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    event.key.toLowerCase() === 'o'
+  ) {
+    consume(event)
+    toggleTerminal()
+    return
+  }
+
+  // Expanded and focused means the terminal owns the keyboard outright: its
+  // programs want the pane's Alt chords too, and the pane has no room to be
+  // seen in. What is claimed above this line is app chrome.
+  if (terminalExpanded.value && terminalFocused.value) return
 
   // The accept button's own chord: from anywhere in a save dialog `Ctrl+S`
   // answers it — in the name field, on the listing, or with a footer button
@@ -788,7 +1102,7 @@ function onKey(event: KeyboardEvent): void {
     !event.metaKey &&
     event.code === PICKER_SAVE_KEY
   ) {
-    event.preventDefault()
+    consume(event)
     void accept()
     return
   }
@@ -804,7 +1118,7 @@ function onKey(event: KeyboardEvent): void {
     !event.shiftKey &&
     event.code === PICKER_NAME_KEY
   ) {
-    event.preventDefault()
+    consume(event)
     focusName()
     return
   }
@@ -822,10 +1136,10 @@ function onKey(event: KeyboardEvent): void {
   const field = nameInput.value
   if (field !== null && document.activeElement === field) {
     if (event.key === 'Enter') {
-      event.preventDefault()
+      consume(event)
       void accept()
     } else if (event.key === 'Escape') {
-      event.preventDefault()
+      consume(event)
       cancel()
     } else if (
       event.key === 'ArrowDown' &&
@@ -834,8 +1148,9 @@ function onKey(event: KeyboardEvent): void {
       !event.metaKey &&
       !event.shiftKey
     ) {
-      event.preventDefault()
+      consume(event)
       field.blur()
+      void nextTick(() => focusPanes())
     }
     return
   }
@@ -846,7 +1161,7 @@ function onKey(event: KeyboardEvent): void {
   // button's own click and fall through to it.
   if (filterButton.value !== null && document.activeElement === filterButton.value) {
     if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
-      event.preventDefault()
+      consume(event)
       void openFilterPanel()
       return
     }
@@ -857,7 +1172,7 @@ function onKey(event: KeyboardEvent): void {
       !event.metaKey &&
       !event.altKey
     ) {
-      event.preventDefault()
+      consume(event)
       void openFilterPanel(event.key)
       return
     }
@@ -873,17 +1188,36 @@ function onKey(event: KeyboardEvent): void {
   }
 
   if (event.ctrlKey || event.metaKey || event.altKey) return
+  // A typed command line owns the editing and submission keys; the terminal is
+  // left to handle them as it would in a workspace. A search box is a text field
+  // of its own and does not hand its keys to the shell.
+  const hasInput = shellHasInput() && !isTextInputTarget(event.target)
+  if (
+    hasInput &&
+    (event.key === 'ArrowDown' ||
+      event.key === 'ArrowUp' ||
+      event.key === 'ArrowLeft' ||
+      event.key === 'ArrowRight' ||
+      event.key === 'PageDown' ||
+      event.key === 'PageUp' ||
+      event.key === 'Home' ||
+      event.key === 'End' ||
+      event.key === 'Enter')
+  ) {
+    return
+  }
+
   // The wall is a grid: up and down are a row, which is what `cellsPerRow` holds,
   // and left and right are a cell.
   const wall = pane.state.viewMode === 'thumbnails'
   const row = wall ? Math.max(1, pane.state.cellsPerRow) : 1
   switch (event.key) {
     case 'ArrowDown':
-      event.preventDefault()
+      consume(event)
       pane.moveCursor(row)
       return
     case 'ArrowUp':
-      event.preventDefault()
+      consume(event)
       pane.moveCursor(-row)
       return
     case 'ArrowLeft':
@@ -891,36 +1225,46 @@ function onKey(event: KeyboardEvent): void {
       // Sideways is a cell in the wall. The listing has no clip of its own to
       // scrub here, and while a search is open the arrows edit its field.
       if (!wall || pane.state.searchActive) return
-      event.preventDefault()
+      consume(event)
       pane.moveCursor(event.key === 'ArrowLeft' ? -1 : 1)
       return
     case 'PageDown':
-      event.preventDefault()
+      consume(event)
       pane.movePage(1)
       return
     case 'PageUp':
-      event.preventDefault()
+      consume(event)
       pane.movePage(-1)
       return
     case 'Home':
-      event.preventDefault()
+      consume(event)
       pane.moveTo(0)
       return
     case 'End':
-      event.preventDefault()
+      consume(event)
       pane.moveTo(pane.state.entries.length - 1)
       return
     case 'Enter':
-      event.preventDefault()
+      consume(event)
       activateRow()
       return
     case 'Escape':
-      event.preventDefault()
+      consume(event)
+      if (hasInput) {
+        shell.clearInputLine()
+        return
+      }
       // The modes leave before the dialog does: quick cd is the pane's own list
       // (with its filter), and the search is the filter over the rows drawn.
-      if (pane.state.quickCd) pane.toggleQuickCd()
-      else if (pane.state.searchActive) pane.closeSearch()
-      else cancel()
+      if (pane.state.quickCd) {
+        pane.toggleQuickCd()
+        focusPanes()
+      } else if (pane.state.searchActive) {
+        pane.closeSearch()
+        focusPanes()
+      } else if (terminalExpanded.value) {
+        collapseTerminal()
+      } else cancel()
       return
     default:
       return
@@ -932,6 +1276,8 @@ onMounted(async () => {
   document.addEventListener('pointerdown', onFilterPointerDown)
   window.addEventListener('resize', onFilterWindowResize)
   window.addEventListener('blur', onFilterWindowBlur)
+  window.addEventListener('focus', restoreFocus)
+  document.addEventListener('focusout', onFocusDrop)
   const asked = await window.mc.portal.current()
   if (asked === null) {
     // A window not opened for a request has nothing to answer; closing it is
@@ -977,6 +1323,7 @@ onMounted(async () => {
     const index = pane.state.entries.findIndex((row) => row.name === asked.currentName)
     if (index >= 0) pane.moveTo(index)
   }
+  if (asked.mode !== 'save') focusPanes()
 })
 
 onBeforeUnmount(() => {
@@ -984,6 +1331,11 @@ onBeforeUnmount(() => {
   document.removeEventListener('pointerdown', onFilterPointerDown)
   window.removeEventListener('resize', onFilterWindowResize)
   window.removeEventListener('blur', onFilterWindowBlur)
+  window.removeEventListener('focus', restoreFocus)
+  document.removeEventListener('focusout', onFocusDrop)
+  if (pendingTimer !== null) window.clearTimeout(pendingTimer)
+  if (commandSettleTimer !== null) window.clearTimeout(commandSettleTimer)
+  shell.dispose()
 })
 </script>
 
@@ -1013,7 +1365,12 @@ onBeforeUnmount(() => {
       </button>
     </header>
 
-    <main class="flex min-h-0 flex-1">
+    <main
+      ref="panelHost"
+      tabindex="-1"
+      class="relative isolate z-10 flex min-h-0 shrink basis-0 overflow-hidden outline-none transition-[flex-grow] duration-150 ease-out"
+      :class="terminalExpanded ? 'grow-0' : 'grow'"
+    >
       <FilePanel
         ref="panel"
         :controller="pane"
@@ -1021,6 +1378,7 @@ onBeforeUnmount(() => {
         active
         @activate="activateRow"
         @mounts="openMountMenu"
+        @pointer-down="focusPanes"
       />
     </main>
 
@@ -1189,6 +1547,18 @@ onBeforeUnmount(() => {
     </div>
 
 
+
+    <!-- The command line under the dialog: the same real shell the workspace
+         collapses to one row, synced with the pane's folder. Ctrl+O expands it
+         for a running program, and the footer's fields stay below it. -->
+    <TerminalPane
+      ref="terminalRef"
+      :shell="shell"
+      :expanded="terminalExpanded"
+      :cwd="terminalCwd"
+      :disabled="archiveMode"
+      @focused-change="terminalFocused = $event"
+    />
 
     <footer
       class="flex h-12 shrink-0 items-center gap-2 border-t border-border bg-surface px-3"

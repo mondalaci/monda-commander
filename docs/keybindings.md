@@ -497,13 +497,13 @@ The chevron at the row's right end hides and shows it, and the choice is
 remembered across launches. Hidden, the row is gone and the chevron stays over the
 command line's right end, one click from bringing it back. The row is not drawn
 while the terminal is expanded (`Ctrl+O`), since the keys there are the program's,
-and the file picker has none: it is the listing without the shell, and its keys are
-the pane's own.
+and the file picker has none of its own: its command line is there, but no
+function-key row sits beneath it.
 
 ## The file picker
 
 The dialog another application asked Commander to show is a window of its own, and
-its keys are the listing's without the shell's: `↑`/`↓`, `Home`/`End` and
+its keys are the listing's plus its command line's: `↑`/`↓`, `Home`/`End` and
 `PgUp`/`PgDn` move the cursor, `Enter` descends into a folder or answers with the
 file under the cursor, and `Escape` cancels. A double-click is `Enter`. `Backspace`
 is not a way up — Commander has no such gesture, and the key belongs to whatever
@@ -514,11 +514,24 @@ the dialog. `Alt+T` switches between the listing and the thumbnail wall; in the
 wall the arrows follow the grid (`↑`/`↓` a row, `←`/`→` a cell) and
 `Ctrl+=`/`Ctrl+-`/`Ctrl+0` size the tiles. `Alt+C` puts the quick cd bookmarks in
 the pane's rows, where `Enter` goes to one and `Escape` comes back to the listing.
-`Alt+M` drops the mounted filesystems from the occupancy chip, anchored to the
-chip's own box: `↑`/`↓` move, `Enter` goes, and `Escape` (or `Alt+M` again) puts
-it away, exactly as it does in a pane.
-All of them are the pane's own gestures, and no shell is behind them here to want
-them first.
+`Alt+.` toggles the app-wide hide mode. `Alt+O` answers an open (or choose-folder)
+dialog from anywhere in it, the accept button's chord — for a directory request, a
+marked set or a `save-files` request, where `Enter` from a row would descend or
+has no single meaning; a save dialog answers with `Ctrl+S` instead. `Alt+M` drops
+the mounted filesystems from the occupancy chip, anchored to the chip's own box:
+`↑`/`↓` move, `Enter` goes, and `Escape` (or `Alt+M` again) puts it away, exactly
+as it does in a pane. All of them are the pane's own gestures, claimed while the
+command line is collapsed and the terminal is not expanded.
+
+The dialog also has the app's **command line** under the pane, directly above the
+footer: a real shell, focused by default (a save dialog puts the keyboard in its
+name field instead) and kept in sync with the pane's folder both ways. Typing
+reaches the shell while the listing's keys still drive the pane as long as the
+line is empty; a typed line, a recalled history entry or a completion keeps its
+own arrows, `Home`/`End`, `PgUp`/`PgDn` and `Enter`, and `Escape` clears the line
+before it closes anything. `Ctrl+O` expands the terminal for a running program and
+collapses it again. A command that changes the folder moves the pane, one that
+finishes re-lists it, and a failed `cd` is said in the pane's notice.
 
 A dialog that saves a file asks for its name as well: the footer's field is focused
 at open, its filename part selected (the extension is kept), and typing replaces
@@ -549,6 +562,6 @@ to that type's globs; folders and `..` remain, and in a save dialog the name's
 extension follows the chosen type (`*.step` swaps `.3mf` for `.step`). The
 chosen type is what the answer reports to the asking application.
 
-The picker's pane is always this machine's: the application that asked can only
-open a local file, so there is no host switch, no terminal and no second pane.
-`docs/design.md`, "The file picker", has the reasoning.
+The picker's pane and its command line are always this machine's: the application
+that asked can only open a local file, so there is no host switch and no second
+pane. `docs/design.md`, "The file picker", has the reasoning.

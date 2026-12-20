@@ -3574,7 +3574,7 @@ display would leave the row showing under the picture — while the collapsed
 chevron hangs over the command line. The terminal is therefore `isolate`: its own
 ranks (the archive scrim's `z-10`) are the terminal's business, and must not paint
 over the chevron that sits above its right end. The file picker, whose window has
-one pane and no shell, has no row at all.
+one pane and no function-key row, has no row at all.
 
 ## Styling
 
@@ -4493,8 +4493,8 @@ the centred position into the work area pinned every Telegram dialog flush again
 the right edge, where it read as belonging to nothing. The asking window still
 picks the display, so the fallback never jumps to another monitor. It is a second
 renderer entry (`picker.html`) rather than `App.vue` with a flag: it has no
-workspace, no shell and no second pane, and the keyboard model it needs is three
-keys long.
+workspace, no tabs and no second pane, and the keyboard model it needs is the
+pane's own keys plus the command line's.
 
 **The pane is always the local machine's.** The asking application can only open a
 local file, so a path on a host would be meaningless to it — the picker builds its
@@ -4505,6 +4505,30 @@ worth replacing at all. What the keys mean is the one difference: `Enter` answer
 on a file rather than previewing it, and `Escape` cancels. `Backspace` is not a
 way up — Commander has no such gesture, and the key belongs to whatever text field
 has focus — so the `..` row stays the way out of a folder, exactly as in a pane.
+
+**The accept button has a chord of its own in every mode.** A save answers with
+`Ctrl+S` from anywhere in the dialog, because `Enter` from the listing names the
+row. An open or choose-folder dialog answers with `Alt+O`, the Open button's
+mnemonic, for the same reason — `Enter` descends a folder, and a directory
+request, a marked set or a `save-files` request needs the button's own answer
+wherever the keyboard is. `Alt+O` is free here because the picker has no second
+pane for the workspace's PanelOtherCd to move; the button's hover text names the
+chord, as the save button's does (`shared/portal.ts`).
+
+**The dialog has the app's command line under its pane, and the hide mode's own
+gesture.** The dialog is a pane, so it gets the pane's command line: `Picker.vue`
+creates a local shell (`createShell`, with a per-window id since two dialogs can
+be open at once) and hosts the same `TerminalPane` the workspace collapses to one
+row, directly above the footer. It carries the workspace's cwd sync both ways —
+the pane's folder is typed into the prompt, a `cd` at the command line moves the
+pane — and a running command takes the pane area and re-lists it when it ends,
+with a failed `cd` reported in the pane's notice. `Ctrl+O` expands the terminal,
+and `Alt+.` toggles the app-wide hide mode from the dialog as it does from a
+workspace, claimed with the other pane chords before the shell while the command
+line is collapsed. The command line is the dialog's default focus target (a save's
+name field still owns it at open), so typing goes to the shell; the dialog's keys
+are consumed before xterm sees them while the line is empty, and a typed line or
+an expanded terminal keeps its own keys.
 
 **The dialog opens on the app's remembered state, asked for through the same
 door.** The hide mode and the quick cd bookmarks are one answer for the whole app,

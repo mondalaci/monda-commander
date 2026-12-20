@@ -220,10 +220,14 @@ src/main/compress.ts     the 7z-backed archive writer (pure: no Electron): one
 src/renderer/src/App.vue global keyboard model, workspace stack, layout, focus
 src/renderer/src/picker/main.ts  the picker window's entry (`picker.html`): mounts
                                  Picker.vue instead of App.vue, sharing the preload
-                                 and the styles — no workspace, no shell
-src/renderer/src/picker/Picker.vue  the dialog: a drag header, one FilePanel, and
-                                 the accept/cancel footer; Enter answers on a file
-                                 and Escape cancels (keys are its own — see
+                                 and the styles — no workspace, no tabs
+src/renderer/src/picker/Picker.vue  the dialog: a drag header, one FilePanel, its
+                                 command line (`TerminalPane` over a local shell,
+                                 synced with the pane, Alt+. and Ctrl+O included),
+                                 and the accept/cancel footer (`Ctrl+S` answers a
+                                 save, `Alt+O` an open or choose-folder request);
+                                 Enter answers on a
+                                 file and Escape cancels (keys are its own — see
                                  docs/keybindings.md). A save request adds the
                                  name field the pane cannot supply, a request with
                                  portal filters adds the `Alt+F` file-type field:
@@ -444,6 +448,17 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   without one leaves the name alone. Do not drop the returned filter: FreeCAD's
   export format is chosen by it, so answering without it collapses every export
   to the first `.3mf` filter.
+- **The dialog is a pane, so it has the pane's command line and hide mode.**
+  `Picker.vue` creates a local shell (a per-window id, because two dialogs can
+  be open at once) and hosts the workspace's `TerminalPane` above its footer,
+  with the same two-way cwd sync, command settle/re-list/failed-`cd` notice and
+  `Ctrl+O` expansion as `useWorkspace.ts`. `Alt+.` toggles the app-wide hide
+  mode there too, and the accept button has a chord in every mode (`Ctrl+S` for
+  save, `Alt+O` for open / choose-folder, named in its hover text). The command
+  line is the dialog's default focus target (a save's
+  name field is focused at open); while it is collapsed the dialog consumes the
+  keys the pane owns before xterm sees them, and a typed line or an expanded
+  terminal keeps its own keys.
 - **Every platform's artifact is built on that platform**, by
   `.github/workflows/build.yml` — never cross-built from Linux. There are two
   native pieces: `node-pty` (whose prebuilds differ per OS and arch, and which

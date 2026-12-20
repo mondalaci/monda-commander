@@ -103,6 +103,20 @@ export const PICKER_SAVE_KEY = 'KeyS'
 export const PICKER_SAVE_LABEL = 'Ctrl+S'
 
 /**
+ * The chord that answers an open (or choose-folder) dialog from anywhere in it:
+ * `Alt+O`, the Open button's own mnemonic. `Enter` answers a file row and
+ * descends a folder, but a directory request, a marked set or a save-files
+ * request needs the accept button to have a key of its own, exactly as Save does
+ * with `Ctrl+S`. The picker has no other pane for the workspace's `Alt+O`
+ * (PanelOtherCd) to mean anything on. Spelled here so the handler and the
+ * button's hover text cannot disagree.
+ */
+export const PICKER_OPEN_KEY = 'KeyO'
+
+/** How the key is written in the dialog's tooltips. */
+export const PICKER_OPEN_LABEL = 'Alt+O'
+
+/**
  * The chord that puts the keyboard back in a save dialog's name field: `Alt+N`,
  * the mnemonic a GTK save dialog's field carries. `Down` leaves the field for
  * the listing, so this is the way back without the pointer — and it selects the
