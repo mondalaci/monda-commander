@@ -2774,11 +2774,13 @@ about its dependencies.
 
 A **mesh** format (STL, 3MF, OBJ, PLY, glTF) *is* its triangles, so nothing external
 is needed: main reads the bytes (`fs:read-model`) and the renderer parses them itself
-through three.js (`lib/model.ts`). No system tool, no scheme, no CSP change — the
-library is pure JavaScript, and Vite bundles it into the renderer on demand: the
+through three.js (`lib/model.ts`). No system tool and no new scheme — the library
+is pure JavaScript, and Vite bundles it into the renderer on demand: the
 viewer is an async component, so three and its loaders sit in their own chunk and
 are fetched when a row really is a model, exactly as Monaco is kept out of the main
-chunk. A **CAD** document
+chunk. A GLB’s embedded textures are turned into `blob:` URLs by `GLTFLoader` and
+fetched by `ImageBitmapLoader`; the renderer’s CSP allows `blob:` in `connect-src`
+(and `img-src` for the `<img>` fallback) so those embedded maps actually load. A **CAD** document
 (STEP, IGES, FreeCAD's own `.fcstd`) is a boundary representation, and no mesh loader
 can open one; the only thing that can is a CAD kernel. So main meshes it to STL
 through FreeCAD first (`MC_FREECAD`, one conversion per file, cached by identity,
@@ -3645,7 +3647,8 @@ settles.
 It lives in `src/renderer/index.html`. Dev-only allowances (`ws://localhost:*`,
 `'unsafe-inline'` styles) are required for Vite HMR, and `img-src data: mc-media:` /
 `media-src mc-media:` let a footer show a preview and a display stream an image,
-clip or audio file the renderer has no URL of its own for.
+clip or audio file the renderer has no URL of its own for. `blob:` in `connect-src`
+and `img-src` is for `GLTFLoader`’s embedded GLB textures.
 
 ### A hover text is the app's own chip, and a `title` is how one is written
 

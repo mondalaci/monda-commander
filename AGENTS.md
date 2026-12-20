@@ -2161,12 +2161,15 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   controls rather than stepping the folder (as it does for a PDF's scroll), and
   `stageMedia` is the wrapper `div` the reveal measures and moves, the canvas inside
   it being what draws.
-- **`three` is pure JS, bundled by Vite**, so the renderer CSP is untouched — no
-  `wasm-unsafe-eval`, no new scheme. It is one of the app's large renderer
-  dependencies (mermaid is the other), so `ModelViewer` is a
-  `defineAsyncComponent` (`FilePanel.vue`): three and its loaders sit in their own
-  lazy chunk, fetched when a row really is a model, exactly as Monaco is kept out
-  of the main chunk.
+- **`three` is pure JS, bundled by Vite**, so it needs no `wasm-unsafe-eval` — only
+  `blob:` in the CSP's `connect-src` and `img-src`, because `GLTFLoader` turns a
+  GLB's embedded textures into object URLs and `ImageBitmapLoader` fetches them.
+  Without it the texture loads fail, and a material with a white `emissiveFactor`
+  (boom-box, lantern, toy-car, water-bottle) renders as an unshaded white solid.
+  It is one of the app's large renderer dependencies (mermaid is the other), so
+  `ModelViewer` is a `defineAsyncComponent` (`FilePanel.vue`): three and its
+  loaders sit in their own lazy chunk, fetched when a row really is a model,
+  exactly as Monaco is kept out of the main chunk.
 
 ### Media codecs
 
