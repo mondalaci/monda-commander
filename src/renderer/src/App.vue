@@ -2287,11 +2287,19 @@ function saveDocEdit(): void {
  * through its discard check, an ordinary display through `exitStage`.
  */
 function leaveDisplay(): void {
-  if (docEdit.value !== null) closeDocEdit()
-  else if (sheetDirty.value) {
+  if (docEdit.value !== null) {
+    closeDocEdit()
+    return
+  }
+  if (sheetDirty.value) {
     discardSheet.value = true
     discardOpen.value = true
-  } else exitStage()
+    return
+  }
+  const source = stageSource.value
+  exitStage()
+  if (source !== null) setActive(source)
+  focusPanes()
 }
 
 /**
@@ -2334,7 +2342,9 @@ function cancelDiscard(): void {
 function confirmDiscard(): void {
   if (discardSheet.value) {
     discardSheet.value = false
+    const source = stageSource.value
     exitStage()
+    if (source !== null) setActive(source)
     focusPanes()
     return
   }

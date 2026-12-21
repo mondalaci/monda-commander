@@ -2185,10 +2185,12 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   `App.vue` pins `sheetHold` on that target while dirty, so moving the asking
   pane's cursor or starting another edit cannot unmount the grid and lose work.
   Leaving a dirty sheet (`Esc`, right-click, `Enter` toggling the display, a
-  workspace change) stages the same `ConfirmDiscard`; a successful save clears
-  the hold, refreshes the asking pane and keeps the same grid mounted (same path
-  is enough for a sheet — an mtime change from our own save must not reload it).
-  A sheet inside an archive or past the 8 MiB read ceiling is read-only.
+  workspace change) stages the same `ConfirmDiscard`; leaving a clean display
+  also switches the active pane back to the file list and returns the keyboard
+  there. A successful save clears the hold, refreshes the asking pane and keeps
+  the same grid mounted (same path is enough for a sheet — an mtime change from
+  our own save must not reload it). A sheet inside an archive or past the 8 MiB
+  read ceiling is read-only.
 - **A focused sheet owns its keys.** The app claims only `Escape` (cancel the cell
   editor, or leave/discard), `Tab` (switch pane), `Ctrl+S` (save) and `F1`; the
   grid's handler owns the rest, and `App.vue` returns before pane shortcuts, the
