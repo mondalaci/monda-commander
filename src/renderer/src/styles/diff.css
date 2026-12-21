@@ -2,9 +2,11 @@
  * The viewer's changed-line view (FileViewer.vue, lib/diff.ts): the lines a
  * file's working copy has added, changed or taken away since HEAD, shown
  * interleaved — the buffer's side tinted on the line itself, HEAD's removed side
- * painted as a view zone above it — in the panes' own git palette: green for an
- * addition, amber for a modification, red for a removal, so the editor and the
- * rows it was opened from speak the same hues.
+ * painted as a view zone above it — or side by side, with HEAD in a second
+ * read-only editor and blank spacers keeping the two sides level. The colours are
+ * the panes' own git palette: green for an addition, amber for a modification,
+ * red for a removal, so the editor and the rows it was opened from speak the
+ * same hues.
  *
  * The line's own tint is deliberately faint: the gutter bar and the
  * overview-ruler mark beside it carry the signal, and a line of text reads
@@ -60,6 +62,22 @@
   font-style: italic;
 }
 
+/* A find match painted into a removed line's own text, and the current one. */
+.monaco-editor .mc-diff-removed .mc-diff-find-match {
+  background: color-mix(in srgb, #f8a033 38%, transparent);
+}
+
+.monaco-editor .mc-diff-removed .mc-diff-find-current {
+  background: color-mix(in srgb, #f8a033 88%, transparent);
+  color: #1e1e1e;
+  border-radius: 1px;
+}
+
+/* The baseline editor's side of a side-by-side diff: the lines HEAD lost. */
+.monaco-editor .mc-diff-base-removed {
+  background: color-mix(in srgb, #c74e39 14%, transparent);
+}
+
 /*
  * The gutter bars sit at the left of the decoration strip, against the line
  * numbers, as a diff's do.
@@ -70,6 +88,21 @@
 
 .monaco-editor .mc-diff-modified-gutter {
   box-shadow: inset 3px 0 0 0 #e2c08d;
+}
+
+.monaco-editor .mc-diff-deleted-gutter {
+  box-shadow: inset 3px 0 0 0 #c74e39;
+}
+
+/* Blank lines reserving the other side's height where one side has more lines. */
+.monaco-editor .mc-diff-spacer {
+  background: color-mix(in srgb, var(--color-bg-alt) 55%, transparent);
+  background-image: repeating-linear-gradient(
+    135deg,
+    transparent 0 6px,
+    color-mix(in srgb, var(--color-border) 35%, transparent) 6px 7px
+  );
+  pointer-events: none;
 }
 
 /* A removal's own text is the inline zone, so the gutter only needs the cue the

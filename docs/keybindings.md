@@ -107,7 +107,19 @@ editor cannot show — a binary, or a read that fails — never opens it at all:
 pane says so in its notice, which `Escape` puts away. The editor wraps its lines
 by default and `Alt+Z` turns that off (the header's **Wrap** button is the same
 gesture by pointer); the choice is the app's for the session, so a file opened
-after switching it off opens unwrapped too,
+after switching it off opens unwrapped too. A file's changes against HEAD are
+not shown until asked for: `Alt+D` (or the header's **Diff** button) turns the
+inline diff on and off, and `Alt+S` (or **Side by side**) puts HEAD beside the
+working copy instead of interleaving its removed lines — turning side-by-side on
+also turns the diff on, and both choices last for the session. The find widget
+(`Ctrl+F`) searches both sides of a diff: in the inline view it searches the
+shown removed lines as well as the buffer, so a word that only HEAD held is
+still found, and in side by side there is one search field covering both the
+HEAD and working-copy halves — `Ctrl+F`, `F3`/`Shift+F3` and the next/previous
+controls work from either half, highlighting and revealing matches on both
+sides. While the find field (or another control in its widget) holds focus,
+`Escape` closes only the find widget and returns the keyboard to the editor; a
+further `Escape` closes the viewer/editor.
 
 `Shift+F4` edits a symlink itself: the `→ target` beside the row becomes an input
 holding the link's raw text, so a relative target stays relative to the link's own

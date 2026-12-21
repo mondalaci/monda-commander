@@ -3249,19 +3249,58 @@ prose as often as for code.
 
 ### The changed-line gutter is diffed in the renderer
 
-A changed file opened in the viewer shows what its working copy has done to HEAD,
-with both sides of each change on screen: the buffer's lines as a faint tint and a
+A file's changes against HEAD are hidden by default — opening a file to read it
+must not arrive already marked up — and the header's **Diff** button (`Alt+D`)
+turns them on and off. They can be shown two ways: **inline**, with both sides of
+each change interleaved on screen — the buffer's lines as a faint tint and a
 gutter bar (green for an addition, amber for a change), and HEAD's removed lines
-drawn inline above the run they were replaced by, on the same removal tint, so a
+drawn above the run they were replaced by, on the same removal tint, so a
 modification reads as its old line then its new one and a removal reads as the old
-line alone. A triangle is left in the gutter at each removal and a mark sits in
-the overview ruler for every run. It is the same question the panes' dots answer,
-asked of the file rather than the listing, and it is drawn in the same palette
-(`DIFF_COLORS`, read from `gitMark.ts`, so the editor and the rows cannot drift
-apart). **The baseline is HEAD and not the index** on purpose: a change already
-staged still reads as changed from the last commit, which is what the pane's own
-dot says about it, where a diff against the index would blank the view for a file
-the row is still showing as modified.
+line alone — or **side by side** (`Alt+S`, or the header's **Side by side**
+button), with HEAD in a second read-only Monaco editor beside the working copy.
+Both choices are session preferences like the wrap choice, and asking for a diff
+of a clean file is what makes the viewer fetch its baseline for the first time.
+A triangle is left in the gutter at each removal and a mark sits in the overview
+ruler for every run. It is the same question the panes' dots answer, asked of the
+file rather than the listing, and it is drawn in the same palette (`DIFF_COLORS`,
+read from `gitMark.ts`, so the editor and the rows cannot drift apart). **The
+baseline is HEAD and not the index** on purpose: a change already staged still
+reads as changed from the last commit, which is what the pane's own dot says
+about it, where a diff against the index would blank the view for a file the row
+is still showing as modified.
+
+**Side by side is the same comparison and the same decoration builder, split
+across two models.** The baseline editor is read-only, in the same language and
+theme, and its removed lines are tinted on the left while the buffer's added and
+changed lines are tinted on the right, with the changed stretch still pointed
+out within a paired line on both sides. Each change whose line counts differ leaves blank view zones on the
+shorter side (`sideBySideSpacers` in `lib/diff.ts`), equal to the difference, so
+identical lines below stay level on both halves; the two editors then share one
+scroll position, copied between them under a guard. Wrapping is turned off while
+side by side so a line is always one line height and the spacer arithmetic stays
+exact; the wrap preference returns when the diff leaves that layout. The label
+strip names the two sides HEAD and Working copy.
+
+**One find widget searches removed lines and both halves of a side-by-side
+diff** (`lib/diffFind.ts`). In the inline diff a removed line lives only in a
+view zone, not in the buffer's model, so Monaco's find widget used to report "No
+results" for a word that was on screen. In side by side the baseline is a
+second editor with its own model, and the viewer had two separate searches
+instead of one field over both halves. The bridge attaches to the primary find
+controller's model when its widget opens, searches the secondary side — the
+drawn removed lines inline, or the whole baseline model side by side — with the
+same options as the buffer's search (case, regex, whole word and search scope),
+merges those matches into the widget's ordered match list, and maps each one to
+a distinct zero-width position in the primary model so Monaco's count,
+next/previous navigation and reveal work with a real range. Side-by-side match
+ordering and synthetic positions follow the aligned visual rows the spacers
+produce, so matches on one row read left half then right half; the baseline
+matches are decorated in the baseline editor and a baseline current match is
+selected and revealed there as well. The inline current removed match is
+highlighted in its row. The baseline editor has no find widget of its own: its
+`Ctrl+F`, `F3`/`Shift+F3` and replace keys open or drive the primary editor's
+unified find. Replace and replace-all still act only on the editable buffer,
+since a removed line or the read-only baseline has nothing to rewrite.
 
 **The exact changed stretch is pointed at on top of the line's faint tint.** A
 run that sets an equal number of baseline and buffer lines against each other —
@@ -3306,15 +3345,16 @@ thing is debounced so a keystroke does not re-run it for every character. Lines
 are compared without their terminators, so a checkout that shifted line endings
 under `core.autocrlf` does not read as a whole-file change.
 
-**A baseline is read as soon as it is needed, and never before.** App.vue asks for
-it when the pane's own git view already marks the file as changed, so a file that
-is changed when opened has its diff on screen from the first paint. Every other
-file has no baseline until the buffer is *edited*: the viewer then fetches one for
-itself and starts diffing, which is what makes a clean file opened and changed here
-show its diff without being closed and reopened — and what keeps a file that is
-only being looked at from ever costing a `git show`. The answer, once given, is
-settled: a path outside a repository, a symlink and an oversized blob each leave
-the view empty and are not asked again.
+**A baseline is read as soon as it is needed, and never before.** App.vue still
+asks for it when the pane's own git view already marks the file as changed, so a
+changed file's first diff toggle is immediate, though the diff stays hidden until
+the toggle asks for it. Every other file has no baseline until the viewer needs
+one: turning **Diff** on (even on a clean file, to show that it has no changes)
+or editing the buffer while the diff is on makes the viewer fetch one. A file
+that is only looked at with the diff off costs no `git show`, and a clean file
+edited here still gets its diff as soon as it is shown. The answer, once given,
+is settled: a path outside a repository, a symlink and an oversized blob each
+leave the view plain with a short header notice and are not asked again.
 
 Main answers `git:file-base` with `git show HEAD:<rel>`. A path HEAD has no blob
 for is new content — a new, staged-add or untracked file — and comes back empty, so

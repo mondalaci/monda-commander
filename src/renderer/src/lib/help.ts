@@ -1,5 +1,6 @@
 import { COMMIT_KEY } from '@shared/git'
 import { EDITOR_WRAP_KEY } from '@shared/editorWrap'
+import { EDITOR_DIFF_KEY, EDITOR_DIFF_SPLIT_KEY } from '@shared/editorDiff'
 import { HIDE_MODE_KEY } from '@shared/hide'
 import { PDF_FIT_PAGE_KEY, PDF_FIT_WIDTH_KEY, PDF_ZOOM_IN_KEY, PDF_ZOOM_OUT_KEY } from '@shared/pdf'
 import { QUICK_CD_KEY } from '@shared/quickCd'
@@ -228,6 +229,8 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
     const hints = [key(['Esc'], 'close'), key(['Ctrl+F'], 'find in the file')]
     if (ctx.viewerMode === 'edit') hints.push(key(['Ctrl+S'], 'save'))
     hints.push(key([EDITOR_WRAP_KEY], 'wrap long lines'))
+    hints.push(key([EDITOR_DIFF_KEY], 'show/hide diff against HEAD'))
+    hints.push(key([EDITOR_DIFF_SPLIT_KEY], 'side-by-side diff'))
     return [
       {
         id: 'viewer',
@@ -353,6 +356,8 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
         key(['Ctrl+S'], 'save'),
         key(['Esc'], 'close'),
         key([EDITOR_WRAP_KEY], 'wrap long lines'),
+        key([EDITOR_DIFF_KEY], 'show/hide diff against HEAD'),
+        key([EDITOR_DIFF_SPLIT_KEY], 'side-by-side diff'),
         key(['Ctrl+U'], 'swap sides'),
         key([], 'The other pane previews the document as it is typed.')
       ]

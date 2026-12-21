@@ -4130,6 +4130,16 @@ function canOpenHelp(): boolean {
   )
 }
 
+/**
+ * Whether a key is aimed at Monaco's find widget. Escape there belongs to the
+ * widget — it closes the field and returns the keyboard to its editor — not to
+ * the app's capture handler, which would otherwise close the whole viewer or
+ * in-pane editor before Monaco saw the key.
+ */
+function inFindWidget(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest('.find-widget') !== null
+}
+
 function onKeydown(event: KeyboardEvent): void {
   // A key handed to the terminal is re-dispatched as a synthetic event, which the
   // capture listener here would otherwise see as a second key and hand on again.
@@ -4335,6 +4345,7 @@ function onKeydown(event: KeyboardEvent): void {
   // wherever the keyboard is — on the preview as readily as in the buffer.
   if (docEdit.value !== null) {
     if (event.key === 'Escape') {
+      if (inFindWidget(event.target)) return
       consume(event)
       closeDocEdit()
       return
@@ -4371,6 +4382,7 @@ function onKeydown(event: KeyboardEvent): void {
   // it. This also covers the error state, where no editor was created to close.
   if (viewerPath.value !== null) {
     if (event.key === 'Escape') {
+      if (inFindWidget(event.target)) return
       consume(event)
       closeViewer()
     }

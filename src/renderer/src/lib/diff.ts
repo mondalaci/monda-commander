@@ -53,6 +53,13 @@ export interface LineChange {
    */
   afterLine: number
   /**
+   * The mirror of `afterLine` for a run with no baseline lines: the baseline
+   * line an insertion sits after, or 0 above its first line. It is what lets
+   * the side-by-side view put a blank spacer on the baseline side exactly where
+   * the working copy gained lines. Zero when the run has baseline lines.
+   */
+  baseAfterLine: number
+  /**
    * For a run that sets an equal number of baseline and buffer lines against each
    * other, the changed stretch within each pair, indexed from the run's first
    * line — the exact difference the viewer highlights more strongly than the
@@ -134,8 +141,10 @@ export function diffLineArrays(a: string[], b: string[]): LineChange[] {
       currentStart: hasCurrent ? head + run.currentStart + 1 : 0,
       currentEnd: hasCurrent ? head + run.currentEnd : 0,
       // A run with buffer lines is anchored above them; a removal has none, so it
-      // names the line it sat after — or the top of the file.
+      // names the line it sat after — or the top of the file. The baseline's
+      // mirror answers the same question for an insertion.
       afterLine: hasCurrent ? 0 : head + run.anchor,
+      baseAfterLine: hasBase ? 0 : head + run.baseAnchor,
       spans
     }
   })
@@ -182,6 +191,8 @@ interface RegionRun {
   currentEnd: number
   /** For a deletion-only run, the current line the removed block sat after. */
   anchor: number
+  /** For an insertion-only run, the baseline line the added block sits after. */
+  baseAnchor: number
 }
 
 /**
@@ -195,7 +206,7 @@ function align(a: string[], b: string[]): RegionRun[] {
 
   if (n === 0 && m === 0) return []
   if (n === 0 || m === 0 || n * m > MAX_CELLS) {
-    return [{ baseStart: 0, baseEnd: n, currentStart: 0, currentEnd: m, anchor: 0 }]
+    return [{ baseStart: 0, baseEnd: n, currentStart: 0, currentEnd: m, anchor: 0, baseAnchor: 0 }]
   }
 
   // dp[i][j] is the length of the longest common subsequence of a[0..i) and
@@ -266,7 +277,12 @@ function align(a: string[], b: string[]): RegionRun[] {
         baseEnd: 0,
         currentStart: 0,
         currentEnd: 0,
-        anchor: step.j
+        anchor: step.j,
+        // `step.i` is the number of baseline lines consumed before this run. For
+        // an insertion-only run it stays put throughout, so it is the insertion
+        // point in the baseline; for any other run the baseline side uses the
+        // run's own baseStart/baseEnd instead.
+        baseAnchor: step.i
       }
       runs.push(run)
     }
@@ -297,7 +313,8 @@ function align(a: string[], b: string[]): RegionRun[] {
  */
 export function diffDecorations(
   monaco: typeof MonacoApi,
-  changes: LineChange[]
+  changes: LineChange[],
+  layout: 'inline' | 'split' = 'inline'
 ): MonacoApi.editor.IModelDeltaDecoration[] {
   const decorations: MonacoApi.editor.IModelDeltaDecoration[] = []
 
@@ -334,8 +351,10 @@ export function diffDecorations(
       continue
     }
 
-    // A removal has no buffer line to tint; its removed text is the viewer's
-    // inline zone, and all that is left here is the cue in the gutter.
+    // In the inline view a removal has no buffer line to tint; its removed text
+    // is the viewer's view zone, and all that is left here is the cue in the
+    // gutter. Side by side, the baseline editor is where the removal is drawn.
+    if (layout === 'split') continue
     const at = Math.max(1, change.afterLine)
     decorations.push({
       range: new monaco.Range(at, 1, at, 1),
@@ -351,4 +370,90 @@ export function diffDecorations(
   }
 
   return decorations
+}
+
+/**
+ * The baseline editor's half of the side-by-side diff: every line HEAD held and
+ * the working copy no longer has, tinted red with its changed stretch pointed
+ * out more strongly, in the same palette the inline removal zone uses.
+ */
+export function baseDiffDecorations(
+  monaco: typeof MonacoApi,
+  changes: LineChange[]
+): MonacoApi.editor.IModelDeltaDecoration[] {
+  const decorations: MonacoApi.editor.IModelDeltaDecoration[] = []
+
+  for (const change of changes) {
+    if (change.baseStart === 0) continue
+
+    decorations.push({
+      range: new monaco.Range(change.baseStart, 1, change.baseEnd, 1),
+      options: {
+        isWholeLine: true,
+        className: 'mc-diff-base-removed',
+        linesDecorationsClassName: 'mc-diff-deleted-gutter',
+        linesDecorationsTooltip: 'Removed since HEAD',
+        overviewRuler: {
+          color: DIFF_COLORS.deleted,
+          position: monaco.editor.OverviewRulerLane.Left
+        }
+      }
+    })
+
+    if (change.spans !== null) {
+      for (let k = 0; k < change.spans.length; k += 1) {
+        const span = change.spans[k]
+        if (!span || span.baseEnd <= span.baseStart) continue
+        const line = change.baseStart + k
+        decorations.push({
+          range: new monaco.Range(line, span.baseStart + 1, line, span.baseEnd + 1),
+          options: { inlineClassName: 'mc-diff-removed-inline' }
+        })
+      }
+    }
+  }
+
+  return decorations
+}
+
+/**
+ * The blank lines side-by-side needs on the shorter side of each change so the
+ * identical lines below it stay level on both halves. Without them the two
+ * editors drift apart by every line added or removed above the viewport, and a
+ * shared scroll position would point at different text on each side.
+ */
+export interface SideBySideSpacer {
+  side: 'base' | 'current'
+  /** Model line to insert the blank block after; 0 is above the first line. */
+  afterLine: number
+  lines: number
+}
+
+export function sideBySideSpacers(changes: LineChange[]): SideBySideSpacer[] {
+  const spacers: SideBySideSpacer[] = []
+
+  for (const change of changes) {
+    const baseCount = change.baseStart > 0 ? change.baseEnd - change.baseStart + 1 : 0
+    const currentCount = change.currentStart > 0 ? change.currentEnd - change.currentStart + 1 : 0
+
+    if (currentCount === 0 && baseCount > 0) {
+      spacers.push({ side: 'current', afterLine: change.afterLine, lines: baseCount })
+    } else if (baseCount === 0 && currentCount > 0) {
+      spacers.push({ side: 'base', afterLine: change.baseAfterLine, lines: currentCount })
+    } else if (baseCount > currentCount) {
+      spacers.push({
+        side: 'current',
+        afterLine: change.currentEnd,
+        lines: baseCount - currentCount
+      })
+    } else if (currentCount > baseCount) {
+      spacers.push({
+        side: 'base',
+        afterLine: change.baseEnd,
+        lines: currentCount - baseCount
+      })
+    }
+  }
+
+  return spacers
 }

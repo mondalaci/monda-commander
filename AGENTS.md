@@ -370,10 +370,14 @@ src/renderer/src/lib/commit.ts        a pane's git view -> the commit list's cha
 src/renderer/src/lib/diff.ts          the viewer's changed-line view: a line diff
                                       against a HEAD baseline, the changed stretch
                                       within a modified pair trimmed to what differs
-                                      and highlighted more strongly, and the Monaco
-                                      decorations the buffer's side is drawn with
-                                      (styles/diff.css; the removed side is a view
-                                      zone, built in FileViewer.vue)
+                                      and highlighted more strongly, the Monaco
+                                      decorations for both inline and side-by-side
+                                      views, and the side-by-side alignment spacers
+                                      (styles/diff.css; the inline removed side is a
+                                      view zone, built in FileViewer.vue)
+src/renderer/src/lib/diffFind.ts      the inline diff's find bridge: searches the
+                                      removed lines the find widget cannot see and
+                                      folds their matches into its navigation
 src/renderer/src/lib/hideAnimation.ts how a change to what the hide mode covers is
                                       shown: covered rows squeezed out where they
                                       stood, the rest closing the gap by sliding,
@@ -2277,27 +2281,33 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   re-registers each loaded language's provider from the other theme's colour map
   and calls `editor.setTheme` — the grammar is not reloaded. Fence highlighting in
   the document viewer is the same highlighter (`highlightCode`).
-- **The changed-line view is diffed in the renderer and shown interleaved**,
-  against a HEAD baseline main reads (`git:file-base`, `git show HEAD:<rel>`):
-  `lib/diff.ts` is a plain LCS over the two files' lines with the common
-  head/tail trimmed first, so the marks update live as the buffer is edited
-  (debounced) rather than being a snapshot that drifts under the caret. The
-  buffer's side is a tinted line and a gutter bar (green added, amber modified);
-  HEAD's removed side has no buffer line to tint, so the viewer draws it as an
-  inline **view zone** above the run, in the editor's own font and line height
-  (`removedLinesNode`), with a triangle left in the gutter and a red ruler mark.
-  A run that pairs an equal number of baseline and buffer lines is matched line by
-  line and each pair's common ends trimmed (`lineSpan`), and the stretch that
-  actually differs is highlighted more strongly — an inline decoration on the
-  buffer's line, a span inside the removed zone — so a one-character edit does not
-  read as a rewritten line; a run that does not line up one to one keeps the
-  whole-line tint alone.
-  Lines are compared without their terminators, so a CRLF checkout does not
-  differ from the LF blob. App.vue reads the baseline eagerly for a file the
-  pane already marks changed, so its diff is on screen at open; every other file
-  has the viewer fetch its own baseline the first time the buffer is *edited*, so
-  a clean file opened and changed shows its diff without being reopened and a
-  file only looked at costs nothing. An ignored path gets no baseline (a
+- **The changed-line view is diffed in the renderer and hidden until asked
+  for**, against a HEAD baseline main reads (`git:file-base`, `git show
+  HEAD:<rel>`): `Alt+D`/the header's **Diff** button toggles it, and
+  `Alt+S`/**Side by side** puts HEAD in a second read-only editor beside the
+  working copy instead of interleaving it. `lib/diff.ts` is a plain LCS over the
+  two files' lines with the common head/tail trimmed first, so the marks update
+  live as the buffer is edited (debounced) rather than being a snapshot that
+  drifts under the caret. The buffer's side is a tinted line and a gutter bar
+  (green added, amber modified); HEAD's removed side has no buffer line to tint
+  in the inline view, so the viewer draws it as a **view zone** above the run, in
+  the editor's own font and line height (`removedLinesNode`), with a triangle
+  left in the gutter and a red ruler mark. Side by side tints the removed lines
+  in the baseline editor, and `sideBySideSpacers` inserts blank zones on the
+  shorter side of each change so the two editors stay level and sync scroll;
+  wrapping is off in that layout. A run that pairs equal baseline and buffer
+  lines is matched line by line and each pair's common ends trimmed (`lineSpan`),
+  and the stretch that actually differs is highlighted more strongly. Lines are
+  compared without their terminators, so a CRLF checkout does not differ from the
+  LF blob. Both diff preferences are session-wide and off by default; App.vue
+  still prefetches a changed file's baseline, and any file fetches its own the
+  first time the diff is turned on (or the buffer is edited while it is shown).
+  `lib/diffFind.ts` gives one find widget both sides of the diff: inline it
+  searches the removed view zones too, mapping their matches onto the anchor
+  line beside each zone; side by side it searches the baseline model as well,
+  orders matches by the aligned visual rows, highlights them in the baseline
+  editor and routes the baseline's own find keys to the primary widget. An
+  ignored path gets no baseline (a
   `truncated` read or a symlink gets none either, because the part that could not
   be shown — or the link's own text — would read as a whole file of deletions);
   a path HEAD has no blob for reads as wholly added. The palette is the panes'
