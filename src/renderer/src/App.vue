@@ -185,6 +185,8 @@ const inactivePane = computed(() => activeWorkspace.value.inactivePane.value)
  */
 const leftPaneTarget = computed(() => activeWorkspace.value.paneTarget('left'))
 const rightPaneTarget = computed(() => activeWorkspace.value.paneTarget('right'))
+const leftPaneApi = computed(() => activeWorkspace.value.paneApi('left'))
+const rightPaneApi = computed(() => activeWorkspace.value.paneApi('right'))
 const activePanePath = computed(() => activeWorkspace.value.activePanePath.value)
 const terminalExpanded = computed(() => activeWorkspace.value.terminalExpanded.value)
 const terminalFocused = computed(() => activeWorkspace.value.terminalFocused.value)
@@ -196,11 +198,15 @@ const terminalFocused = computed(() => activeWorkspace.value.terminalFocused.val
  * across the whole pane row instead (the overlay in the template). `null` once
  * the relay is up, and null too when only one pane is connecting — a pane
  * re-pointed on its own waits in its own box, where the gesture was made.
+ * It takes the two panes sharing the *same* target API, not merely naming the
+ * same host: two panes each re-pointed to that host are two gestures and each
+ * waits in its own pane, even while both are connecting.
  */
 const connectShared = computed(
   () =>
     left.value.state.connectPhase !== null &&
     right.value.state.connectPhase !== null &&
+    leftPaneApi.value === rightPaneApi.value &&
     leftPaneTarget.value.id === rightPaneTarget.value.id
 )
 const connectPhase = computed(() =>
