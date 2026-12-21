@@ -1490,9 +1490,20 @@ const previewWaiting = computed(() => footerTall.value && !previewVisible.value)
  * fetches only the metadata and the frames it needs rather than a preview's
  * worth of a file that can be a hundred megabytes long.
  */
-function mediaUrlFor(path: string, from = 0, targetId = 'local'): string {
-  const base = `${MEDIA_SCHEME}://file/?target=${encodeURIComponent(targetId)}&path=${encodeURIComponent(path)}`
-  return from > 0 ? `${base}&from=${from}` : base
+function mediaUrlFor(path: string, from = 0, targetId = 'local', version = ''): string {
+  let url = `${MEDIA_SCHEME}://file/?target=${encodeURIComponent(targetId)}&path=${encodeURIComponent(path)}`
+  if (from > 0) url += `&from=${from}`
+  if (version !== '') url += `&v=${encodeURIComponent(version)}`
+  return url
+}
+
+/**
+ * A file's identity in a stream URL: a media element only fetches again when
+ * its `src` changes, so an external rewrite under the same path needs a new URL
+ * — otherwise an already-loaded element keeps its old bytes and fires no `load`.
+ */
+function mediaVersionFor(target: PreviewTarget): string {
+  return `${target.size}:${target.mtimeMs}`
 }
 
 /**
@@ -1509,7 +1520,12 @@ const stageFrom = ref(0)
 const videoUrl = computed(() => {
   const target = previewTarget.value
   if (!target || target.kind !== 'video') return null
-  return mediaUrlFor(target.path, target.encode ? footerFrom.value : 0, api.target.id)
+  return mediaUrlFor(
+    target.path,
+    target.encode ? footerFrom.value : 0,
+    api.target.id,
+    mediaVersionFor(target)
+  )
 })
 
 /**
@@ -1520,7 +1536,7 @@ const videoUrl = computed(() => {
 const audioUrl = computed(() => {
   const target = previewTarget.value
   if (!target || target.kind !== 'audio') return null
-  return mediaUrlFor(target.path, 0, api.target.id)
+  return mediaUrlFor(target.path, 0, api.target.id, mediaVersionFor(target))
 })
 
 const showImage = computed(() => previewTarget.value?.kind === 'image' && frame.value !== null)
@@ -2056,7 +2072,12 @@ let contentBlur: Animation | null = null
 const stageVideoUrl = computed(() => {
   const stage = shownStage.value
   if (!stage || stage.target.kind !== 'video') return null
-  return mediaUrlFor(stage.target.path, stage.target.encode ? stageFrom.value : 0, stage.api.target.id)
+  return mediaUrlFor(
+    stage.target.path,
+    stage.target.encode ? stageFrom.value : 0,
+    stage.api.target.id,
+    mediaVersionFor(stage.target)
+  )
 })
 
 /**
@@ -2582,7 +2603,12 @@ async function loadStage(stage: StageRequest): Promise<void> {
   // the host) through `mc-media` as its original bytes. An archive entry has no
   // file to stream and still travels as a data URL.
   if (!isArchivePath(stage.target.path)) {
-    stageFrame.value = mediaUrlFor(stage.target.path, 0, stage.api.target.id)
+    stageFrame.value = mediaUrlFor(
+      stage.target.path,
+      0,
+      stage.api.target.id,
+      mediaVersionFor(stage.target)
+    )
     return
   }
 
@@ -7780,6 +7806,7 @@ function onRelinkBlur(): void {
                  stepping past its end stops there too. A click on the picture
                  itself pauses or resumes. -->
             <video
+              :key="previewKeyFor(shownStage?.target ?? null) ?? undefined"
               ref="stageMedia"
               :src="stageVideoUrl ?? undefined"
               muted
@@ -8192,6 +8219,7 @@ function onRelinkBlur(): void {
 
           <img
             v-else-if="showStageImage"
+            :key="previewKeyFor(shownStage?.target ?? null) ?? undefined"
             ref="stageMedia"
             :src="stageFrame ?? undefined"
             alt=""
