@@ -1929,6 +1929,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
 
 - **A display is a mode of the panes, not a third overlay.** `Enter` hands media
   to the *other* pane; the cursor stays and the asking pane keeps the keyboard.
+  `Ctrl+Alt+Enter` does the same and eases the asking pane down to a third
+  (`PREVIEW_SPLIT`), giving the preview the larger share; leaving the preview
+  eases the split back, unless the user dragged the divider meanwhile.
   The listing is blurred behind it (`filter` + `clip-path: inset(0)`). What shows
   is derived from the cursor (`stageTarget`). `Tab` is claimed; `Ctrl+U` carries
   the display. The reveal grows out of / shrinks back onto the footer thumbnail;

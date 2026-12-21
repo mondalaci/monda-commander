@@ -121,6 +121,9 @@ function rowHints(ctx: HelpContext): HelpHint[] {
     key(['F3'], 'view'),
     key(['F4'], 'edit'),
     key(['Ctrl+Enter'], 'full screen'),
+    ...(ctx.previewKind !== null && ctx.previewKind !== 'audio'
+      ? [key(['Ctrl+Alt+Enter'], 'preview wider in the other pane')]
+      : []),
     key(['Shift+Enter'], 'open with the system'),
     key(['Alt+O'], 'show in the other pane'),
     key(['Shift+F6'], 'rename'),
@@ -138,6 +141,7 @@ function previewHints(kind: PreviewKind): HelpHint[] {
     case 'video':
       return [
         key(['Enter', 'double-click'], 'enlarge in the other pane'),
+        key(['Ctrl+Alt+Enter'], 'widen the preview pane'),
         key(['click'], 'play / pause'),
         key(['wheel'], 'seek'),
         key(['triple-click'], 'full screen')
@@ -145,17 +149,20 @@ function previewHints(kind: PreviewKind): HelpHint[] {
     case 'pdf':
       return [
         key(['Enter', 'double-click'], 'open in the other pane'),
+        key(['Ctrl+Alt+Enter'], 'widen the preview pane'),
         key(['←', '→'], 'turn the page'),
         key(['triple-click'], 'full screen')
       ]
     case 'model':
       return [
         key(['Enter', 'double-click'], 'enlarge in the other pane'),
+        key(['Ctrl+Alt+Enter'], 'widen the preview pane'),
         key(['triple-click'], 'full screen')
       ]
     case 'image':
       return [
         key(['Enter', 'double-click'], 'enlarge in the other pane'),
+        key(['Ctrl+Alt+Enter'], 'widen the preview pane'),
         key(['triple-click'], 'full screen')
       ]
     case 'audio':

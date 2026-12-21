@@ -823,7 +823,10 @@ const stageAnimation = ref(0)
 
 watch(stageSide, (side) => {
   if (side !== null) stageAnimation.value += 1
-  else documentSelectionText = ''
+  else {
+    documentSelectionText = ''
+    restorePreviewSplit()
+  }
 })
 
 // A remembered selection belongs to the file it was made in, and to the display
@@ -1044,6 +1047,27 @@ function showStage(side: PanelSide): void {
   stageSide.value = side === 'left' ? 'right' : 'left'
 }
 
+/**
+ * Ctrl+Alt+Enter: open the preview pane on the cursor's media and shrink the
+ * asking pane, easing the divider so the preview gets the larger share of the
+ * row. A preview that is already up — from Enter, or from an earlier press — is
+ * widened rather than reopened. Closing the preview eases the split back to what
+ * it was, unless the divider was moved in the meantime.
+ */
+function openPreviewPane(side: PanelSide): void {
+  const pane = side === 'left' ? left.value : right.value
+  const target = previewTargetFor(pane.current())
+  if (target === null || target.kind === 'audio') return
+  if (stageSide.value !== null && stageSource.value !== side) return
+  if (stageSide.value === null) {
+    showStage(side)
+    if (stageSide.value === null) return
+  }
+
+  if (previewSplitRestore === null) previewSplitRestore = splitRatio.value
+  animateSplit(side === 'left' ? PREVIEW_SPLIT : 1 - PREVIEW_SPLIT)
+}
+
 function exitStage(): void {
   stageSide.value = null
   stageFullscreen.value = false
@@ -1222,6 +1246,13 @@ const MAX_SPLIT = 0.85
 /** A drag that ends this near the middle reads as centred, so the handle snaps. */
 const SPLIT_SNAP = 0.02
 
+/**
+ * The asking pane's share of the row while Ctrl+Alt+Enter has widened the
+ * preview pane: enough to go on navigating the listing, leaving the preview two
+ * thirds of the window.
+ */
+const PREVIEW_SPLIT = 0.3
+
 const splitRatio = ref(DEFAULT_SPLIT)
 
 /**
@@ -1231,6 +1262,13 @@ const splitRatio = ref(DEFAULT_SPLIT)
  */
 const splitAnimating = ref(false)
 let splitAnimationTimer: ReturnType<typeof setTimeout> | null = null
+
+/**
+ * The split to ease back to when the widened preview is left, or null when no
+ * preview is holding one — including after the user has moved the divider
+ * themselves, which makes the new split theirs to keep.
+ */
+let previewSplitRestore: number | null = null
 
 /** Off-centre is what puts the re-centre button on the handle. */
 const splitCentered = computed(() => splitRatio.value === DEFAULT_SPLIT)
@@ -1256,15 +1294,33 @@ function clampSplit(ratio: number): number {
   return Math.min(MAX_SPLIT, Math.max(MIN_SPLIT, ratio))
 }
 
-function centerSplit(): void {
-  if (splitRatio.value === DEFAULT_SPLIT) return
+function animateSplit(ratio: number): void {
+  if (splitRatio.value === ratio) return
   if (splitAnimationTimer !== null) clearTimeout(splitAnimationTimer)
   splitAnimating.value = true
-  splitRatio.value = DEFAULT_SPLIT
+  splitRatio.value = ratio
   splitAnimationTimer = setTimeout(() => {
     splitAnimating.value = false
     splitAnimationTimer = null
   }, 200)
+}
+
+function centerSplit(): void {
+  if (splitRatio.value === DEFAULT_SPLIT) return
+  // The re-centre is a split the user chose, so the preview must not undo it.
+  previewSplitRestore = null
+  animateSplit(DEFAULT_SPLIT)
+}
+
+/**
+ * Ease the divider back to what it was before the preview widened it. A drag
+ * while the preview was up cleared the saved ratio, so the panes stay where the
+ * user put them.
+ */
+function restorePreviewSplit(): void {
+  const restore = previewSplitRestore
+  previewSplitRestore = null
+  if (restore !== null) animateSplit(restore)
 }
 
 /**
@@ -1291,6 +1347,9 @@ function startSplitDrag(event: PointerEvent): void {
   const startRatio = splitRatio.value
 
   const move = (moveEvent: PointerEvent): void => {
+    // A drag is the user taking the split into their own hands: the preview's
+    // leave must not put it back.
+    previewSplitRestore = null
     const ratio = clampSplit(startRatio + (moveEvent.clientX - startX) / span)
     splitRatio.value = Math.abs(ratio - DEFAULT_SPLIT) <= SPLIT_SNAP ? DEFAULT_SPLIT : ratio
   }
@@ -3993,6 +4052,24 @@ function handlePaneKey(event: KeyboardEvent): void {
     }
     copyEntryChoice(event.shiftKey ? 'path' : 'name')
     consume(event)
+    return
+  }
+
+  // Ctrl+Alt+Enter opens the preview pane and gives it the room: the asking
+  // pane shrinks to a third while the preview takes the rest, and leaving the
+  // preview eases the split back to what it was. Like Ctrl+Enter it is claimed
+  // only with an empty command line and no search box up.
+  if (
+    event.ctrlKey &&
+    event.altKey &&
+    !event.shiftKey &&
+    !event.metaKey &&
+    event.key === 'Enter' &&
+    !searching &&
+    !hasInput
+  ) {
+    consume(event)
+    openPreviewPane(activeSide.value)
     return
   }
 
