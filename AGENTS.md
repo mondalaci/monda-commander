@@ -200,6 +200,8 @@ src/shared/viewMode.ts   the pane's two view modes (details/thumbnails), the cyc
 src/main/thumbnail.ts    tiles and clip posters read from main: an image decoded
                          and shrunk to a tile, one frame of a video through ffmpeg,
                          LRU-cached; fs:thumbnail (local only)
+src/shared/panes.ts     the pane-centring key (Ctrl+Alt+0) and the divider
+                         button's tooltip
 src/shared/quickCd.ts    the quick cd key and the two tooltips the title-bar
                          button is spoken with
 src/shared/git.ts        the commit key (Ctrl+G) and the git chip's tooltip,
@@ -1932,6 +1934,9 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   `Ctrl+Alt+Enter` does the same and eases the asking pane down to a third
   (`PREVIEW_SPLIT`), giving the preview the larger share; leaving the preview
   eases the split back, unless the user dragged the divider meanwhile.
+  `Ctrl+Alt+0` centers an off-centre split (the divider button's keyboard
+  door, with the key and tooltip spelled in `shared/panes.ts`), clearing the
+  preview's remembered split so leaving the preview keeps the centre.
   The listing is blurred behind it (`filter` + `clip-path: inset(0)`). What shows
   is derived from the cursor (`stageTarget`). `Tab` is claimed; `Ctrl+U` carries
   the display. The reveal grows out of / shrinks back onto the footer thumbnail;
@@ -2160,8 +2165,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   selects a range, `Delete`/`Backspace` clears the selection, `Ctrl+C`/`Ctrl+V`
   copy and paste TSV, `Ctrl+Z`/`Ctrl+Shift+Z` undo and redo, and `Ctrl+S` saves.
   The toolbar offers Undo, Redo, add/delete row and column, and Save. Row
-  windowing keeps large files responsive; clicking a column or row header selects
-  that whole column or row. `Tab` keeps the app's pane-switch gesture rather than
+  windowing keeps large files responsive; column widths are measured from each
+  column's widest value (clamped 56–420px) so narrow fields stay compact and long
+  notes get room. Clicking a column or row header selects that whole column or row.
+  `Tab` keeps the app's pane-switch gesture rather than
   moving between cells: from the file list it switches to the spreadsheet pane
   and focuses its grid, while from the grid or a cell editor it commits the edit
   (through the blur), switches back to the file-list pane and returns the

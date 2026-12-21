@@ -1,8 +1,9 @@
 /* A CSV/TSV sheet shown in the preview pane. The pane supplies the box and the
-   reveal; the grid is the editor. Cell geometry is mirrored in
-   SpreadsheetViewer.vue (46px row header, 132px columns, 24px rows, 26px
-   header), so the virtualized window and reveal arithmetic line up with what
-   the browser lays out. */
+   reveal; the grid is the editor. Row geometry is mirrored in
+   SpreadsheetViewer.vue (46px row header, 24px rows, 26px header); column
+   widths are measured from each column's widest value and written onto the
+   colgroup, so the virtualized rows and reveal arithmetic line up with what the
+   browser lays out. */
 
 .sheet-table {
   border-collapse: separate;

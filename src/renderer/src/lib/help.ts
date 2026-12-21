@@ -9,6 +9,7 @@ import { VIEW_MODE_KEY } from '@shared/viewMode'
 import type { PreviewKind } from '@renderer/lib/preview'
 import { MOUNT_MENU_KEY } from '@renderer/lib/mountMenu'
 import { NEW_WORKSPACE_KEY, PANE_HOST_KEY } from '@renderer/lib/hostPicker'
+import { CENTER_PANES_KEY } from '@shared/panes'
 
 /**
  * The F1 help is not a manual. It annotates the surface that is on screen:
@@ -360,7 +361,11 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
     selector: '[data-help="divider"]',
     title: 'Panes',
     placement: 'right',
-    hints: [key(['drag'], 'resize'), key(['Ctrl+U'], 'swap the two panes')]
+    hints: [
+      key(['drag'], 'resize'),
+      key([CENTER_PANES_KEY], 'center the panes'),
+      key(['Ctrl+U'], 'swap the two panes')
+    ]
   })
 
   // Editing a document in its pane covers that whole pane with the editor, and

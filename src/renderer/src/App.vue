@@ -73,6 +73,7 @@ import {
 } from '@shared/archive'
 import { docFormatFor, docParentDir } from '@shared/doc'
 import { isSheetName } from '@shared/sheet'
+import { CENTER_PANES_TOOLTIP } from '@shared/panes'
 import { targetHostLabel, targetLabel, type Target } from '@shared/target'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import type { McGitApi } from '@shared/api'
@@ -3760,6 +3761,17 @@ function isPlainCtrl(event: KeyboardEvent): boolean {
   return event.ctrlKey && !event.shiftKey && !event.altKey && !event.metaKey
 }
 
+/** Ctrl+Alt+0 — the divider button's keyboard door, on either zero key. */
+function isCenterPanesKey(event: KeyboardEvent): boolean {
+  return (
+    event.ctrlKey &&
+    event.altKey &&
+    !event.shiftKey &&
+    !event.metaKey &&
+    (event.code === 'Digit0' || event.code === 'Numpad0')
+  )
+}
+
 function isCtrlShift(event: KeyboardEvent): boolean {
   return event.ctrlKey && event.shiftKey && !event.altKey && !event.metaKey
 }
@@ -4683,6 +4695,11 @@ function onKeydown(event: KeyboardEvent): void {
       leaveDisplay()
       return
     }
+    if (isCenterPanesKey(event)) {
+      consume(event)
+      centerSplit()
+      return
+    }
     if (event.key === 'Tab') {
       consume(event)
       // Commit any in-progress cell edit through the blur, then hand the
@@ -4789,6 +4806,15 @@ function onKeydown(event: KeyboardEvent): void {
   // is the app's own chrome — the overlays, Ctrl+O, the tab keys, a display over
   // the whole window — which has to work wherever the keyboard is.
   if (terminalExpanded.value && terminalFocused.value) return
+
+  // Ctrl+Alt+0 centres the panes again when the split is off-centre — the
+  // divider's button is the pointer's half of the gesture. It cancels a
+  // preview's remembered split too, so leaving the preview keeps the centre.
+  if (isCenterPanesKey(event)) {
+    consume(event)
+    centerSplit()
+    return
+  }
 
   // A title-bar pill holds the keyboard while it is focused — `Ctrl+B` jumps to
   // it. The arrows move between the pills, Home/End to the first and last, and
@@ -5472,7 +5498,7 @@ onBeforeUnmount(() => {
             v-if="!splitCentered"
             type="button"
             class="absolute bottom-1 left-1/2 z-20 flex h-5 w-5 -translate-x-1/2 items-center justify-center rounded-full border border-border bg-surface text-fg-dim shadow transition-colors hover:bg-hover hover:text-fg"
-            title="Center the panes"
+            :title="CENTER_PANES_TOOLTIP"
             aria-label="Center the panes"
             @click="centerSplit"
           >

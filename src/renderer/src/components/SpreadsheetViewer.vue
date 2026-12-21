@@ -133,10 +133,71 @@ function cellDirty(row: number, col: number): boolean {
 // ---- grid geometry and row windowing ---------------------------------------
 
 const ROW_HEADER_WIDTH = 46
-const COL_WIDTH = 132
 const ROW_HEIGHT = 24
 const HEADER_HEIGHT = 26
 const OVERSCAN = 8
+
+/** A column gets just enough room for its widest value, kept readable at both ends. */
+const MIN_COL_WIDTH = 56
+const MAX_COL_WIDTH = 420
+/** Cell padding plus its right hairline: the room a value needs beyond its glyphs. */
+const CELL_CHROME = 16
+
+let measureContext: CanvasRenderingContext2D | null = null
+const measuredText = new Map<string, number>()
+
+function textWidth(text: string): number {
+  if (text === '') return 0
+  const cached = measuredText.get(text)
+  if (cached !== undefined) return cached
+  if (measureContext === null) {
+    const canvas = document.createElement('canvas')
+    measureContext = canvas.getContext('2d')
+    if (measureContext !== null) {
+      const family =
+        getComputedStyle(document.documentElement).getPropertyValue('--font-sans').trim() ||
+        'sans-serif'
+      measureContext.font = `12px ${family}`
+    }
+  }
+  let width = 0
+  if (measureContext === null) {
+    width = text.length * 7
+  } else {
+    const expanded = text.replaceAll('\t', '    ')
+    for (const line of expanded.split(/\r?\n/)) {
+      width = Math.max(width, measureContext.measureText(line).width)
+    }
+  }
+  if (measuredText.size < 4096) measuredText.set(text, width)
+  return width
+}
+
+const columnWidths = computed<number[]>(() => {
+  void rev.value
+  const count = cols.value
+  const widths = new Array<number>(count).fill(MIN_COL_WIDTH)
+  for (const row of sheet.rows) {
+    for (let col = 0; col < row.cells.length; col += 1) {
+      const value = row.cells[col]?.value ?? ''
+      if (value === '') continue
+      const needed = Math.min(MAX_COL_WIDTH, Math.ceil(textWidth(value)) + CELL_CHROME)
+      if (needed > (widths[col] ?? MIN_COL_WIDTH)) widths[col] = needed
+    }
+  }
+  return widths
+})
+
+/** Every column's left edge inside the table, with the last entry the table's width. */
+const columnOffsets = computed<number[]>(() => {
+  const offsets = [ROW_HEADER_WIDTH]
+  let x = ROW_HEADER_WIDTH
+  for (const width of columnWidths.value) {
+    x += width
+    offsets.push(x)
+  }
+  return offsets
+})
 
 const scrollTop = ref(0)
 const viewportHeight = ref(400)
@@ -157,7 +218,10 @@ const visibleRows = computed(() => {
 })
 const topSpacer = computed(() => visibleStart.value * ROW_HEIGHT)
 const bottomSpacer = computed(() => Math.max(0, rows.value - visibleEnd.value) * ROW_HEIGHT)
-const tableWidth = computed(() => `${ROW_HEADER_WIDTH + cols.value * COL_WIDTH}px`)
+const tableWidth = computed(() => {
+  const offsets = columnOffsets.value
+  return `${offsets[offsets.length - 1] ?? ROW_HEADER_WIDTH}px`
+})
 
 function measure(): void {
   const el = gridEl.value
@@ -190,8 +254,9 @@ function revealCursor(): void {
   } else if (bottom > el.scrollTop + el.clientHeight) {
     el.scrollTop = Math.max(0, bottom - el.clientHeight)
   }
-  const left = ROW_HEADER_WIDTH + cursor.value.col * COL_WIDTH
-  const right = left + COL_WIDTH
+  const offsets = columnOffsets.value
+  const left = offsets[cursor.value.col] ?? ROW_HEADER_WIDTH
+  const right = offsets[cursor.value.col + 1] ?? left
   if (left < el.scrollLeft + ROW_HEADER_WIDTH) {
     el.scrollLeft = Math.max(0, left - ROW_HEADER_WIDTH)
   } else if (right > el.scrollLeft + el.clientWidth) {
@@ -903,7 +968,11 @@ defineExpose({ isDirty: () => dirty.value, save, focusGrid, cancelCellEdit })
       <table class="sheet-table" :style="{ width: tableWidth }">
         <colgroup>
           <col :style="{ width: `${ROW_HEADER_WIDTH}px` }" />
-          <col v-for="col in columnIndexes" :key="col" :style="{ width: `${COL_WIDTH}px` }" />
+          <col
+            v-for="col in columnIndexes"
+            :key="col"
+            :style="{ width: `${columnWidths[col] ?? MIN_COL_WIDTH}px` }"
+          />
         </colgroup>
         <thead>
           <tr :style="{ height: `${HEADER_HEIGHT}px` }">

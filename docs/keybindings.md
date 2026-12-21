@@ -103,7 +103,10 @@ gives the window back, and `Escape` leaves the mode), and `Ctrl+Alt+Enter` opens
 the preview pane in the other pane like `Enter` but also eases the pane being
 browsed down to a third of the row, giving the preview the rest (a preview
 already up from `Enter` is widened the same way). Leaving the preview eases the
-split back to what it was, unless the divider was dragged in the meantime,
+split back to what it was, unless the divider was dragged in the meantime, and
+`Ctrl+Alt+0` centers the panes again when the split is off-centre — the
+divider's button is the pointer's half of that gesture — also cancelling the
+preview's remembered split so leaving the preview keeps the centre,
 
 `F3` opens a regular file read-only in the Monaco viewer, `F4` opens it for
 editing with Ctrl+S to save (a directory still descends on `F3`), and a file the
