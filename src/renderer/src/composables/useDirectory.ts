@@ -7,7 +7,14 @@ import {
 } from '@shared/archive'
 import { archiveSupported } from '@renderer/lib/archive'
 import { hideMode } from '@renderer/composables/useHideMode'
-import { quickCdDirs, homeDir, quickCdLabel, moveQuickCdTo } from '@renderer/composables/useQuickCd'
+import {
+  isQuickCdLoaded,
+  loadQuickCdFor,
+  quickCdDirsFor,
+  quickCdHomeFor,
+  quickCdLabel,
+  moveQuickCdTo
+} from '@renderer/composables/useQuickCd'
 import { buildGitView, deletedPaths, type GhostPath, type GitView } from '@renderer/lib/gitMark'
 import {
   commitBranchLabel,
@@ -2224,8 +2231,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
    * in this mode.
    */
   function quickCdRows(): PaneEntry[] {
-    return quickCdDirs.value.map((dir) => ({
-      name: quickCdLabel(dir),
+    const targetId = api.target.id
+    return quickCdDirsFor(targetId).map((dir) => ({
+      name: quickCdLabel(targetId, dir),
       path: dir,
       kind: 'directory' as const,
       isSymlink: false,
@@ -2339,6 +2347,26 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       return
     }
 
+    void enterQuickCd()
+  }
+
+  /**
+   * Open the mode once this pane's target list is in hand. A pane's init has
+   * already read it alongside its home directory, so this is normally the same
+   * turn; only a retry after a failed read or a toggle that beat init waits on
+   * the host's answer, and a read that still fails leaves the listing where it
+   * was and says why rather than opening an empty list.
+   */
+  async function enterQuickCd(): Promise<void> {
+    const id = api.target.id
+    if (!isQuickCdLoaded(id) && !(await loadQuickCdFor(api))) {
+      state.error = 'Could not read the quick cd list'
+      return
+    }
+    if (state.quickCd) return
+    if (state.find !== null) leaveFind()
+    if (state.commit !== null) leaveCommit()
+
     holdListing()
     state.quickCd = true
     // The list is meant to be typed into: the incremental search is opened with
@@ -2365,7 +2393,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
     // where it came from is not an edit.
     if (from < 0 || gapIndex === from || gapIndex === from + 1) return
 
-    const rest = quickCdDirs.value.filter((entry) => entry !== dir)
+    const rest = quickCdDirsFor(api.target.id).filter((entry) => entry !== dir)
     const anchor = gapIndex >= 0 && gapIndex < rows.length ? rows[gapIndex] : undefined
     const last = rows[rows.length - 1]
 
@@ -2384,19 +2412,23 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
       return
     }
 
-    void moveQuickCdTo(dir, to).then((saved) => {
+    void moveQuickCdTo(api, dir, to).then((saved) => {
       if (!saved) state.error = 'Could not save the quick cd list'
     })
   }
 
-  // The list is the app's, not the pane's: adding or removing a folder while a
-  // pane is showing it must be seen there at once, and the cursor stays on the
-  // bookmark it was on wherever that survives. The home directory is watched with
-  // it, since the `~` a label is shown with depends on it.
-  watch([quickCdDirs, homeDir], () => {
-    if (!state.quickCd) return
-    showQuickCdRows(current()?.path)
-  })
+  // The list belongs to the pane's target, so adding or removing a folder on
+  // this host while a pane is showing it must be seen there at once, and the
+  // cursor stays on the bookmark it was on wherever that survives. The target's
+  // home directory is watched with it, since the `~` a label is shown with
+  // depends on it.
+  watch(
+    [() => quickCdDirsFor(api.target.id), () => quickCdHomeFor(api.target.id)],
+    () => {
+      if (!state.quickCd) return
+      showQuickCdRows(current()?.path)
+    }
+  )
 
   /**
    * Find file's results, as the pane's rows. The search runs on the host, so the
@@ -3647,7 +3679,11 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
         })
       : () => {}
     try {
-      const home = await api.fs.home()
+      // The bookmark list and home are read together, in parallel with nothing
+      // else blocking: a pane whose quick cd mode is opened before its first
+      // listing settles must already have the folders, and the same host's home
+      // is what its bookmark labels shorten against.
+      const [home] = await Promise.all([api.fs.home(), loadQuickCdFor(api)])
       // The relay is up once the host answers, but the rows are still a read
       // away: the log says so rather than leaving the last connect step looking
       // like it never finished.

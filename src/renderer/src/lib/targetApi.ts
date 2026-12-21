@@ -1,4 +1,11 @@
-import type { McGitApi, McFsApi, McPtyApi, RelayProgress, RelayStatus } from '@shared/api'
+import type {
+  McGitApi,
+  McFsApi,
+  McPtyApi,
+  McQuickCdApi,
+  RelayProgress,
+  RelayStatus
+} from '@shared/api'
 import type { Target, TargetApi } from '@shared/target'
 
 export type { TargetApi } from '@shared/target'
@@ -371,6 +378,36 @@ function remotePty(target: Target): McPtyApi {
   }
 }
 
+/**
+ * The host's own quick cd bookmarks, read and written where the paths mean
+ * something: a relay target's list lives under `~/.config/monda/` on that host
+ * for that user, so the laptop and the server never share a `/home/...` list.
+ * Answers come back as the relay's `Result`; this wrapper throws on failure so
+ * `useQuickCd` can put the previous list back.
+ */
+function remoteQuickCd(target: Target): McQuickCdApi {
+  const id = target.id
+  const request = window.mc.remote.request
+
+  return {
+    get: async () => {
+      const response = await request(id, 'quickcd:get', {})
+      if (!response.ok) {
+        throw new Error(response.error?.message ?? 'The host did not answer with its quick cd list')
+      }
+      const data = response.data
+      if (!Array.isArray(data)) return []
+      return data.filter((entry): entry is string => typeof entry === 'string' && entry.length > 0)
+    },
+    set: async (directories) => {
+      const response = await request(id, 'quickcd:set', { directories })
+      if (!response.ok) {
+        throw new Error(response.error?.message ?? 'The host could not save the quick cd list')
+      }
+    }
+  }
+}
+
 function remoteGit(target: Target): McGitApi {
   const id = target.id
   const request = window.mc.remote.request
@@ -422,6 +459,7 @@ export function createTargetApi(target: Target): TargetApi {
       fs: window.mc.fs,
       pty: window.mc.pty,
       git: window.mc.git,
+      quickCd: window.mc.quickCd,
       onProgress: () => () => {},
       onStatus: () => () => {},
       retry: async () => {}
@@ -432,6 +470,7 @@ export function createTargetApi(target: Target): TargetApi {
     fs: remoteFs(target),
     pty: remotePty(target),
     git: remoteGit(target),
+    quickCd: remoteQuickCd(target),
     onProgress: remoteProgress(target),
     onStatus: remoteStatus(target),
     retry: async () => {

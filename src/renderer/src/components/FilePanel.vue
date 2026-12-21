@@ -5147,7 +5147,7 @@ const notice = computed(() => {
   // makes visible.
   if (state.quickCd && state.itemCount === 0) {
     return {
-      text: 'No quick cd directories yet. F2 or a long right-click on a folder adds one.',
+      text: `No quick cd directories on ${paneHost.value} yet. F2 or a long right-click on a folder adds one.`,
       error: false
     }
   }
@@ -6453,7 +6453,7 @@ function onRelinkBlur(): void {
             }}</span>
           </span>
           <span v-else-if="quickCdMode" class="min-w-0 flex-1 truncate font-medium text-fg-bright">
-            Quick cd
+            Quick cd — {{ paneHost }}
           </span>
           <template v-else-if="archiveTitle">
             <span v-if="archiveTitle.dir" class="min-w-0 truncate">{{

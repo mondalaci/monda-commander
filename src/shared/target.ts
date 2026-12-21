@@ -1,4 +1,4 @@
-import type { McGitApi, McFsApi, McPtyApi, RelayProgress, RelayStatus } from './api'
+import type { McGitApi, McFsApi, McPtyApi, McQuickCdApi, RelayProgress, RelayStatus } from './api'
 
 /**
  * Where a pane's files live. The tab is one connection — its shell and, by
@@ -29,6 +29,14 @@ export interface TargetApi {
   fs: McFsApi
   pty: McPtyApi
   git: McGitApi
+  /**
+   * This target's quick cd bookmarks. A bookmark is a path on this machine as
+   * this user sees it, so the list lives with the target: local in the app's
+   * `userData`, a relay target in `~/.config/monda/quick-cd.json` on the host.
+   * A remote pane's `~` labels and edits therefore never touch another host's
+   * list, even when the paths read the same.
+   */
+  quickCd: McQuickCdApi
   /**
    * The stages of this target's relay coming up — contacting the host, installing
    * the relay, starting and verifying it — each with how far through the connect

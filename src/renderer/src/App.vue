@@ -30,7 +30,13 @@ import { isWindows } from '@renderer/lib/platform'
 import { hideMode, toggleHideMode } from '@renderer/composables/useHideMode'
 import { keyBarLoaded, keyBarShown, loadKeyBar, toggleKeyBar } from '@renderer/composables/useKeyBar'
 import { keyBarKeyEvent } from '@renderer/lib/keyBar'
-import { addQuickCd, isQuickCd, quickCdDirs, removeQuickCd, reorderQuickCd } from '@renderer/composables/useQuickCd'
+import {
+  addQuickCd,
+  isQuickCd,
+  quickCdDirsFor,
+  removeQuickCd,
+  reorderQuickCd
+} from '@renderer/composables/useQuickCd'
 import { loadPaneState } from '@renderer/lib/paneState'
 import { loadPdfView, setPdfFit } from '@renderer/composables/usePdfView'
 import { useConnectFill } from '@renderer/composables/useConnectFill'
@@ -3209,14 +3215,15 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
   // is left out rather than offered as a press that does nothing.
   if (pane.state.quickCd) {
     const items: PaneMenuItem[] = []
-    const at = quickCdDirs.value.indexOf(entry.path)
-    const last = quickCdDirs.value.length - 1
+    const dirs = quickCdDirsFor(pane.api.target.id)
+    const at = dirs.indexOf(entry.path)
+    const last = dirs.length - 1
     if (at > 0) {
       items.push({
         kind: 'action',
         label: 'Move up',
         key: 'Alt+Up',
-        run: () => void changeQuickCd(pane, () => reorderQuickCd(entry.path, -1))
+        run: () => void changeQuickCd(pane, () => reorderQuickCd(pane.api, entry.path, -1))
       })
     }
     if (at >= 0 && at < last) {
@@ -3224,7 +3231,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
         kind: 'action',
         label: 'Move down',
         key: 'Alt+Down',
-        run: () => void changeQuickCd(pane, () => reorderQuickCd(entry.path, 1))
+        run: () => void changeQuickCd(pane, () => reorderQuickCd(pane.api, entry.path, 1))
       })
     }
     if (items.length > 0) items.push({ kind: 'separator' })
@@ -3232,7 +3239,7 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
       kind: 'action',
       label: 'Remove from quick cd',
       key: 'R',
-      run: () => void changeQuickCd(pane, () => removeQuickCd(entry.path))
+      run: () => void changeQuickCd(pane, () => removeQuickCd(pane.api, entry.path))
     })
     return items
   }
@@ -3527,19 +3534,19 @@ const paneMenuItems = computed<PaneMenuItem[]>(() => {
     ? entry.path
     : (pane.state.find !== null && entry.findParent) || pane.state.path
   if (quickCdTarget && !isArchivePath(quickCdTarget)) {
-    if (isQuickCd(quickCdTarget)) {
+    if (isQuickCd(pane.api.target.id, quickCdTarget)) {
       remembering.push({
         kind: 'action',
         label: 'Remove from quick cd',
         key: 'R',
-        run: () => void changeQuickCd(pane, () => removeQuickCd(quickCdTarget))
+        run: () => void changeQuickCd(pane, () => removeQuickCd(pane.api, quickCdTarget))
       })
     } else {
       remembering.push({
         kind: 'action',
         label: folder ? 'Add to quick cd' : 'Add this folder to quick cd',
         key: 'A',
-        run: () => void changeQuickCd(pane, () => addQuickCd(quickCdTarget))
+        run: () => void changeQuickCd(pane, () => addQuickCd(pane.api, quickCdTarget))
       })
     }
   }
@@ -3718,7 +3725,7 @@ function handlePaneKey(event: KeyboardEvent): void {
       const row = pane.current()
       if (row) {
         void changeQuickCd(pane, () =>
-          reorderQuickCd(row.path, event.key === 'ArrowUp' ? -1 : 1)
+          reorderQuickCd(pane.api, row.path, event.key === 'ArrowUp' ? -1 : 1)
         )
       }
       return

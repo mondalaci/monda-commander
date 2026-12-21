@@ -20,7 +20,7 @@ import (
 // operation to the protocol is what bumps it — and so is a change in what an
 // existing request takes or what its answer means, since a stale daemon answering
 // the old way would be taken as current.
-const relayVersion = 31
+const relayVersion = 32
 
 type HelloInfo struct {
 	Version      int    `json:"version"`
@@ -154,6 +154,13 @@ func handle(conn *Conn, req Request, id uint32) {
 	case "fs:home":
 		home, err := os.UserHomeDir()
 		respond(home, err)
+
+	case "quickcd:get":
+		directories, err := readQuickCd()
+		respond(directories, err)
+
+	case "quickcd:set":
+		respond(nil, writeQuickCd(req.Directories))
 
 	case "fs:list":
 		listing, err := listDirectory(req.Path)

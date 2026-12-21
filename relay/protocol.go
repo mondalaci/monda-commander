@@ -37,6 +37,9 @@ type Request struct {
 	Dir         string   `json:"dir,omitempty"`
 	Name        string   `json:"name,omitempty"`
 	Names       []string `json:"names,omitempty"`
+	// Directories is a `quickcd:set`'s replacement list of bookmarked folders on
+	// this host, in the user's order.
+	Directories []string `json:"directories,omitempty"`
 	Sources     []string `json:"sources,omitempty"`
 	Destination string   `json:"destination,omitempty"`
 	BaseDir     string   `json:"baseDir,omitempty"`

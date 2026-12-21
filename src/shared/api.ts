@@ -471,14 +471,17 @@ export interface McPdfViewApi {
 
 export interface McQuickCdApi {
   /**
-   * The remembered quick cd directories, one absolute path each, in the order
-   * the user put them. Empty before anything has been added.
+   * One target's remembered quick cd directories, one absolute path each, in
+   * the order the user put them. Empty before anything has been added. The local
+   * target reads the app's `userData/quick-cd.json`; a relay target reads the
+   * user's file on that host, so each user@host has its own list.
    */
   get(): Promise<string[]>
   /**
-   * Replace the remembered list whole. The renderer owns the order and the
-   * membership — adding appends, removing filters — and main only writes down
-   * what it is handed.
+   * Replace that target's remembered list whole. The renderer owns the order
+   * and the membership — adding appends, removing filters — and the target only
+   * writes down what it is handed. A failed write rejects so the caller can put
+   * the previous list back and say so.
    */
   set(directories: string[]): Promise<void>
 }

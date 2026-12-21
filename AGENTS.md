@@ -962,16 +962,22 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   its watcher, its title and the shell sync — is left alone. The listing the pane
   was showing is held aside (`browseListing`) and given back on `Escape`, exactly
   as it was.
-- **The list is one remembered state for the whole app** (`quickCdDirs` in
-  `useQuickCd`), persisted via `quickcd:get`/`quickcd:set` to
-  `userData/quick-cd.json` and read once before a pane walks its first directory
-  (`loadPaneState`, `lib/paneState.ts` — which the file dialog's pane calls too,
-  or `Alt+C` there would be an empty list). Alt+C is claimed *after* the
-  expanded-terminal check (so a real terminal keeps its Alt+C, readline's
-  capitalize-word); the column editor moved to Alt+E.
+- **The list belongs to the target, and lives on that host** (`quickCdDirsFor`
+  in `useQuickCd`, keyed by `Target.id`): a bookmark names a path on one machine
+  as one user sees it, so the local target persists in `userData/quick-cd.json`
+  while a relay target reads and writes `~/.config/monda/quick-cd.json` on that
+  host through the relay's `quickcd:get`/`quickcd:set`. A pane loads its target's
+  list (and that target's home, for the `~` labels) with its first directory in
+  `init`; the local list is also loaded once before a pane walks its first
+  directory (`loadPaneState`, `lib/paneState.ts` — which the file dialog's pane
+  calls too, or `Alt+C` there would be an empty list). Two panes on one target
+  share the cached list and see each other's edits, while panes on different
+  targets never share a list. Alt+C is claimed *after* the expanded-terminal
+  check (so a real terminal keeps its Alt+C, readline's capitalize-word); the
+  column editor moved to Alt+E.
 - **A bookmark is an ordinary `PaneEntry`** of kind `directory` whose `name` is its
-  path with the home directory shown as `~` (`quickCdLabel`), so the row machinery
-  needs nothing for it. It carries no size, date
+  path with the target's home directory shown as `~` (`quickCdLabel`), so the row
+  machinery needs nothing for it. It carries no size, date
   or mode, so the pane draws only the name column and hides the header with the
   rest. A navigation *leaves the mode* (`navigateTo` calls `toggleQuickCd`) — that
   is what keeps a `cd` typed at the prompt from landing under a list that is no
@@ -1421,7 +1427,7 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   elapsed time, with a band travelling along the row's bottom edge. The title says
   nothing while the walk runs and carries the final count once it ends. The
   relay's `relayVersion` and `RELAY_VERSION` move together, and the bundled relay
-  is rebuilt with them (they are at 31 now). Reasoning in
+  is rebuilt with them (they are at 32 now). Reasoning in
   [`docs/design.md`](docs/design.md), "Find file is a host-side walk, and its
   results are the pane".
 

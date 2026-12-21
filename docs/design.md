@@ -730,11 +730,18 @@ title rather than a chip arriving.
 ## Quick cd
 
 A quick cd directory is a folder the user has bookmarked, and `Alt+C` puts the
-list of them in the pane in place of its own listing. The list is one answer for
-the whole app (`quickCdDirs` in `composables/useQuickCd`), like the hide mode:
-both panes read it, so a folder added from one pane's menu is there in the other,
-and it is remembered across launches in `userData/quick-cd.json`
-(`main/quickCd.ts`, `quickcd:get`/`quickcd:set`).
+list of them in the pane in place of its own listing. A bookmark is a path on one
+machine as one user sees it, so the list belongs to the **target**, keyed by
+`Target.id` (`quickCdDirsFor` in `composables/useQuickCd`), and is stored with
+that target: the local list in `userData/quick-cd.json` (`main/quickCd.ts`,
+`quickcd:get`/`quickcd:set`), a relay target's in `~/.config/monda/quick-cd.json`
+on that host through the relay's `quickcd:get`/`quickcd:set`, so it follows the
+user@host and never mixes a local `/home/...` with a remote one. Both panes on
+one target read the same cached list, so a folder added from one pane's menu is
+there in the other; a pane's `~` labels shorten against that target's own home.
+A pane reads its target's list and home alongside its first directory in `init`
+(`loadQuickCdFor`), and the local list is preloaded through `loadPaneState` for
+the file dialog's pane as before.
 
 It is a mode of the *pane* (`quickCd` in `useDirectory`) and it swaps the rows
 rather than the place: while it is on, `state.allRows`/`entries`/`cursor` describe
@@ -4304,12 +4311,13 @@ the wrong directory.
 
 ### Quick cd and the hide mode follow the connection
 
-Both are one state for the whole app today — `quickCdDirs` in
-`composables/useQuickCd`, and the module-level toggle in
-`composables/useHideMode` — persisted to `userData/quick-cd.json` and
-`userData/hide-mode.json`. Both become **per connection**: a bookmark is a folder
-on a host, and `/home/laci/x` on the laptop and on the server are the same string
-but not the same folder, so the lists and the remembered mode are keyed by target
+The quick cd bookmarks already follow the target: keyed by `Target.id` in
+`composables/useQuickCd`, stored on the host for a relay target and in
+`userData/quick-cd.json` for local. The hide mode is still one module-level
+toggle for the whole app (`composables/useHideMode`), persisted to
+`userData/hide-mode.json`, and becomes **per connection** too: a bookmark is a
+folder on a host, and `/home/laci/x` on the laptop and on the server are the same
+string but not the same folder, so the remembered mode is keyed by target
 (host and user, plus port or socket when that differs). The same goes for the
 watchers main refcounts by directory: a directory watched on one host is not the
 directory of the same name on another.
