@@ -5,6 +5,7 @@ import { isDocName } from '@shared/doc'
 import { imageMimeFor } from '@shared/image'
 import { isCadModelName, meshFormatFor } from '@shared/model'
 import { isPdfName } from '@shared/pdf'
+import { isSheetName } from '@shared/sheet'
 import {
   codecNeedsTranscode,
   needsTranscode,
@@ -83,12 +84,12 @@ export function loadPreviewSupport(): void {
 
 /**
  * What a pane can show of the cursor's row: an image, a video, an audio clip, a
- * PDF page, a 3D model, or a typeset document (markdown or mermaid). Audio is
- * the one kind a pane plays in its own status bar rather than handing to a
- * display: there is no picture to enlarge, so Enter starts it where the player
- * already is.
+ * PDF page, a 3D model, a typeset document (markdown or mermaid), or a
+ * spreadsheet (CSV or TSV). Audio is the one kind a pane plays in its own status
+ * bar rather than handing to a display: there is no picture to enlarge, so Enter
+ * starts it where the player already is.
  */
-export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'model' | 'doc'
+export type PreviewKind = 'image' | 'video' | 'audio' | 'pdf' | 'model' | 'doc' | 'sheet'
 
 /**
  * The video codec inside a container Chromium demuxes, by the identity of the
@@ -146,12 +147,14 @@ export function probeVideoCodec(target: PreviewTarget | null, api: TargetApi): v
 export function previewKindFor(entry: PaneEntry): PreviewKind | null {
   if (imageMimeFor(entry.name)) return 'image'
 
-  // A document is read as text and typeset in the renderer, so it needs no
-  // binary on the machine and no real file on disk: it previews inside an
-  // archive as readily as beside it. Nothing below gives that — a clip is a
-  // ranged stream and a PDF page is rasterized — so the answer is taken here,
-  // before the archive's refusal.
+  // A document or a spreadsheet is read as text and drawn in the renderer, so
+  // it needs no binary on the machine and no real file on disk: it previews
+  // inside an archive as readily as beside it. Nothing below gives that — a clip
+  // is a ranged stream and a PDF page is rasterized — so the answer is taken
+  // here, before the archive's refusal. A sheet inside an archive is still
+  // shown, but read-only (the archive cannot be written in place).
   if (isDocName(entry.name)) return 'doc'
+  if (isSheetName(entry.name)) return 'sheet'
 
   const archived = isArchivePath(entry.path)
 

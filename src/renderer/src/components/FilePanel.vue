@@ -51,6 +51,7 @@ import {
 } from '@renderer/lib/gitMark'
 import FileIcon from '@renderer/components/FileIcon.vue'
 import FileViewer from '@renderer/components/FileViewer.vue'
+import SpreadsheetViewer from '@renderer/components/SpreadsheetViewer.vue'
 import ThumbnailGrid from '@renderer/components/ThumbnailGrid.vue'
 import ConnectLog from '@renderer/components/ConnectLog.vue'
 import DiskUsage from '@renderer/components/DiskUsage.vue'
@@ -218,6 +219,14 @@ const emit = defineEmits<{
   (event: 'editor-close'): void
   /** The embedded editor's buffer, on its own debounce, for the live preview. */
   (event: 'editor-change', text: string): void
+  /** The displayed spreadsheet has unsaved edits, or has just been saved. The
+   * dirty report carries the displayed file itself, so the app pins the right
+   * one even if the asking pane's cursor moved in the same gesture. */
+  (
+    event: 'sheet-dirty',
+    state: { dirty: boolean; target: PreviewTarget | null; api: TargetApi | null }
+  ): void
+  (event: 'sheet-saved'): void
   /**
    * The title bar's host chip was clicked: the app opens the host list under it
    * for this pane. Alt+H is the same gesture.
@@ -1458,6 +1467,7 @@ const footerTall = computed(
   () =>
     previewTarget.value !== null &&
     previewTarget.value.kind !== 'doc' &&
+    previewTarget.value.kind !== 'sheet' &&
     previewTarget.value.kind !== 'audio'
 )
 
@@ -1469,7 +1479,13 @@ const footerTall = computed(
  */
 const previewVisible = computed(() => {
   if (previewTarget.value === null) return false
-  if (previewTarget.value.kind === 'doc' || previewTarget.value.kind === 'audio') return false
+  if (
+    previewTarget.value.kind === 'doc' ||
+    previewTarget.value.kind === 'sheet' ||
+    previewTarget.value.kind === 'audio'
+  ) {
+    return false
+  }
   // A clip a display has taken over keeps the space its box had — the footer
   // must not move under the cursor — even though there is nothing to draw in it.
   if (props.transferred === true) return true
@@ -1773,7 +1789,7 @@ watch(
     // measure or a picture to read, so both are settled at once and no spinner is
     // promised anywhere. The audio element is mounted by the player's own `v-if`
     // and reads its metadata there.
-    if (target.kind === 'doc' || target.kind === 'audio') {
+    if (target.kind === 'doc' || target.kind === 'sheet' || target.kind === 'audio') {
       sizeHint.value = null
       settled.value = true
       previewState.value = 'ready'
@@ -2098,6 +2114,14 @@ const stageModel = ref<ModelData | null>(null)
  */
 const stageDoc = ref<{ format: DocFormat; text: string; truncated: boolean } | null>(null)
 
+/** The spreadsheet being displayed: read whole, like a document, and handed to
+ * the grid that edits and saves it. */
+const stageSheet = ref<{ text: string; truncated: boolean } | null>(null)
+
+/** The embedded spreadsheet, so the app can ask it to save, focus or cancel. */
+const sheetViewer = ref<InstanceType<typeof SpreadsheetViewer> | null>(null)
+const sheetAutofocus = ref(false)
+
 /**
  * Where the display has got to. It is kept out of sight until the frame itself
  * is there — an element has no size until its media does, and the reveal is
@@ -2126,6 +2150,11 @@ const showStagePdf = computed(
  */
 const showStageDoc = computed(
   () => shownStage.value?.target.kind === 'doc' && stageDoc.value !== null
+)
+
+/** The displayed spreadsheet: a grid that is also the editor. */
+const showStageSheet = computed(
+  () => shownStage.value?.target.kind === 'sheet' && stageSheet.value !== null
 )
 
 /** The reveal already played for this entry into the mode, so a swap in place is not re-animated. */
@@ -2484,7 +2513,9 @@ watch(
         previous != null &&
         previous.target.kind === stage.target.kind &&
         previous.target.encode === stage.target.encode &&
-        previewKeyFor(previous.target) === previewKeyFor(stage.target)
+        (stage.target.kind === 'sheet'
+          ? previous.target.path === stage.target.path
+          : previewKeyFor(previous.target) === previewKeyFor(stage.target))
       if (sameMedia) {
         // A live document changes without becoming another target: the edit
         // session's *text* is what moves, so the same display re-typesets it
@@ -2534,6 +2565,7 @@ watch(
     shownStage.value = null
     stageModel.value = null
     stageDoc.value = null
+    stageSheet.value = null
     stageState.value = 'idle'
     clearStageClock()
     emit('stage-clock', null)
@@ -2547,6 +2579,7 @@ async function loadStage(stage: StageRequest): Promise<void> {
   stageFrame.value = null
   stageModel.value = null
   stageDoc.value = null
+  stageSheet.value = null
   stageState.value = key === null ? 'idle' : 'loading'
 
   if (stage.target.kind === 'doc') {
@@ -2568,6 +2601,17 @@ async function loadStage(stage: StageRequest): Promise<void> {
         text: result.data.text,
         truncated: result.data.truncated
       }
+    } else stageState.value = 'failed'
+    return
+  }
+
+  if (stage.target.kind === 'sheet') {
+    // A spreadsheet is read whole, exactly as a document is: it previews inside
+    // an archive and over a remote target, and the grid owns its own save.
+    const result = await stage.api.fs.read(stage.target.path)
+    if (token !== stageToken) return
+    if (result.ok) {
+      stageSheet.value = { text: result.data.text, truncated: result.data.truncated }
     } else stageState.value = 'failed'
     return
   }
@@ -3613,6 +3657,7 @@ async function runDismissal(): Promise<void> {
     shownStage.value = null
     stageModel.value = null
     stageDoc.value = null
+    stageSheet.value = null
     stageState.value = 'idle'
     fullscreenPresentation.value = false
     clearStageClock()
@@ -3658,6 +3703,7 @@ async function runDismissal(): Promise<void> {
   shownStage.value = null
   stageModel.value = null
   stageDoc.value = null
+  stageSheet.value = null
   stageState.value = 'idle'
   fullscreenPresentation.value = false
   clearStageClock()
@@ -4998,7 +5044,7 @@ function onStageWheel(event: WheelEvent): void {
     return
   }
 
-  if (shownStage.value?.target.kind === 'doc') {
+  if (shownStage.value?.target.kind === 'doc' || shownStage.value?.target.kind === 'sheet') {
     noteWheelPress(event)
     return
   }
@@ -5130,6 +5176,37 @@ function editorSave(): void {
   void embeddedEditor.value?.save()
 }
 
+/** On the ready of the grid, reveal the display and take focus if F4 asked for it. */
+function onSheetReady(): void {
+  onStageShown()
+  if (sheetAutofocus.value) {
+    sheetAutofocus.value = false
+    void nextTick(() => sheetViewer.value?.focusGrid())
+  }
+}
+
+function sheetIsDirty(): boolean {
+  return sheetViewer.value?.isDirty() ?? false
+}
+
+function sheetSave(): void {
+  void sheetViewer.value?.save()
+}
+
+function sheetFocus(): void {
+  sheetViewer.value?.focusGrid()
+}
+
+/** Focus the grid once it has mounted; a press before the read lands waits for it. */
+function sheetFocusWhenReady(): void {
+  if (sheetViewer.value !== null) sheetViewer.value.focusGrid()
+  else sheetAutofocus.value = true
+}
+
+function sheetCancelEdit(): boolean {
+  return sheetViewer.value?.cancelCellEdit() ?? false
+}
+
 defineExpose({
   contentEl,
   hostAnchor,
@@ -5149,7 +5226,12 @@ defineExpose({
   toggleView,
   editorIsDirty,
   editorFocus,
-  editorSave
+  editorSave,
+  sheetIsDirty,
+  sheetSave,
+  sheetFocus,
+  sheetFocusWhenReady,
+  sheetCancelEdit
 })
 
 // Kept out of the <ul> on purpose: the row list must contain exactly the
@@ -7765,7 +7847,10 @@ function onRelinkBlur(): void {
       v-if="displaying || shownStage"
       data-help="pane-display"
       class="flex flex-col"
-      :class="[stagePresentation, shownStage?.target.kind === 'doc' ? 'bg-bg' : '']"
+      :class="[
+        stagePresentation,
+        shownStage?.target.kind === 'doc' || shownStage?.target.kind === 'sheet' ? 'bg-bg' : ''
+      ]"
       @mousedown="onStagePointerDown"
       @mouseup="onStagePointerUp"
       @click.stop
@@ -8214,6 +8299,36 @@ function onRelinkBlur(): void {
               @ready="onStageShown"
               @error="onStageError"
               @navigate="emit('doc-link', $event)"
+            />
+          </div>
+
+          <!-- A displayed spreadsheet: the grid is both the preview and the
+               editor. Its own header holds the save and structure controls, and
+               a Ctrl+S or Escape is routed here by the app. -->
+          <div
+            v-else-if="showStageSheet && stageSheet"
+            ref="stageMedia"
+            class="relative min-h-0 w-full grow self-stretch origin-top-left overflow-hidden bg-bg"
+            :class="stageState === 'ready' ? '' : 'invisible'"
+          >
+            <SpreadsheetViewer
+              :key="`sheet:${shownStage?.target.path ?? ''}`"
+              ref="sheetViewer"
+              :path="shownStage?.target.path ?? ''"
+              :api="shownStage?.api"
+              :text="stageSheet.text"
+              :truncated="stageSheet.truncated"
+              :autofocus="sheetAutofocus"
+              @ready="onSheetReady"
+              @error="onStageError"
+              @dirty="
+                emit('sheet-dirty', {
+                  dirty: $event,
+                  target: shownStage?.target ?? null,
+                  api: shownStage?.api ?? null
+                })
+              "
+              @saved="emit('sheet-saved')"
             />
           </div>
 

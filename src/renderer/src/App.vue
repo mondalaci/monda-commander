@@ -47,8 +47,10 @@ import {
   previewKeyFor,
   previewTargetFor,
   type PlaybackClock,
+  type PreviewTarget,
   type StageRequest
 } from '@renderer/lib/preview'
+import type { TargetApi } from '@renderer/lib/targetApi'
 import {
   shortcutMatches,
   type PaneMenuChoice,
@@ -70,6 +72,7 @@ import {
   type CompressFormat
 } from '@shared/archive'
 import { docFormatFor, docParentDir } from '@shared/doc'
+import { isSheetName } from '@shared/sheet'
 import { targetHostLabel, targetLabel, type Target } from '@shared/target'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import type { McGitApi } from '@shared/api'
@@ -313,13 +316,30 @@ interface DocEditSession extends PaneEditor {
 const docEdit = ref<DocEditSession | null>(null)
 
 /**
+ * The spreadsheet displayed in the other pane is the editor itself, so its
+ * unsaved state lives there and is reported here. While it is dirty the display
+ * is held on that file even if the asking pane's cursor moves — an edit is not
+ * silently lost because someone clicked the listing behind it — and leaving
+ * asks the same discard question as an editor overlay.
+ */
+const sheetDirty = ref(false)
+const sheetHold = ref<{ target: PreviewTarget; api: TargetApi } | null>(null)
+
+/**
  * Whether the viewer or the in-pane editor is being closed with unsaved edits.
  * Closing a dirty buffer stages this dialog instead of discarding outright, so
  * the app confirms with its own popup the way the copy and delete dialogs do
  * rather than handing the question to an OS window. The name shown is the file's.
  */
 const discardOpen = ref(false)
-const discardName = computed(() => baseName(viewerPath.value ?? docEdit.value?.path ?? ''))
+const discardSheet = ref(false)
+const discardName = computed(() =>
+  baseName(
+    viewerPath.value ??
+      docEdit.value?.path ??
+      (discardSheet.value ? (sheetHold.value?.target.path ?? '') : '')
+  )
+)
 
 /**
  * F8 never deletes on its own: it stages the pane's targets here and the
@@ -592,6 +612,12 @@ const stageTarget = computed(() => {
     }
   }
 
+  // A spreadsheet with unsaved edits holds the display on its file until the
+  // edits are saved or discarded, so moving the asking pane's cursor cannot
+  // unmount the grid and take the work with it.
+  const held = sheetHold.value
+  if (held !== null) return held.target
+
   const side = stageSource.value
   if (side === null) return null
   const target = previewTargetFor((side === 'left' ? left.value : right.value).current())
@@ -826,8 +852,9 @@ const stageRequest = computed<StageRequest | null>(() => {
   return {
     target,
     // The asking pane's API, so the display reads the media where it actually
-    // is — the showing pane may be on another host.
-    api: pane.api,
+    // is — the showing pane may be on another host. A held spreadsheet keeps
+    // the API it was opened with, so the same host saves it while held.
+    api: sheetHold.value !== null ? sheetHold.value.api : pane.api,
     // A live document carries its own text: the display typesets the buffer
     // rather than reading a file, and a changed text on the same target is what
     // re-typesets it in place.
@@ -922,7 +949,13 @@ function activateRow(side: PanelSide, again: boolean, force = false): void {
   // one uses, so it plays here too; an element that cannot decode it falls back
   // to opening the file locally.
   if (target.kind === 'audio') {
-    if (stageSide.value !== null) exitStage()
+    if (stageSide.value !== null) {
+      if (sheetDirty.value) {
+        leaveDisplay()
+        return
+      }
+      exitStage()
+    }
     const panel = side === 'left' ? leftPanel : rightPanel
     if (panel.value?.togglePreviewPlayback() === true) return
     // The element could not decode the file, so there is nothing to play here:
@@ -943,7 +976,7 @@ function activateRow(side: PanelSide, again: boolean, force = false): void {
     return
   }
 
-  if (stageSide.value !== null) exitStage()
+  if (stageSide.value !== null) leaveDisplay()
   else showStage(side)
 }
 
@@ -1016,6 +1049,54 @@ function exitStage(): void {
   stageFullscreen.value = false
   displayedClock.value = null
   stageResume.value = null
+  sheetDirty.value = false
+  sheetHold.value = null
+  discardSheet.value = false
+}
+
+/** The pane drawing the current display, or null when no display is up. */
+function showingPanel(): InstanceType<typeof FilePanel> | null {
+  return stageSide.value === 'left'
+    ? leftPanel.value
+    : stageSide.value === 'right'
+      ? rightPanel.value
+      : null
+}
+
+/** The pane the display's file was chosen in, or null when there is none. */
+function askingPane(): PaneController | null {
+  return stageSource.value === 'left' ? left.value : stageSource.value === 'right' ? right.value : null
+}
+
+/**
+ * The displayed spreadsheet's unsaved state. The first edit pins the display to
+ * that file and keeps the asking pane's API for saving; a successful save lets
+ * the display follow the cursor again.
+ */
+function onSheetDirty(state: {
+  dirty: boolean
+  target: PreviewTarget | null
+  api: TargetApi | null
+}): void {
+  sheetDirty.value = state.dirty
+  if (state.dirty) {
+    if (sheetHold.value !== null) return
+    if (
+      stageSide.value !== null &&
+      state.target?.kind === 'sheet' &&
+      state.api !== null
+    ) {
+      sheetHold.value = { target: state.target, api: state.api }
+    }
+    return
+  }
+  sheetHold.value = null
+}
+
+/** A spreadsheet save landed: re-list its folder so the row's size and time follow. */
+function onSheetSaved(): void {
+  const pane = askingPane()
+  if (pane !== null) void pane.refresh()
 }
 
 /**
@@ -1757,6 +1838,7 @@ async function chooseTarget(target: Target): Promise<void> {
       if (docEditPanel()?.editorIsDirty()) return
       dismissDocEdit()
     }
+    if (sheetDirty.value) return
     targetPickerOpen.value = false
     exitStage()
     await activeWorkspace.value.setPaneTarget(side, target)
@@ -1819,6 +1901,7 @@ async function submitTypedTarget(): Promise<void> {
  * way out — as it is for the viewer overlay, whose edits are the tab's work too.
  */
 function editSessionBlocksWorkspaceChange(): boolean {
+  if (sheetDirty.value) return true
   if (docEdit.value === null) return false
   if (docEditPanel()?.editorIsDirty()) return true
   dismissDocEdit()
@@ -1987,6 +2070,28 @@ async function openViewer(
   pane.state.error = null
   discardOpen.value = false
 
+  // A CSV or TSV is edited in the preview pane itself, as a spreadsheet: F4
+  // puts the grid up in the other pane and gives it the keyboard. The read
+  // above already proved the file is there and is text. No HEAD baseline is
+  // needed for a sheet, so this is answered before git is asked for one.
+  if (mode === 'edit' && isSheetName(baseName(target))) {
+    if (result.data.truncated) {
+      pane.state.error = 'Too large to edit safely — only the first 8 MiB was read'
+      return
+    }
+    if (sheetDirty.value && sheetHold.value?.target.path !== target) {
+      pane.state.error = 'Save or discard the spreadsheet edits first'
+      return
+    }
+    const side = sideOfPane(pane)
+    if (stageSide.value === null) showStage(side)
+    if (stageSide.value !== null) {
+      const showing = side === 'left' ? rightPanel : leftPanel
+      showing.value?.sheetFocusWhenReady()
+    }
+    return
+  }
+
   // The changed-line view compares the buffer against what HEAD holds. When the
   // pane's own git view already says the file is changed, the baseline is read
   // here — before the viewer exists, like the file itself — so the diff is on
@@ -2013,6 +2118,10 @@ async function openViewer(
   if (mode === 'edit' && docFormatFor(baseName(target)) !== null) {
     if (result.data.truncated) {
       pane.state.error = 'Too large to edit safely — only the first 8 MiB was read'
+      return
+    }
+    if (sheetDirty.value) {
+      pane.state.error = 'Save or discard the spreadsheet edits first'
       return
     }
     beginDocEdit(pane, target, result.data, base)
@@ -2092,6 +2201,7 @@ function onDocEditChange(side: PanelSide, text: string): void {
  */
 function closeDocEdit(): void {
   if (docEditPanel()?.editorIsDirty()) {
+    discardSheet.value = false
     discardOpen.value = true
     return
   }
@@ -2118,7 +2228,10 @@ function saveDocEdit(): void {
  */
 function leaveDisplay(): void {
   if (docEdit.value !== null) closeDocEdit()
-  else exitStage()
+  else if (sheetDirty.value) {
+    discardSheet.value = true
+    discardOpen.value = true
+  } else exitStage()
 }
 
 /**
@@ -2128,6 +2241,7 @@ function leaveDisplay(): void {
  */
 function closeViewer(): void {
   if (viewerRef.value?.isDirty()) {
+    discardSheet.value = false
     discardOpen.value = true
     return
   }
@@ -2147,12 +2261,23 @@ function dismissViewer(): void {
 /** Cancel the discard: the buffer is untouched, so the editor takes focus back. */
 function cancelDiscard(): void {
   discardOpen.value = false
+  if (discardSheet.value) {
+    discardSheet.value = false
+    showingPanel()?.sheetFocus()
+    return
+  }
   if (docEdit.value !== null) docEditPanel()?.editorFocus()
   else viewerRef.value?.focusEditor()
 }
 
 /** The discard was confirmed: close whichever editor asked the question. */
 function confirmDiscard(): void {
+  if (discardSheet.value) {
+    discardSheet.value = false
+    exitStage()
+    focusPanes()
+    return
+  }
   if (docEdit.value !== null) dismissDocEdit()
   else dismissViewer()
 }
@@ -4466,6 +4591,43 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
+  // A focused spreadsheet is a real editing surface: its own keys navigate and
+  // edit cells, Escape cancels the cell editor or leaves the display, and
+  // Ctrl+S saves — the app claims only those two chords before handing the rest
+  // to the grid's own handler, rather than letting pane shortcuts steal them.
+  if (
+    event.target instanceof Element &&
+    event.target.closest('[data-sheet-root]') !== null
+  ) {
+    const showing = showingPanel()
+    if (event.key === 'Escape') {
+      consume(event)
+      if (showing?.sheetCancelEdit() === true) return
+      leaveDisplay()
+      return
+    }
+    if (event.key === 'Tab') {
+      consume(event)
+      // Commit any in-progress cell edit through the blur, then hand the
+      // keyboard back to the pane that owns the file list.
+      const source = stageSource.value
+      setActive(source ?? (activeSide.value === 'left' ? 'right' : 'left'))
+      focusPanes()
+      return
+    }
+    if (
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.code === 'KeyS'
+    ) {
+      consume(event)
+      showing?.sheetSave()
+      return
+    }
+    return
+  }
+
   // A display *over the whole window* is the one presentation that is not the
   // panes' any more: it is drawn over everything, so it owns its keys wherever
   // the keyboard is, exactly like the viewer — a terminal nobody can see must not
@@ -4474,11 +4636,15 @@ function onKeydown(event: KeyboardEvent): void {
   if (stageFullscreen.value) {
     if (event.key === 'Escape') {
       consume(event)
-      exitStage()
+      leaveDisplay()
       return
     }
     if (event.key === 'Tab') {
       consume(event)
+      if (stageTarget.value?.kind === 'sheet' && stageSide.value !== null) {
+        setActive(stageSide.value)
+        showingPanel()?.sheetFocusWhenReady()
+      }
       return
     }
   }
@@ -4587,11 +4753,26 @@ function onKeydown(event: KeyboardEvent): void {
   if (stageSide.value !== null) {
     if (event.key === 'Escape') {
       consume(event)
-      exitStage()
+      leaveDisplay()
       return
     }
     if (event.key === 'Tab') {
       consume(event)
+      if (stageTarget.value?.kind === 'sheet' && stageSide.value !== null) {
+        setActive(stageSide.value)
+        showingPanel()?.sheetFocusWhenReady()
+      }
+      return
+    }
+    if (
+      stageTarget.value?.kind === 'sheet' &&
+      (event.ctrlKey || event.metaKey) &&
+      !event.shiftKey &&
+      !event.altKey &&
+      event.code === 'KeyS'
+    ) {
+      consume(event)
+      showingPanel()?.sheetSave()
       return
     }
   }
@@ -5184,6 +5365,8 @@ onBeforeUnmount(() => {
           @doc-link="followDocLink"
           @editor-close="closeDocEdit"
           @editor-change="onDocEditChange('left', $event)"
+          @sheet-dirty="onSheetDirty"
+          @sheet-saved="onSheetSaved"
         />
         <!-- The boundary between the panes, and the handle that moves it: the
              line stays a pixel, while an invisible band around it is what the
@@ -5265,6 +5448,8 @@ onBeforeUnmount(() => {
           @doc-link="followDocLink"
           @editor-close="closeDocEdit"
           @editor-change="onDocEditChange('right', $event)"
+          @sheet-dirty="onSheetDirty"
+          @sheet-saved="onSheetSaved"
         />
         <!-- The tab was opened on a host, so both panes are coming up on the one
              connection and their two titles would repeat the same step. While

@@ -182,6 +182,10 @@ src/shared/doc.ts        the documents the app typesets itself: markdown and mer
                          by extension, a markdown file's front-matter fences, and
                          how a reference inside one resolves (relative to its own
                          place, inside an archive too)
+src/shared/sheet.ts      CSV/TSV as a spreadsheet document: the lossless parser and
+                         writer (BOM, delimiter sniffing, per-cell raw tokens and
+                         per-row line endings), cell/row/column edits, labels and
+                         TSV clipboard ranges
 src/shared/model.ts      the two model families by extension: mesh formats the
                          renderer parses (stl/3mf/obj/ply/gltf) and CAD documents
                          main meshes through FreeCAD (step/iges/fcstd)
@@ -272,6 +276,13 @@ src/renderer/src/components/MarkdownViewer.vue a typeset document for the displa
                                                front matter through js-yaml, mermaid
                                                fences and `.mmd` through mermaid
                                                (all lazy-loaded)
+src/renderer/src/components/SpreadsheetViewer.vue  the CSV/TSV display: a windowed
+                                               spreadsheet grid that is also the
+                                               editor (cell selection, typing,
+                                               copy/paste, undo/redo, add/delete
+                                               rows and columns, Ctrl+S save,
+                                               read-only inside an archive or past
+                                               the read ceiling)
 src/renderer/src/components/PaneContextMenu.vue  a row's menu
 src/renderer/src/components/HoldRing.vue       the ring on a held right press
 src/renderer/src/components/TransferDialog.vue  a running transfer's progress dialog
@@ -391,7 +402,7 @@ src/renderer/src/lib/viewTransition.ts  the mode switch as a morph: run the chan
 src/renderer/src/lib/paneMenu.ts      the context menu's model
 ```
 
-Styles are referenced inline below: `styles/mark.css`, `hold.css`, `notice.css`,
+Styles are referenced inline below: `styles/mark.css`, `styles/sheet.css`, `hold.css`, `notice.css`,
 `flash.css`, `help.css`, `hide.css`, `osd.css`, `swap.css`, `tooltip.css`,
 `transfer.css`, `view.css`, `viewer.css`, `diff.css`, `columns.css`,
 `markdown.css`, `find-progress.css`, `pane-title.css`, all under
@@ -2132,6 +2143,49 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   `data-doc-text`, which is what `selectingText` and `documentSelection` in
   `App.vue` look for: `Ctrl+C` copies the selection rather than the row's name,
   and the focus model stands down rather than folding it away.
+
+### Spreadsheets
+
+- **CSV and TSV are a native preview kind (`sheet`), rendered as a spreadsheet in
+  the preview pane.** `isSheetName`/`sheetFormatFor` in `shared/sheet.ts` decide
+  the kind in `previewKindFor` before the archive refusal, so a sheet previews
+  inside an archive and over a remote target too; the footer keeps its compact
+  size (no thumbnail box), and `Enter` opens the grid in the other pane.
+- **The preview pane is also the editor.** Clicking a cell focuses the grid; `F4`
+  does the same directly. Arrow keys move the active cell, typing or
+  `Enter`/`F2` edits it, double-click edits in place, `Shift`+arrows or dragging
+  selects a range, `Delete`/`Backspace` clears the selection, `Ctrl+C`/`Ctrl+V`
+  copy and paste TSV, `Ctrl+Z`/`Ctrl+Shift+Z` undo and redo, and `Ctrl+S` saves.
+  The toolbar offers Undo, Redo, add/delete row and column, and Save. Row
+  windowing keeps large files responsive; clicking a column or row header selects
+  that whole column or row. `Tab` keeps the app's pane-switch gesture rather than
+  moving between cells: from the file list it switches to the spreadsheet pane
+  and focuses its grid, while from the grid or a cell editor it commits the edit
+  (through the blur), switches back to the file-list pane and returns the
+  keyboard there.
+- **The parser is lossless for everything untouched.** `parseSheet` records each
+  field's raw token and quoting style and each row's own line ending (plus a BOM
+  and a sniffed `,`/`;`/`\t` delimiter for CSV; `.tsv` forces tab). Saving encodes
+  only edited cells, preserving original quoting when the cell was quoted, and
+  only quotes a new value when it needs it. `commitSheet` re-bases the raw tokens
+  after a successful save. `appendSheetRow`/`appendSheetColumn` and
+  `deleteSheetRows`/`deleteSheetColumns` keep rows well formed and the eol style.
+- **Saving goes through the asking pane's API (`fs:write`), local or remote.**
+  The component reports dirty state with the displayed target and its API;
+  `App.vue` pins `sheetHold` on that target while dirty, so moving the asking
+  pane's cursor or starting another edit cannot unmount the grid and lose work.
+  Leaving a dirty sheet (`Esc`, right-click, `Enter` toggling the display, a
+  workspace change) stages the same `ConfirmDiscard`; a successful save clears
+  the hold, refreshes the asking pane and keeps the same grid mounted (same path
+  is enough for a sheet — an mtime change from our own save must not reload it).
+  A sheet inside an archive or past the 8 MiB read ceiling is read-only.
+- **A focused sheet owns its keys.** The app claims only `Escape` (cancel the cell
+  editor, or leave/discard), `Tab` (switch pane), `Ctrl+S` (save) and `F1`; the
+  grid's handler owns the rest, and `App.vue` returns before pane shortcuts, the
+  shell hand-back, or the copy-the-row-name `Ctrl+C`. The grid stops left-press
+  propagation so the pane's focus model cannot steal the keyboard, while
+  right-press still bubbles for the quick right-click that leaves the display.
+  `onStageWheel` leaves a sheet's wheel to native scrolling.
 
 ### Models
 

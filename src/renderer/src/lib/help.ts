@@ -167,6 +167,9 @@ function previewHints(kind: PreviewKind): HelpHint[] {
     case 'doc':
       // A typeset document has no footer box: it is read in a display only.
       return []
+    case 'sheet':
+      // A spreadsheet is a grid in the display, not a thumbnail in the strip.
+      return []
   }
 }
 
@@ -206,6 +209,18 @@ function displayHints(kind: PreviewKind): HelpHint[] {
         key(['drag'], 'select text'),
         key(['Ctrl+C'], 'copy the selection'),
         key(['click'], 'a link follows it here')
+      ]
+    case 'sheet':
+      return [
+        key(['Esc', 'right-click'], 'leave the display'),
+        key(['Arrows'], 'move between cells'),
+        key(['Tab'], 'back to the file list'),
+        key(['type', 'Enter', 'F2'], 'edit a cell'),
+        key(['Delete'], 'clear selected cells'),
+        key(['Ctrl+C', 'Ctrl+V'], 'copy / paste'),
+        key(['Ctrl+Z'], 'undo'),
+        key(['Ctrl+S'], 'save'),
+        key(['click', 'drag'], 'select cells')
       ]
     case 'image':
       return [
@@ -646,7 +661,11 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
         wide: true,
         hints: previewHints('audio')
       })
-    } else if (ctx.previewKind !== null && ctx.previewKind !== 'doc') {
+    } else if (
+      ctx.previewKind !== null &&
+      ctx.previewKind !== 'doc' &&
+      ctx.previewKind !== 'sheet'
+    ) {
       entries.push({
         id: 'pane-preview',
         selector: at('pane-preview'),

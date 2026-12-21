@@ -2772,6 +2772,37 @@ switching tabs would unmount it and take the unsaved text with it. A clean sessi
 steps aside and lets the tab change happen, which is the least surprising
 behaviour for a change that cannot lose work.
 
+### CSV is a spreadsheet, edited in the preview pane
+
+A CSV file is text, so F3's Monaco overlay could always show it, but text is the
+wrong shape for the thing a CSV usually is: a table. A `.csv`/`.tsv` is therefore
+its own preview kind (`sheet`), and the preview pane is its editor as well as its
+viewer. The grid lives in the display pane, and its toolbar names Save, undo/redo
+and the structural edits, so an edit is one gesture from the cursor rather than a
+different mode. The asking pane stays the cursor's pane, exactly as it is for a
+document display, and `F4`'s edit gesture simply asks the grid to take focus (or
+opens the display first if `Enter` has not already done so).
+
+The file belongs to the preview component and is saved through the asking pane's
+API, so a local file and a remote one go through the same `fs:write`, and a save
+does not leave the display. That makes the edit session unusual for this app: the
+editor is the *other* pane and the asking pane's cursor can still move. `App.vue`
+therefore pins the displayed target in `sheetHold` from the first dirty report
+until a save or a discard; while it is held, cursor movement cannot replace the
+grid and `FilePanel` treats the same path as the same sheet even when the mtime
+changes under its own save. Markdown's in-pane editor gets the same guarantee by
+covering the listing; a preview grid has no cover, so it gets one from the hold.
+
+The parser is written to be invisible in the file. A CSV exported by another
+program may use CRLF, a BOM, semicolons, quoted fields with embedded newlines or
+quotes, and inconsistent quoting; rewriting the whole file on one cell edit would
+create a huge diff for no reason. Each field keeps its raw token and quoting
+style, each row keeps its terminator, and serialization re-encodes only the cells
+that changed (quoting a modified value if its style was quoted or its content now
+requires it). Delimiter sniffing ignores separators inside quotes. The result is
+a small, testable pure module (`src/shared/sheet.ts`) rather than a dependency on
+a spreadsheet library the app would only use for this one grid.
+
 ### Models
 
 A 3D file is shown as *media* like any other — it previews in the footer, `Enter`
