@@ -1066,7 +1066,11 @@ function openPreviewPane(side: PanelSide): void {
   }
 
   if (previewSplitRestore === null) previewSplitRestore = splitRatio.value
-  animateSplit(side === 'left' ? PREVIEW_SPLIT : 1 - PREVIEW_SPLIT)
+  // `splitRatio` is the left *column's* share, and a Ctrl+U exchange moves the
+  // pane to the other column, so the ratio follows where the asking pane is
+  // drawn rather than which pane it is.
+  const askingLeft = (side === 'left') !== columnsSwapped.value
+  animateSplit(askingLeft ? PREVIEW_SPLIT : 1 - PREVIEW_SPLIT)
 }
 
 function exitStage(): void {
