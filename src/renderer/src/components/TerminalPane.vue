@@ -359,6 +359,19 @@ function forwardKey(event: KeyboardEvent): boolean {
   return true
 }
 
+/**
+ * Ask readline for the previous (-1) or next (1) command on the shell's own
+ * history list, landing it on the command line. Ctrl+P/Ctrl+N are readline's
+ * two history keys — what Up and Down would send — and going through xterm's
+ * `input` puts them on the same path as a typed key, so the line-edit guard sees
+ * the readline redraw as the line edit it is. Refused while a running program or
+ * an archive owns the strip.
+ */
+function recallHistory(direction: -1 | 1): void {
+  if (props.disabled || !props.shell.started.value || busy.value) return
+  term?.input(direction < 0 ? '\u0010' : '\u000e')
+}
+
 function startTerminal(): void {
   if (termReady || !host.value) return
   termReady = true
@@ -551,7 +564,7 @@ function onFocusOut(event: FocusEvent): void {
   emit('focused-change', false)
 }
 
-defineExpose({ focusTerminal, lineHasContent, forwardKey })
+defineExpose({ focusTerminal, lineHasContent, forwardKey, recallHistory })
 </script>
 
 <template>

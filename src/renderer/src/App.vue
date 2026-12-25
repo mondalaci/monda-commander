@@ -5169,6 +5169,25 @@ function onKeydown(event: KeyboardEvent): void {
     return
   }
 
+  // Alt+P and Alt+N put the previous/next command from the shell's history on
+  // the command line. While the panels are visible, Up and Down belong to the
+  // listing, so this is the collapsed strip's history walk: readline's
+  // Ctrl+P/Ctrl+N, sent through the terminal. Claimed below the PDF display's
+  // Alt+P so a PDF keeps its page fit, and below the expanded terminal, where a
+  // real readline keeps its own Alt chords.
+  const isHistoryNav =
+    event.altKey &&
+    !event.ctrlKey &&
+    !event.metaKey &&
+    !event.shiftKey &&
+    (event.code === 'KeyP' || event.code === 'KeyN')
+
+  if (isHistoryNav) {
+    consume(event)
+    terminalRef.value?.recallHistory(event.code === 'KeyP' ? -1 : 1)
+    return
+  }
+
   // The wall's tiles are sized with the chord every app uses for zoom — Ctrl with
   // `=`, `-` and `0` — rather than the display's own Alt+W/Alt+P/Alt+=/Alt+-, which
   // are a *PDF page's* fit and magnification. A step, not a free scale: the ladder

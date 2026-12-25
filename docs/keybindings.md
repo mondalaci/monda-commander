@@ -373,6 +373,12 @@ space or a `$` arrives as part of the one argument, and both typed into the shel
 own line
 so its echo and history see a real command line),
 
+`Alt+P` and `Alt+N` replace the command line with the previous or next command
+from the shell's history — readline's own `Ctrl+P`/`Ctrl+N` history walk, since
+the collapsed strip gives `↑`/`↓` to the listing. A displayed PDF keeps `Alt+P`
+for fitting the page to the box, a running program owns the line and the keys
+leave it alone, and the expanded terminal keeps its own Alt chords,
+
 `Alt+O` points the *other* pane at what the cursor is on — a directory entry
 loads that directory there (the `..` row loads the parent), and a file loads the
 folder holding it, which is the pane's own — and then steps the cursor on, so a

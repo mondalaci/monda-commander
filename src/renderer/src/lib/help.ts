@@ -337,6 +337,7 @@ export function buildHelpEntries(ctx: HelpContext): HelpEntry[] {
             key(['type', 'Enter'], 'run a command'),
             key(['Esc'], 'clear the line'),
             key(['Ctrl+O'], 'expand the terminal'),
+            key(['Alt+P', 'Alt+N'], 'previous / next command'),
             key(['Alt+Enter'], 'paste the entry’s name'),
             key(['Alt+A'], 'paste its folder')
           ]

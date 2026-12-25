@@ -98,6 +98,12 @@ the arrows away from the text, which is the one thing that must not happen.
 (`shell.inputLine`, unfixed, still gates the cwd sync, so the sync can still
 append to a line recalled from history.)
 
+`Alt+P` and `Alt+N` give the collapsed strip that history walk without taking
+`↑`/`↓` from the listing: they send readline's `Ctrl+P`/`Ctrl+N` through xterm
+(`TerminalPane.recallHistory`), so the previous/next command arrives as a
+readline redraw and the line-edit guard keeps the prompt spot where it was. A
+displayed PDF keeps `Alt+P` for its page fit above the history keys.
+
 ### Panel → shell cwd sync
 
 The panel and the shell keep their cwd in sync in both directions, which is why
