@@ -4635,6 +4635,23 @@ click dismisses it, a hover peeks, `Alt+M` is the keyboard's click, Escape and
 `Alt+M` again put an engaged menu away — because the chip is drawn there, and a
 button that opened nothing was a worse answer than no chip at all.
 
+**The dialog has the pane's file operations, adapted to its one pane.**
+`Picker.vue` hosts the same `ConfirmMkdir`, `ConfirmDelete`, `ConfirmTransfer`,
+`SelectGroup`, `TransferDialog` and `ConflictDialog` components the workspace
+does, with its own `useTransfers` store: a transfer belongs to its window, so the
+picker subscribes to the same progress, measuring and conflict events and shows a
+backgrounded job as a `TransferPill` in its own header. `F8` delete, `Shift+F6`
+rename, `Shift+F4` relink and `F7` mkdir are the workspace's dialogs and pane
+methods unchanged — a folder made from a save dialog's name field appears in the
+listing just as it does from a pane. `F5` copy and `F6` move have no second pane
+to put things in, so their destination field starts at the dialog's own folder,
+editable like any transfer dialog's; `F5` inside an archive extracts to the
+archive's default folder, since there is no other pane to receive it either. The
+marks those gestures act on are the pane's own marks: `Insert`, `*` and `+`/`-`
+(the group mask dialog) work in the dialog too, so a marked set can be created and
+spent there. A save's name field leaves the function keys to these gestures; the
+quick cd list, being bookmarks rather than files, has no file operations.
+
 **A save asks for a name, because the answer is a path that need not exist.**
 `OpenFile` answers a file that is already there; `SaveFile` answers where a file is
 to be written, so the pane alone cannot make the answer — it can only say the

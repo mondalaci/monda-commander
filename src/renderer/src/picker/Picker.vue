@@ -3,7 +3,18 @@ import { computed, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } f
 import FilePanel from '@renderer/components/FilePanel.vue'
 import MountMenu from '@renderer/components/MountMenu.vue'
 import TerminalPane from '@renderer/components/TerminalPane.vue'
-import { useDirectory, type PaneController } from '@renderer/composables/useDirectory'
+import ConfirmTransfer from '@renderer/components/ConfirmTransfer.vue'
+import ConfirmMkdir from '@renderer/components/ConfirmMkdir.vue'
+import ConfirmDelete from '@renderer/components/ConfirmDelete.vue'
+import SelectGroup from '@renderer/components/SelectGroup.vue'
+import TransferDialog from '@renderer/components/TransferDialog.vue'
+import TransferPill from '@renderer/components/TransferPill.vue'
+import ConflictDialog from '@renderer/components/ConflictDialog.vue'
+import {
+  useDirectory,
+  type PaneController,
+  type PaneEntry
+} from '@renderer/composables/useDirectory'
 import { toggleHideMode } from '@renderer/composables/useHideMode'
 import { homeDir } from '@renderer/composables/useQuickCd'
 import { createShell } from '@renderer/composables/useShell'
@@ -20,8 +31,17 @@ import {
 } from '@renderer/lib/directoryChange'
 import { parentDir } from '@renderer/lib/paths'
 import { shellQuote } from '@renderer/lib/quote'
-import { isArchivePath, splitArchivePath } from '@shared/archive'
-import type { DirEntry } from '@shared/types'
+import { archiveDisplay, defaultExtractDir, isArchivePath, splitArchivePath } from '@shared/archive'
+import { targetHostLabel } from '@shared/target'
+import {
+  TRANSFER_BACKGROUND_KEY,
+  TRANSFER_CLOSE_KEY,
+  TRANSFER_MEASURE_KEY
+} from '@shared/transfer'
+import { useTransfers, type TransferTask } from '@renderer/composables/useTransfers'
+import { cycleGhostStyle } from '@renderer/composables/useTransferStyles'
+import { withViewTransition } from '@renderer/lib/viewTransition'
+import type { ConflictChoice, DirEntry } from '@shared/types'
 import {
   PICKER_FILTER_KEY,
   PICKER_FILTER_LABEL,
@@ -843,6 +863,371 @@ function cancel(): void {
   void window.mc.portal.cancel()
 }
 
+/**
+ * The dialog's own file operations: the same dialogs and transfer machinery the
+ * workspace's panes use, over its one local pane. A save dialog puts the keyboard
+ * in its name field, so closing a question returns it there rather than to the
+ * command line; otherwise the command line is the pane's default focus.
+ */
+function restoreAfterDialog(): void {
+  if (isSave.value) focusName()
+  else focusPanes()
+}
+
+const mkdirOpen = ref(false)
+
+const selectGroup = ref<{
+  pane: PaneController
+  mode: 'select' | 'unselect'
+  mask: string
+  filesOnly: boolean
+  caseSensitive: boolean
+} | null>(null)
+
+const selectGroupMemory = { mask: '*', filesOnly: true, caseSensitive: true }
+
+const copyJob = ref<{ entries: PaneEntry[]; source: string; destination: string } | null>(null)
+const moveJob = ref<{ entries: PaneEntry[]; source: string; destination: string } | null>(null)
+const extractJob = ref<{
+  entries: PaneEntry[]
+  archive: string
+  inner: string
+  names: string[]
+  source: string
+  destination: string
+} | null>(null)
+const deleteTargets = ref<PaneEntry[]>([])
+const deleteInRepo = ref(false)
+
+const dialogOpen = computed(
+  () =>
+    mkdirOpen.value ||
+    selectGroup.value !== null ||
+    deleteTargets.value.length > 0 ||
+    copyJob.value !== null ||
+    moveJob.value !== null ||
+    extractJob.value !== null
+)
+
+const {
+  foregroundTasks,
+  backgroundTasks,
+  conflictingTasks,
+  create: createTransfer,
+  applyProgress: applyTransferProgress,
+  applyMeasure: applyTransferMeasure,
+  applyConflict: applyTransferConflict,
+  answerConflict: answerTransferConflict,
+  finish: finishTransfer,
+  dismiss: dismissTransfer,
+  stop: stopTransfer,
+  background: parkTransfer,
+  restore: restoreTransfer
+} = useTransfers()
+
+function parkTransferDialog(task: TransferTask): void {
+  withViewTransition(async () => {
+    parkTransfer(task)
+    await nextTick()
+  })
+}
+
+function restoreTransferDialog(task: TransferTask): void {
+  withViewTransition(async () => {
+    restoreTransfer(task)
+    await nextTick()
+  })
+}
+
+function chooseConflict(task: TransferTask, choice: ConflictChoice): void {
+  answerTransferConflict(task, choice)
+}
+
+function pillElements(): HTMLElement[] {
+  return Array.from(document.querySelectorAll<HTMLElement>('[data-transfer-pill]'))
+}
+
+function focusPillAt(index: number): boolean {
+  const pills = pillElements()
+  if (pills.length === 0) return false
+  const target = index < 0 ? pills[pills.length - 1] : pills[Math.min(index, pills.length - 1)]
+  target?.focus()
+  return true
+}
+
+function stepPillFocus(delta: number): void {
+  const pills = pillElements()
+  if (pills.length === 0) return
+  const current = pills.findIndex((pill) => pill === document.activeElement)
+  const from = current < 0 ? 0 : current
+  pills[(from + delta + pills.length) % pills.length]?.focus()
+}
+
+function requestMkdir(): void {
+  if (!pane.state.path) return
+  if (pane.state.find !== null) {
+    pane.state.error = 'Leave the find results to create a directory'
+    return
+  }
+  if (pane.state.commit !== null) {
+    pane.state.error = 'Leave the commit list to create a directory'
+    return
+  }
+  mkdirOpen.value = true
+}
+
+function cancelMkdir(): void {
+  mkdirOpen.value = false
+  restoreAfterDialog()
+}
+
+async function confirmMkdir(name: string): Promise<void> {
+  mkdirOpen.value = false
+  pane.beginSelfChange()
+  try {
+    await pane.createDirectory(name)
+  } finally {
+    pane.endSelfChange()
+  }
+  restoreAfterDialog()
+}
+
+function requestDelete(): void {
+  if (pane.refuseDeleted('marks')) return
+  const targets = pane.deletionTargets()
+  if (targets.length === 0) return
+  deleteInRepo.value = pane.state.git !== null
+  deleteTargets.value = targets
+}
+
+function cancelDelete(): void {
+  deleteTargets.value = []
+  restoreAfterDialog()
+}
+
+async function confirmDelete(): Promise<void> {
+  const targets = deleteTargets.value
+  deleteTargets.value = []
+  if (targets.length === 0) return
+
+  const task = createTransfer({
+    mode: 'delete',
+    entries: targets,
+    source: pane.state.path,
+    destination: '',
+    cancellable: true,
+    sourceHost: targetHostLabel(api.target)
+  })
+
+  try {
+    const outcome = await pane.deleteEntries(task.id)
+    const status = outcome.ok ? 'done' : task.stopRequested ? 'cancelled' : 'error'
+    finishTransfer(task, status, pane.state.error, outcome.failed, outcome.skipped)
+  } catch (error) {
+    finishTransfer(task, 'error', String(error))
+  }
+  if (foregroundTasks.value.length === 0) restoreAfterDialog()
+}
+
+function requestCopy(): void {
+  if (pane.refuseDeleted('marks')) return
+  const targets = pane.selectionTargets()
+  if (targets.length === 0) return
+  copyJob.value = { entries: targets, source: pane.state.path, destination: pane.state.path }
+}
+
+function cancelCopy(): void {
+  copyJob.value = null
+  restoreAfterDialog()
+}
+
+async function confirmCopy(destination: string): Promise<void> {
+  const job = copyJob.value
+  copyJob.value = null
+  if (job === null) return
+
+  const task = createTransfer({
+    mode: 'copy',
+    entries: job.entries,
+    source: job.source,
+    destination,
+    cancellable: true,
+    sourceHost: targetHostLabel(api.target),
+    destHost: targetHostLabel(api.target)
+  })
+
+  pane.beginSelfChange()
+  try {
+    const outcome = await pane.copyEntries(destination, task.id)
+    if (outcome.destination) task.resolvedDestination = outcome.destination
+    const status = outcome.ok ? 'done' : task.stopRequested ? 'cancelled' : 'error'
+    finishTransfer(task, status, pane.state.error, outcome.failed, outcome.skipped)
+  } catch (error) {
+    finishTransfer(task, 'error', String(error))
+  } finally {
+    pane.endSelfChange()
+  }
+  if (foregroundTasks.value.length === 0) restoreAfterDialog()
+}
+
+function requestMove(): void {
+  if (pane.refuseDeleted('marks')) return
+  const targets = pane.selectionTargets()
+  if (targets.length === 0) return
+  moveJob.value = { entries: targets, source: pane.state.path, destination: pane.state.path }
+}
+
+function cancelMove(): void {
+  moveJob.value = null
+  restoreAfterDialog()
+}
+
+async function confirmMove(destination: string): Promise<void> {
+  const job = moveJob.value
+  moveJob.value = null
+  if (job === null) return
+
+  const task = createTransfer({
+    mode: 'move',
+    entries: job.entries,
+    source: job.source,
+    destination,
+    cancellable: true,
+    sourceHost: targetHostLabel(api.target),
+    destHost: targetHostLabel(api.target)
+  })
+
+  pane.beginSelfChange()
+  try {
+    const outcome = await pane.moveEntries(destination, task.id)
+    if (outcome.destination) task.resolvedDestination = outcome.destination
+    const status = outcome.ok ? 'done' : task.stopRequested ? 'cancelled' : 'error'
+    finishTransfer(task, status, pane.state.error, outcome.failed, outcome.skipped)
+  } catch (error) {
+    finishTransfer(task, 'error', String(error))
+  } finally {
+    pane.endSelfChange()
+  }
+  if (foregroundTasks.value.length === 0) restoreAfterDialog()
+}
+
+/**
+ * F5 inside an archive extracts rather than copies: there is no second pane to
+ * copy into, so the destination starts at the archive's own name without its
+ * extension, beside it, exactly as `Extract all…` does in the workspace.
+ */
+function requestExtract(): void {
+  const location = splitArchivePath(pane.state.path)
+  if (location === null) return
+  const targets = pane.selectionTargets()
+  if (targets.length === 0) return
+  const names = targets
+    .map((target) => splitArchivePath(target.path)?.inner ?? '')
+    .filter((name) => name !== '')
+  if (names.length === 0) return
+  const shown = archiveDisplay(pane.state.path)
+  extractJob.value = {
+    entries: targets,
+    archive: location.archive,
+    inner: location.inner,
+    names,
+    source:
+      shown === null || shown.inner === ''
+        ? location.archive
+        : `${location.archive}/${shown.inner}`,
+    destination: defaultExtractDir(location.archive)
+  }
+}
+
+function cancelExtract(): void {
+  extractJob.value = null
+  restoreAfterDialog()
+}
+
+async function confirmExtract(destination: string): Promise<void> {
+  const job = extractJob.value
+  extractJob.value = null
+  if (job === null) return
+
+  const names = [...job.names]
+  const task = createTransfer({
+    mode: 'extract',
+    entries: job.entries,
+    source: job.source,
+    destination,
+    cancellable: true,
+    sourceHost: targetHostLabel(api.target),
+    destHost: targetHostLabel(api.target)
+  })
+
+  pane.beginSelfChange()
+  try {
+    const outcome = await pane.api.fs.extract(
+      task.id,
+      job.archive,
+      job.inner,
+      names,
+      destination
+    )
+    task.resolvedDestination = outcome.ok ? outcome.data.destination : destination
+    const touched = new Set([task.resolvedDestination, parentDir(task.resolvedDestination)])
+    if (touched.has(pane.state.path)) await pane.refresh()
+
+    if (!outcome.ok) {
+      if (outcome.error.code === 'EABORTED') {
+        finishTransfer(task, 'cancelled')
+        return
+      }
+      pane.state.error = `${outcome.error.code}: ${outcome.error.message}`
+      finishTransfer(task, 'error', pane.state.error)
+      return
+    }
+
+    if (outcome.data.failed.length > 0) {
+      const [first] = outcome.data.failed
+      if (first) pane.state.error = `${first.error.code}: ${first.error.message}`
+    }
+    for (const row of job.entries) pane.setSelected(row.path, false)
+    finishTransfer(
+      task,
+      'done',
+      pane.state.error,
+      outcome.data.failed.length,
+      outcome.data.skipped ?? 0
+    )
+  } catch (error) {
+    finishTransfer(task, 'error', String(error))
+  } finally {
+    pane.endSelfChange()
+  }
+  if (foregroundTasks.value.length === 0) restoreAfterDialog()
+}
+
+function requestSelectGroup(mode: 'select' | 'unselect'): void {
+  if (pane.state.quickCd) return
+  selectGroup.value = { pane, mode, ...selectGroupMemory }
+}
+
+function cancelSelectGroup(): void {
+  selectGroup.value = null
+  restoreAfterDialog()
+}
+
+function confirmSelectGroup(
+  mask: string,
+  filesOnly: boolean,
+  caseSensitive: boolean
+): void {
+  const job = selectGroup.value
+  if (job === null) return
+  selectGroup.value = null
+  selectGroupMemory.mask = mask
+  selectGroupMemory.filesOnly = filesOnly
+  selectGroupMemory.caseSensitive = caseSensitive
+  job.pane.selectByMask(mask, job.mode === 'select', { filesOnly, caseSensitive })
+  restoreAfterDialog()
+}
+
 /** Enter, or a double-click: descend into a folder, answer with a file. */
 function activateRow(): void {
   const current = pane.current()
@@ -898,6 +1283,9 @@ function collapseTerminal(): void {
 function focusPanes(): void {
   if (overwrite.value !== null || filterPanelOpen.value) return
   if (mountMenu.value?.focused) return
+  if (dialogOpen.value || foregroundTasks.value.length > 0 || conflictingTasks.value.length > 0) {
+    return
+  }
   if (terminalExpanded.value || archiveMode.value) {
     panelHost.value?.focus()
     return
@@ -932,6 +1320,9 @@ function isTextInputTarget(target: EventTarget | null): boolean {
 function restoreFocus(): void {
   if (overwrite.value !== null || filterPanelOpen.value) return
   if (mountMenu.value !== null) return
+  if (dialogOpen.value || foregroundTasks.value.length > 0 || conflictingTasks.value.length > 0) {
+    return
+  }
   if (document.activeElement instanceof HTMLButtonElement) return
   if (isTextInputTarget(document.activeElement)) return
   if (!focusIsUnclaimed()) return
@@ -1028,6 +1419,46 @@ function onTileZoomKey(event: KeyboardEvent): boolean {
 }
 
 /**
+ * The file-operation family: F5 copy, F6 move, Shift+F6 rename, F7 mkdir, F8
+ * delete, and Shift+F4 relink. The dialog has no second pane, so F5/F6 open the
+ * same destination question a workspace shows, its field starting at this pane's
+ * folder for the user to edit; F5 inside an archive extracts it. Nothing here
+ * fires while the quick cd bookmarks are the pane's rows — those are not files.
+ */
+function onFileOperationKey(event: KeyboardEvent): boolean {
+  if (event.ctrlKey || event.metaKey || event.altKey) return false
+  if (pane.state.quickCd) return false
+
+  switch (event.key) {
+    case 'F4':
+      if (!event.shiftKey) return false
+      consume(event)
+      pane.beginRelink()
+      return true
+    case 'F5':
+      consume(event)
+      if (archiveMode.value) requestExtract()
+      else requestCopy()
+      return true
+    case 'F6':
+      consume(event)
+      if (event.shiftKey) pane.beginRename()
+      else requestMove()
+      return true
+    case 'F7':
+      consume(event)
+      requestMkdir()
+      return true
+    case 'F8':
+      consume(event)
+      requestDelete()
+      return true
+    default:
+      return false
+  }
+}
+
+/**
  * The listing's keys, minus the shell's. Commander has no Backspace-to-parent
  * gesture — the `..` row is the way up — so Backspace keeps whatever text field
  * the pane put it in, exactly as it does in the browser. Escape leaves the
@@ -1040,6 +1471,76 @@ function onKey(event: KeyboardEvent): void {
     if (event.key === 'Escape') {
       consume(event)
       overwrite.value = null
+    }
+    return
+  }
+
+  // A collision is the dialog in front: Escape cancels the transfer it holds,
+  // and every other key belongs to the conflict's own buttons.
+  const conflicts = conflictingTasks.value
+  if (conflicts.length > 0) {
+    if (event.key === TRANSFER_CLOSE_KEY) {
+      consume(event)
+      const first = conflicts[0]
+      if (first) answerTransferConflict(first, 'cancel')
+    }
+    return
+  }
+
+  // A transfer running in front: Escape dismisses a finished one, stops a
+  // cancellable running one, or parks the one that cannot be stopped; Ctrl+B
+  // parks it in the header as a pill. A finished one is dismissed by Ctrl+B.
+  const shownTransfers = foregroundTasks.value
+  if (shownTransfers.length > 0) {
+    const last = shownTransfers[shownTransfers.length - 1]
+    if (event.key === TRANSFER_CLOSE_KEY) {
+      consume(event)
+      if (last) {
+        if (last.status !== 'running') dismissTransfer(last)
+        else if (last.cancellable) stopTransfer(last)
+        else parkTransferDialog(last)
+      }
+      return
+    }
+    if (
+      event.ctrlKey &&
+      !event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      event.code === TRANSFER_BACKGROUND_KEY
+    ) {
+      consume(event)
+      if (last) {
+        if (last.status === 'running') parkTransferDialog(last)
+        else dismissTransfer(last)
+      }
+      return
+    }
+    if (
+      event.ctrlKey &&
+      event.shiftKey &&
+      !event.altKey &&
+      !event.metaKey &&
+      event.code === TRANSFER_MEASURE_KEY
+    ) {
+      consume(event)
+      cycleGhostStyle()
+      return
+    }
+    return
+  }
+
+  // The app's own modal dialogs hold the keyboard while up: Escape cancels the
+  // one in front, and every other key is its field's or its buttons'.
+  if (dialogOpen.value) {
+    if (event.key === 'Escape') {
+      consume(event)
+      if (mkdirOpen.value) cancelMkdir()
+      else if (selectGroup.value !== null) cancelSelectGroup()
+      else if (deleteTargets.value.length > 0) cancelDelete()
+      else if (moveJob.value !== null) cancelMove()
+      else if (extractJob.value !== null) cancelExtract()
+      else cancelCopy()
     }
     return
   }
@@ -1071,6 +1572,43 @@ function onKey(event: KeyboardEvent): void {
     }
   }
 
+  // A transfer pill in the header holds the keyboard while it is focused:
+  // Ctrl+B jumps to it, the arrows move between pills, Enter/Space click it and
+  // Escape comes back to the pane.
+  if (event.target instanceof HTMLElement && event.target.closest('[data-transfer-pill]')) {
+    if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') {
+      consume(event)
+      stepPillFocus(-1)
+      return
+    }
+    if (event.key === 'ArrowRight' || event.key === 'ArrowDown') {
+      consume(event)
+      stepPillFocus(1)
+      return
+    }
+    if (event.key === 'Home') {
+      consume(event)
+      focusPillAt(0)
+      return
+    }
+    if (event.key === 'End') {
+      consume(event)
+      focusPillAt(-1)
+      return
+    }
+    if (event.key === TRANSFER_CLOSE_KEY) {
+      consume(event)
+      restoreAfterDialog()
+      return
+    }
+    return
+  }
+
+  // An in-place rename or relink hands the keyboard to its input: printable
+  // characters, Backspace and the arrows edit it, and Enter/Escape are the
+  // input's to commit or cancel.
+  if (pane.state.renaming !== null || pane.state.relinking !== null) return
+
   // Ctrl+O turns the command line into the full terminal and back, as it does
   // in a workspace. It is app chrome, claimed above the expanded terminal so it
   // can always close it.
@@ -1090,6 +1628,19 @@ function onKey(event: KeyboardEvent): void {
   // programs want the pane's Alt chords too, and the pane has no room to be
   // seen in. What is claimed above this line is app chrome.
   if (terminalExpanded.value && terminalFocused.value) return
+
+  // Ctrl+B jumps to the background-transfer pills in the header, as it does in
+  // the workspace's title bar.
+  if (
+    event.ctrlKey &&
+    !event.shiftKey &&
+    !event.altKey &&
+    !event.metaKey &&
+    event.code === TRANSFER_BACKGROUND_KEY
+  ) {
+    if (focusPillAt(0)) consume(event)
+    return
+  }
 
   // The accept button's own chord: from anywhere in a save dialog `Ctrl+S`
   // answers it — in the name field, on the listing, or with a footer button
@@ -1122,6 +1673,10 @@ function onKey(event: KeyboardEvent): void {
     focusName()
     return
   }
+
+  // The file-operation keys are the dialog's too, claimed before the name
+  // field's own text handling so F7 makes a folder while a save is being named.
+  if (onFileOperationKey(event)) return
 
   // The dialog-wide chords are claimed before the name field's text handling,
   // exactly as the app claims them before an input: a save dialog opens with the
@@ -1244,6 +1799,23 @@ function onKey(event: KeyboardEvent): void {
       consume(event)
       pane.moveTo(pane.state.entries.length - 1)
       return
+    case 'Insert':
+      consume(event)
+      pane.toggleSelection()
+      return
+    case '+':
+    case '-': {
+      if (pane.state.searchActive || hasInput) return
+      consume(event)
+      if (!event.repeat) requestSelectGroup(event.key === '+' ? 'select' : 'unselect')
+      return
+    }
+    case '*': {
+      if (pane.state.searchActive || hasInput) return
+      consume(event)
+      if (!event.repeat) pane.toggleSelectAll()
+      return
+    }
     case 'Enter':
       consume(event)
       activateRow()
@@ -1271,6 +1843,10 @@ function onKey(event: KeyboardEvent): void {
   }
 }
 
+let stopTransferProgress: (() => void) | null = null
+let stopTransferMeasure: (() => void) | null = null
+let stopTransferConflict: (() => void) | null = null
+
 onMounted(async () => {
   window.addEventListener('keydown', onKey, true)
   document.addEventListener('pointerdown', onFilterPointerDown)
@@ -1278,6 +1854,9 @@ onMounted(async () => {
   window.addEventListener('blur', onFilterWindowBlur)
   window.addEventListener('focus', restoreFocus)
   document.addEventListener('focusout', onFocusDrop)
+  stopTransferProgress = window.mc.fs.onTransferProgress(applyTransferProgress)
+  stopTransferMeasure = window.mc.fs.onMeasureProgress(applyTransferMeasure)
+  stopTransferConflict = window.mc.fs.onTransferConflict(applyTransferConflict)
   const asked = await window.mc.portal.current()
   if (asked === null) {
     // A window not opened for a request has nothing to answer; closing it is
@@ -1335,6 +1914,9 @@ onBeforeUnmount(() => {
   document.removeEventListener('focusout', onFocusDrop)
   if (pendingTimer !== null) window.clearTimeout(pendingTimer)
   if (commandSettleTimer !== null) window.clearTimeout(commandSettleTimer)
+  stopTransferProgress?.()
+  stopTransferMeasure?.()
+  stopTransferConflict?.()
   shell.dispose()
 })
 </script>
@@ -1345,6 +1927,14 @@ onBeforeUnmount(() => {
       class="drag-region flex h-8 shrink-0 items-center gap-2 border-b border-border bg-surface px-3"
     >
       <span class="min-w-0 flex-1 truncate text-ui-sm text-fg-dim">{{ title }}</span>
+      <div v-if="backgroundTasks.length > 0" class="no-drag flex items-center gap-1">
+        <TransferPill
+          v-for="task in backgroundTasks"
+          :key="task.id"
+          :task="task"
+          @restore="restoreTransferDialog(task)"
+        />
+      </div>
       <button
         type="button"
         class="no-drag flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-dim hover:bg-hover hover:text-fg"
@@ -1657,5 +2247,72 @@ onBeforeUnmount(() => {
         </div>
       </div>
     </div>
+
+    <TransferDialog
+      v-for="task in foregroundTasks"
+      :key="task.id"
+      :task="task"
+      @background="parkTransferDialog(task)"
+      @stop="stopTransfer(task)"
+      @dismiss="dismissTransfer(task)"
+    />
+
+    <ConflictDialog
+      v-for="task in conflictingTasks"
+      :key="task.id"
+      :task="task"
+      @choose="chooseConflict(task, $event)"
+    />
+
+    <ConfirmTransfer
+      v-if="copyJob"
+      :entries="copyJob.entries"
+      :destination="copyJob.destination"
+      mode="copy"
+      @confirm="confirmCopy"
+      @cancel="cancelCopy"
+    />
+
+    <ConfirmTransfer
+      v-if="moveJob"
+      :entries="moveJob.entries"
+      :destination="moveJob.destination"
+      mode="move"
+      @confirm="confirmMove"
+      @cancel="cancelMove"
+    />
+
+    <ConfirmTransfer
+      v-if="extractJob"
+      :entries="extractJob.entries"
+      :destination="extractJob.destination"
+      mode="extract"
+      @confirm="confirmExtract"
+      @cancel="cancelExtract"
+    />
+
+    <ConfirmMkdir
+      v-if="mkdirOpen"
+      @confirm="confirmMkdir"
+      @cancel="cancelMkdir"
+    />
+
+    <SelectGroup
+      v-if="selectGroup"
+      :mode="selectGroup.mode"
+      :mask="selectGroup.mask"
+      :files-only="selectGroup.filesOnly"
+      :case-sensitive="selectGroup.caseSensitive"
+      @confirm="confirmSelectGroup"
+      @cancel="cancelSelectGroup"
+    />
+
+    <ConfirmDelete
+      v-if="deleteTargets.length > 0"
+      :entries="deleteTargets"
+      :git="deleteInRepo"
+      @confirm="confirmDelete"
+      @cancel="cancelDelete"
+    />
   </div>
 </template>

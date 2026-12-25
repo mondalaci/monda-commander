@@ -548,6 +548,21 @@ the mounted filesystems from the occupancy chip, anchored to the chip's own box:
 as it does in a pane. All of them are the pane's own gestures, claimed while the
 command line is collapsed and the terminal is not expanded.
 
+The dialog's file operations are the pane's too, and work from the save dialog's
+name field as readily as from the listing: `F5` copies and `F6` moves the marked
+entries (or the cursor's row) through the same destination question the workspace
+shows — the dialog has no other pane, so its field starts at the dialog's own
+folder, editable to wherever the entries should go — `Shift+F6` renames the cursor
+row in place, `F7` creates a directory (the name dialog, the cursor landing on the
+new folder), `F8` deletes them after confirmation, and `Shift+F4` edits a symlink's
+target in place (`F5` inside an archive extracts the selection to that archive's
+default folder instead). `Insert` marks the cursor row and steps down, `*` marks or
+unmarks every file, and `+`/`-` open the group mask dialog; the marks are what
+`F5`/`F6`/`F8` act on. The transfer dialog, its progress, collision question, `Esc`
+stop and background pill in the dialog's header are the workspace's own. File
+operations are claimed while the command line is collapsed and the terminal is not
+expanded, and quick cd — bookmarked places rather than files — offers none of them.
+
 The dialog also has the app's **command line** under the pane, directly above the
 footer: a real shell, focused by default (a save dialog puts the keyboard in its
 name field instead) and kept in sync with the pane's folder both ways. Typing
