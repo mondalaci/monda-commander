@@ -99,8 +99,10 @@ const api: McApi = {
     pdfText: (target: string, page: number): Promise<Result<PdfPageText>> =>
       ipcRenderer.invoke('fs:pdf-text', target, page),
     canRenderModel: (): Promise<boolean> => ipcRenderer.invoke('fs:can-render-model'),
-    readModel: (target: string): Promise<Result<ModelData>> =>
-      ipcRenderer.invoke('fs:read-model', target),
+    readModel: (target: string, requestId?: string): Promise<Result<ModelData>> =>
+      ipcRenderer.invoke('fs:read-model', target, requestId),
+    cancelModelRead: (requestId: string): Promise<void> =>
+      ipcRenderer.invoke('fs:cancel-model-read', requestId),
     write: (target: string, text: string): Promise<Result<string>> =>
       ipcRenderer.invoke('fs:write', target, text),
     open: (target: string) => ipcRenderer.invoke('fs:open', target),
@@ -297,8 +299,8 @@ const api: McApi = {
       ipcRenderer.invoke('remote:pdf-page', targetId, path, page, width),
     pdfText: (targetId: string, path: string, page: number) =>
       ipcRenderer.invoke('remote:pdf-text', targetId, path, page),
-    readModel: (targetId: string, path: string) =>
-      ipcRenderer.invoke('remote:read-model', targetId, path),
+    readModel: (targetId: string, path: string, requestId?: string) =>
+      ipcRenderer.invoke('remote:read-model', targetId, path, requestId),
     onEvent: (handler: (event: McRemoteEvent) => void) => {
       const listener = (_event: IpcRendererEvent, payload: McRemoteEvent) => handler(payload)
       ipcRenderer.on('remote:event', listener)

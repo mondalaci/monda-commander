@@ -55,6 +55,10 @@ export function killAllModelConversions(): void {
   for (const child of children) child.kill('SIGKILL')
   children.clear()
   conversions.clear()
+  for (const job of conversionsInFlight.values()) job.cancelled = true
+  conversionsInFlight.clear()
+  activeRequests.clear()
+  cancelledRequests.clear()
 }
 
 /**
@@ -62,10 +66,15 @@ export function killAllModelConversions(): void {
  * be run, failed, or timed out. FreeCAD prints a banner and its own chatter to
  * standard output too, so a caller that needs an answer greps for a marker.
  */
-function runFreecad(args: string[], timeoutMs: number): Promise<string | null> {
+function runFreecad(
+  args: string[],
+  timeoutMs: number,
+  onSpawn?: (child: ChildProcess) => void
+): Promise<string | null> {
   return new Promise((resolve) => {
     const child = spawn(FREECAD, args, { stdio: ['ignore', 'pipe', 'ignore'] })
     children.add(child)
+    onSpawn?.(child)
 
     const chunks: Buffer[] = []
     child.stdout?.on('data', (chunk: Buffer) => chunks.push(chunk))
@@ -133,14 +142,24 @@ function convertScript(input: string, output: string): string {
 }
 
 /** Convert a CAD document to an STL in a scratch directory, read and cleaned up. */
-async function convertToStl(target: string): Promise<Buffer | null> {
+async function convertToStl(
+  target: string,
+  isCancelled: () => boolean,
+  onChild: (child: ChildProcess | null) => void
+): Promise<Buffer | null> {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'mc-model-'))
   const script = path.join(dir, 'convert.py')
   const output = path.join(dir, 'model.stl')
 
   try {
     await fs.writeFile(script, convertScript(target, output), 'utf8')
-    if ((await runFreecad([script], CONVERT_TIMEOUT_MS)) === null) return null
+    if (isCancelled()) return null
+    const printed = await runFreecad([script], CONVERT_TIMEOUT_MS, (child) => {
+      onChild(child)
+      if (isCancelled()) child.kill('SIGKILL')
+    })
+    onChild(null)
+    if (printed === null || isCancelled()) return null
     const bytes = await fs.readFile(output)
     return bytes.length > 0 ? bytes : null
   } finally {
@@ -174,6 +193,95 @@ function writeConversion(key: string, bytes: Uint8Array): void {
   }
 }
 
+/**
+ * One CAD conversion shared by every request for the same document. Cancelling
+ * one request only kills FreeCAD once no request is waiting on it any more.
+ */
+interface ConversionJob {
+  key: string
+  promise: Promise<Buffer | null>
+  child: ChildProcess | null
+  waiters: Set<string>
+  permanent: boolean
+  cancelled: boolean
+  done: boolean
+}
+
+const conversionsInFlight = new Map<string, ConversionJob>()
+
+/** Request ids currently being served, so a late cancel does not leak a marker. */
+const activeRequests = new Set<string>()
+const cancelledRequests = new Set<string>()
+
+export function trackModelRequest(requestId: string): void {
+  activeRequests.add(requestId)
+}
+
+export function releaseModelRequest(requestId: string): void {
+  activeRequests.delete(requestId)
+  cancelledRequests.delete(requestId)
+}
+
+export function modelRequestCancelled(requestId: string | undefined): boolean {
+  return requestId !== undefined && cancelledRequests.has(requestId)
+}
+
+export function cancelModelRead(requestId: string): void {
+  if (!activeRequests.has(requestId)) return
+  cancelledRequests.add(requestId)
+  for (const job of conversionsInFlight.values()) {
+    if (!job.waiters.delete(requestId)) continue
+    if (!job.permanent && job.waiters.size === 0 && !job.done) cancelConversionJob(job)
+  }
+}
+
+function cancelConversionJob(job: ConversionJob): void {
+  if (job.cancelled) return
+  job.cancelled = true
+  if (conversionsInFlight.get(job.key) === job) conversionsInFlight.delete(job.key)
+  job.child?.kill('SIGKILL')
+}
+
+function startConversion(key: string, target: string, requestId?: string): ConversionJob {
+  const known = conversionsInFlight.get(key)
+  if (known) {
+    if (requestId) known.waiters.add(requestId)
+    else known.permanent = true
+    return known
+  }
+
+  const job: ConversionJob = {
+    key,
+    promise: Promise.resolve(null),
+    child: null,
+    waiters: new Set(),
+    permanent: requestId === undefined,
+    cancelled: false,
+    done: false
+  }
+  if (requestId) job.waiters.add(requestId)
+  conversionsInFlight.set(key, job)
+  job.promise = convertToStl(target, () => job.cancelled, (child) => {
+    job.child = child
+    if (child && job.cancelled) child.kill('SIGKILL')
+  })
+    .then((bytes) => {
+      job.done = true
+      if (job.cancelled) return null
+      if (bytes !== null) writeConversion(key, uint8Of(bytes))
+      return bytes
+    })
+    .catch(() => {
+      job.done = true
+      return null
+    })
+    .finally(() => {
+      job.done = true
+      if (conversionsInFlight.get(key) === job) conversionsInFlight.delete(key)
+    })
+  return job
+}
+
 function fail(code: string, message: string): Result<never> {
   return { ok: false, error: { code, message } }
 }
@@ -183,11 +291,34 @@ function messageOf(error: unknown): string {
 }
 
 /**
+ * A plain Uint8Array view over the bytes without copying them. Small Buffers
+ * come out of Node's shared pool, so they are copied out to keep the bridge
+ * carrying only this file rather than the slab around it.
+ */
+function uint8Of(bytes: Buffer): Uint8Array {
+  if (bytes.byteLength <= 8192) return new Uint8Array(bytes)
+  return new Uint8Array(bytes.buffer, bytes.byteOffset, bytes.byteLength)
+}
+
+function abortedResult(): Result<never> {
+  return fail('EABORTED', 'The model read was cancelled')
+}
+
+/**
  * Read a model from a path on this machine — the local pane's own file, or a
  * copy main fetched from a relay target. The bytes are the renderer's to parse
  * for a mesh; a CAD document is meshed through FreeCAD here first.
  */
-export async function readModelAt(target: string): Promise<Result<ModelData>> {
+export async function readModelAt(target: string, requestId?: string): Promise<Result<ModelData>> {
+  if (requestId !== undefined) trackModelRequest(requestId)
+  try {
+    return await readModelInner(target, requestId)
+  } finally {
+    if (requestId !== undefined) releaseModelRequest(requestId)
+  }
+}
+
+async function readModelInner(target: string, requestId?: string): Promise<Result<ModelData>> {
   if (typeof target !== 'string' || target.length === 0) {
     return fail('EINVAL', 'No model to read')
   }
@@ -206,6 +337,7 @@ export async function readModelAt(target: string): Promise<Result<ModelData>> {
     return fail('ENOENT', 'The model file could not be found')
   }
   if (!stats.isFile()) return fail('EINVAL', 'Not a regular file')
+  if (modelRequestCancelled(requestId)) return abortedResult()
 
   // A mesh is the file's own triangles: it goes over as it stands.
   const mesh = meshFormatFor(resolved)
@@ -215,7 +347,8 @@ export async function readModelAt(target: string): Promise<Result<ModelData>> {
     }
     try {
       const bytes = await fs.readFile(resolved)
-      return { ok: true, data: { format: mesh, bytes: new Uint8Array(bytes) } }
+      if (modelRequestCancelled(requestId)) return abortedResult()
+      return { ok: true, data: { format: mesh, bytes: uint8Of(bytes) } }
     } catch (error) {
       return fail('EREAD', messageOf(error))
     }
@@ -227,28 +360,41 @@ export async function readModelAt(target: string): Promise<Result<ModelData>> {
   if (!(await freecadAvailable())) {
     return fail('ENOTSUP', 'No CAD converter available')
   }
+  if (modelRequestCancelled(requestId)) return abortedResult()
 
   const key = `${resolved}\u0000${stats.mtimeMs}:${stats.size}`
   const cached = readConversion(key)
   if (cached !== null) return { ok: true, data: { format: 'stl', bytes: cached } }
 
+  const job = startConversion(key, resolved, requestId)
   try {
-    const stl = await convertToStl(resolved)
+    const stl = await job.promise
+    if (modelRequestCancelled(requestId)) return abortedResult()
     if (stl === null) {
       return fail('ERENDER', `Could not convert "${path.basename(resolved)}" to a mesh`)
     }
-    const bytes = new Uint8Array(stl)
-    writeConversion(key, bytes)
-    return { ok: true, data: { format: 'stl', bytes } }
+    return { ok: true, data: { format: 'stl', bytes: uint8Of(stl) } }
   } catch (error) {
     return fail('ERENDER', messageOf(error))
+  } finally {
+    if (requestId !== undefined) {
+      job.waiters.delete(requestId)
+      if (!job.permanent && job.waiters.size === 0 && !job.done) cancelConversionJob(job)
+    }
   }
 }
 
 export function registerModelHandlers(): void {
   ipcMain.handle('fs:can-render-model', () => freecadAvailable())
 
-  ipcMain.handle('fs:read-model', async (_event, target: string): Promise<Result<ModelData>> => {
-    return readModelAt(target)
+  ipcMain.handle(
+    'fs:read-model',
+    async (_event, target: string, requestId?: string): Promise<Result<ModelData>> => {
+      return readModelAt(target, typeof requestId === 'string' ? requestId : undefined)
+    }
+  )
+
+  ipcMain.handle('fs:cancel-model-read', (_event, requestId: string): void => {
+    if (typeof requestId === 'string' && requestId !== '') cancelModelRead(requestId)
   })
 }

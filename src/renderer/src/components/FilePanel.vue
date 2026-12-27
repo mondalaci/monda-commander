@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, defineAsyncComponent, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, markRaw, nextTick, onBeforeUnmount, onMounted, provide, ref, watch } from 'vue'
 import type { ComponentPublicInstance } from 'vue'
 import type { PaneController, PaneEntry, ScrollAlign, SortKey } from '@renderer/composables/useDirectory'
 import { COLUMN_TYPES } from '@renderer/composables/useDirectory'
@@ -36,6 +36,7 @@ import {
   setPdfPage,
   stepPdfPage
 } from '@renderer/lib/pdf'
+import { loadModelBlueprint, modelKeyFor, type ModelBlueprint } from '@renderer/lib/model'
 import { targetApiKey } from '@renderer/lib/targetContext'
 import type { PaneMenuRequest } from '@renderer/lib/paneMenu'
 import { mountAnchorOf, type MountMenuAnchor, type MountMenuRequest } from '@renderer/lib/mountMenu'
@@ -92,7 +93,6 @@ import {
 } from '@shared/pdf'
 import { MEDIA_SCHEME } from '@shared/video'
 import type {
-  ModelData,
   PaneEditor,
   PdfPageText,
   PdfWord,
@@ -1407,7 +1407,7 @@ const pdfFrame = ref<string | null>(null)
  * into a scene, so it is kept as the payload main handed over and handed on
  * again, and rebuilt only when the row under the cursor changes.
  */
-const modelData = ref<ModelData | null>(null)
+const modelData = ref<ModelBlueprint | null>(null)
 
 /**
  * How wide a page is rasterized for the footer thumbnail. The box is at most
@@ -1575,7 +1575,7 @@ const showPdf = computed(() => previewTarget.value?.kind === 'pdf' && pdfFrame.v
  * not one or main has not answered yet. What the footer's viewer is handed:
  * non-null is also what puts the canvas on screen, in place of the spinner.
  */
-const previewModel = computed<ModelData | null>(() =>
+const previewModel = computed<ModelBlueprint | null>(() =>
   previewTarget.value?.kind === 'model' ? modelData.value : null
 )
 /**
@@ -1667,11 +1667,15 @@ const PREVIEW_SETTLE_MS = 150
  */
 let previewToken = 0
 let previewTimer: number | null = null
+let previewAbort: AbortController | null = null
 
 function cancelPreviewRead(): void {
-  if (previewTimer === null) return
-  window.clearTimeout(previewTimer)
-  previewTimer = null
+  if (previewTimer !== null) {
+    window.clearTimeout(previewTimer)
+    previewTimer = null
+  }
+  previewAbort?.abort()
+  previewAbort = null
 }
 
 /**
@@ -1726,13 +1730,17 @@ async function loadPdfPage(
  * box keeps its spinner until that viewer reports a frame is really there, so
  * the reveal in a display grows out of a thumbnail that has something in it.
  */
-async function loadModel(token: number, target: PreviewTarget): Promise<void> {
-  const result = await api.fs.readModel(target.path)
-  if (token !== previewToken) return
+async function loadModel(
+  token: number,
+  target: PreviewTarget,
+  signal: AbortSignal
+): Promise<void> {
+  const result = await loadModelBlueprint(api, target.path, modelKeyFor(target), signal)
+  if (token !== previewToken || signal.aborted) return
   if (result.ok) {
-    modelData.value = result.data
+    modelData.value = markRaw(result.data)
     previewState.value = 'loading'
-  } else {
+  } else if (result.error.code !== 'EABORTED') {
     previewState.value = 'failed'
   }
 }
@@ -1831,7 +1839,11 @@ watch(
       else if (target.kind === 'pdf') {
         if (api.target.kind !== 'local') ensurePdfInfo(target, api)
         void loadPdfPage(token, target)
-      } else if (target.kind === 'model') void loadModel(token, target)
+      } else if (target.kind === 'model') {
+        const controller = new AbortController()
+        previewAbort = controller
+        void loadModel(token, target, controller.signal)
+      }
     }, PREVIEW_SETTLE_MS)
   }
 )
@@ -2104,7 +2116,7 @@ const stageVideoUrl = computed(() => {
 const stageFrame = ref<string | null>(null)
 
 /** A model being displayed on behalf of another pane: the payload the viewer parses. */
-const stageModel = ref<ModelData | null>(null)
+const stageModel = ref<ModelBlueprint | null>(null)
 
 /**
  * The document being displayed on behalf of another pane: its text, which of
@@ -2199,6 +2211,12 @@ let stageDismissing = false
 let stageSound = 0
 
 let stageToken = 0
+let stageAbort: AbortController | null = null
+
+function cancelStageRead(): void {
+  stageAbort?.abort()
+  stageAbort = null
+}
 
 /**
  * The enlarged clip's position and length, for the full-width play bar under it.
@@ -2539,7 +2557,16 @@ watch(
       stageTime.value = stageFrom.value
       stageStreamOrigin.value = stageFrom.value
       raiseStageSound()
-      void loadStage(stage)
+      // Stepping from one model to the next keeps the viewer's WebGL context
+      // mounted but hides it at once and shows the progress spinner until the
+      // new blueprint is ready; the old model is never left on screen.
+      const keepModel =
+        previous != null &&
+        previous.target.kind === 'model' &&
+        stage.target.kind === 'model' &&
+        stageState.value !== 'failed' &&
+        stageModel.value !== null
+      void loadStage(stage, keepModel)
       return
     }
     if (shownStage.value === null) return
@@ -2562,6 +2589,7 @@ watch(
 
     stageDismissal?.cancel()
     stageDismissal = null
+    cancelStageRead()
     shownStage.value = null
     stageModel.value = null
     stageDoc.value = null
@@ -2573,11 +2601,14 @@ watch(
   { immediate: true }
 )
 
-async function loadStage(stage: StageRequest): Promise<void> {
+async function loadStage(stage: StageRequest, keepModel = false): Promise<void> {
   const key = previewKeyFor(stage.target)
   const token = (stageToken += 1)
+  cancelStageRead()
+  const controller = new AbortController()
+  stageAbort = controller
   stageFrame.value = null
-  stageModel.value = null
+  if (!keepModel) stageModel.value = null
   stageDoc.value = null
   stageSheet.value = null
   stageState.value = key === null ? 'idle' : 'loading'
@@ -2618,12 +2649,22 @@ async function loadStage(stage: StageRequest): Promise<void> {
 
   if (stage.target.kind === 'model') {
     // A model is not a raster: main hands over the bytes (a CAD document meshed
-    // through FreeCAD first) and the viewer parses them. Its first frame is what
-    // reports `ready`, through `onStageShown` — which is also the reveal.
-    const result = await stage.api.fs.readModel(stage.target.path)
-    if (token !== stageToken) return
-    if (result.ok) stageModel.value = result.data
-    else stageState.value = 'failed'
+    // through FreeCAD first) and a worker parses them off the UI thread. Its
+    // first frame is what reports `ready`, through `onStageShown` — which is also
+    // the reveal.
+    const result = await loadModelBlueprint(
+      stage.api,
+      stage.target.path,
+      modelKeyFor(stage.target),
+      controller.signal
+    )
+    if (token !== stageToken || controller.signal.aborted) return
+    if (result.ok) {
+      // The viewer is already mounted on a model-to-model step: changing its
+      // prop swaps the object in place and emits `ready` once the new scene is
+      // drawn. A first model mounts here and does the same from its setup.
+      stageModel.value = markRaw(result.data)
+    } else if (result.error.code !== 'EABORTED') stageState.value = 'failed'
     return
   }
 
@@ -3654,6 +3695,7 @@ async function runDismissal(): Promise<void> {
   animateStageBackdrop(false)
 
   if (stage === null || element === null) {
+    cancelStageRead()
     shownStage.value = null
     stageModel.value = null
     stageDoc.value = null
@@ -3700,6 +3742,7 @@ async function runDismissal(): Promise<void> {
   if (stageDismissal === shrink) stageDismissal = null
   if (shownStage.value !== stage) return
 
+  cancelStageRead()
   shownStage.value = null
   stageModel.value = null
   stageDoc.value = null
@@ -5713,6 +5756,7 @@ onBeforeUnmount(() => {
   pdfScrollObserver = null
   releaseStageSeek()
   cancelPreviewRead()
+  cancelStageRead()
   stopAudioClock()
   cancelAnimationFrame(scrollAnimation)
   window.removeEventListener('mouseup', endPointerDrag)
@@ -7620,8 +7664,7 @@ function onRelinkBlur(): void {
           <ModelViewer
             v-else-if="previewModel && !transferred"
             :key="previewKeyFor(previewTarget) ?? undefined"
-            :format="previewModel.format"
-            :bytes="previewModel.bytes"
+            :model="previewModel"
             @ready="onFooterModelReady"
             @error="onFooterModelError"
           />
@@ -8360,9 +8403,7 @@ function onRelinkBlur(): void {
             @dblclick="onStageMediaDblclick"
           >
             <ModelViewer
-              :key="previewKeyFor(shownStage?.target ?? null) ?? undefined"
-              :format="stageModel.format"
-              :bytes="stageModel.bytes"
+              :model="stageModel"
               interactive
               @ready="onStageShown"
               @error="onStageError"

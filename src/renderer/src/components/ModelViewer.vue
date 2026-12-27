@@ -1,26 +1,27 @@
 <script setup lang="ts">
-import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as THREE from 'three'
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js'
-import { parseModel } from '@renderer/lib/model'
-import type { ModelFormat } from '@shared/types'
+import { instantiateModel, type ModelBlueprint } from '@renderer/lib/modelBlueprint'
 
 /**
  * A 3D model drawn in a canvas — the panes' one way of showing a mesh, used both
- * as the footer thumbnail and as the display. It parses the bytes main read (or
- * converted), centres the model, frames the camera on it, and lights it; a mesh
- * with no material of its own gets the viewer's neutral one (`lib/model.ts`).
+ * as the footer thumbnail and as the display. The bytes were parsed off the main
+ * thread into a blueprint (`lib/model.ts`), so mounting only wraps the arrays in
+ * three.js objects; it centres the model, frames the camera on it, and lights it.
  *
  * Both turn on their own, so a still frame reads as a solid rather than as a
  * silhouette. The display also hands the pointer to orbit controls, which take
  * the turning over the moment they are grabbed — from then on the drag turns the
  * model and the wheel zooms it. The component owns its own WebGL context and gives
  * it back on unmount, so stepping the cursor across a folder of models does not
- * exhaust the browser's contexts.
+ * exhaust the browser's contexts. While its `model` prop changes — the display
+ * stepping from one model to the next — the same context stays up and only the
+ * scene's object is swapped, so there is no blank context-creation frame between
+ * them.
  */
 const props = defineProps<{
-  format: ModelFormat
-  bytes: Uint8Array
+  model: ModelBlueprint
   /** Whether the model can be turned with the pointer. A thumbnail is not. */
   interactive?: boolean
 }>()
@@ -43,6 +44,8 @@ let lastDraw = 0
 let lastTick = 0
 let disposed = false
 let announced = false
+/** The object currently in `pivot`, so a model swap can let it go. */
+let active: THREE.Object3D | null = null
 
 /** The bounding-sphere radius and camera distance, kept for the controls' limits. */
 let radius = 1
@@ -157,7 +160,60 @@ function tick(now: number): void {
   render()
 }
 
-async function setup(): Promise<void> {
+function disposeObject(object: THREE.Object3D | null): void {
+  if (!object) return
+  object.traverse((node) => {
+    const mesh = node as THREE.Mesh
+    if (mesh.geometry) mesh.geometry.dispose()
+    const material = mesh.material
+    const materials = Array.isArray(material) ? material : material ? [material] : []
+    for (const entry of materials) {
+      for (const value of Object.values(entry)) {
+        if (value && (value as THREE.Texture).isTexture) (value as THREE.Texture).dispose()
+      }
+      entry.dispose()
+    }
+  })
+}
+
+/** Put one blueprint into the live scene, replacing whatever was shown before. */
+function applyModel(model: ModelBlueprint): boolean {
+  if (!scene || !camera) return false
+  let next: THREE.Object3D
+  try {
+    next = instantiateModel(model)
+  } catch {
+    if (!disposed) emit('error')
+    return false
+  }
+  if (disposed || !scene) return false
+
+  if (active && pivot) {
+    pivot.remove(active)
+    disposeObject(active)
+  }
+  fit(next)
+  if (!pivot) {
+    pivot = new THREE.Group()
+    scene.add(pivot)
+  }
+  pivot.rotation.y = 0
+  pivot.add(next)
+  active = next
+
+  if (controls) {
+    controls.maxTargetRadius = radius
+    controls.minDistance = radius * 0.35
+    controls.maxDistance = distance * 6
+    controls.target.set(0, 0, 0)
+    controls.autoRotate = true
+    controls.update()
+  }
+  render()
+  return true
+}
+
+function setup(): void {
   const el = canvas.value
   if (!el) return
 
@@ -182,19 +238,14 @@ async function setup(): Promise<void> {
   fill.position.set(-1, -0.6, -1)
   scene.add(fill)
 
-  let object: THREE.Object3D
-  try {
-    object = await parseModel(props.format, props.bytes)
-  } catch {
-    if (!disposed) emit('error')
+  if (!applyModel(props.model)) {
+    renderer.dispose()
+    renderer.forceContextLoss()
+    renderer = null
+    scene = null
+    camera = null
     return
   }
-  if (disposed || !scene) return
-
-  fit(object)
-  pivot = new THREE.Group()
-  pivot.add(object)
-  scene.add(pivot)
 
   if (props.interactive) {
     controls = new OrbitControls(camera, el)
@@ -242,8 +293,18 @@ async function setup(): Promise<void> {
   frame = requestAnimationFrame(tick)
 }
 
+watch(
+  () => props.model,
+  (model) => {
+    if (!renderer || !scene || !camera || !pivot || disposed) return
+    if (!applyModel(model)) return
+    resize()
+    emit('ready')
+  }
+)
+
 onMounted(() => {
-  void setup()
+  setup()
 })
 
 onBeforeUnmount(() => {
@@ -254,13 +315,8 @@ onBeforeUnmount(() => {
   controls?.dispose()
   controls = null
 
-  pivot?.traverse((node) => {
-    const mesh = node as THREE.Mesh
-    if (mesh.geometry) mesh.geometry.dispose()
-    const material = mesh.material
-    if (Array.isArray(material)) material.forEach((entry) => entry.dispose())
-    else if (material) material.dispose()
-  })
+  disposeObject(active)
+  active = null
 
   renderer?.dispose()
   // Give the context back rather than waiting for the next mount to push the

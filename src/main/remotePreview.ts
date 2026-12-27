@@ -5,7 +5,12 @@ import * as path from 'node:path'
 import { app, ipcMain } from 'electron'
 import type { IpcMainInvokeEvent } from 'electron'
 import { readImageSize } from './imageSize'
-import { readModelAt } from './model'
+import {
+  modelRequestCancelled,
+  readModelAt,
+  releaseModelRequest,
+  trackModelRequest
+} from './model'
 import { pdfInfoFor, pdfTextFor, pdftocairoAvailable, renderPdfPage } from './pdf'
 import { remoteBaseName, safeTargetSegment, shortenName } from './remotePath'
 import { targetRegistry } from './relay/registry'
@@ -362,10 +367,17 @@ export function registerRemotePreviewHandlers(): void {
 
   ipcMain.handle(
     'remote:read-model',
-    async (event, targetId: string, remotePath: string): Promise<Result<ModelData>> => {
+    async (
+      event,
+      targetId: string,
+      remotePath: string,
+      requestId?: string
+    ): Promise<Result<ModelData>> => {
       if (typeof targetId !== 'string' || typeof remotePath !== 'string' || remotePath === '') {
         return fail('EINVAL', 'No model to read')
       }
+      const id = typeof requestId === 'string' ? requestId : undefined
+      if (id !== undefined) trackModelRequest(id)
       try {
         const copy = await copyFor(
           targetId,
@@ -373,9 +385,12 @@ export function registerRemotePreviewHandlers(): void {
           PREVIEW_MAX_BYTES,
           progressListener(event, targetId, remotePath)
         )
-        return await readModelAt(copy.path)
+        if (modelRequestCancelled(id)) return fail('EABORTED', 'The model read was cancelled')
+        return await readModelAt(copy.path, id)
       } catch (error) {
         return fail('EREAD', reasonOf(error))
+      } finally {
+        if (id !== undefined) releaseModelRequest(id)
       }
     }
   )

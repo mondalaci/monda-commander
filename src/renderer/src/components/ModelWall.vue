@@ -1,7 +1,8 @@
 <script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import * as THREE from 'three'
-import { parseModel } from '@renderer/lib/model'
+import { instantiateModel } from '@renderer/lib/modelBlueprint'
+import { loadModelBlueprint } from '@renderer/lib/model'
 import { injectTargetApi } from '@renderer/lib/targetContext'
 import { morphing, whenNotMorphing } from '@renderer/lib/viewTransition'
 
@@ -52,8 +53,8 @@ const models = new Map<string, Model>()
 /** The fails: a model that would not read or parse, so the tile shows its icon. */
 const failed = new Set<string>()
 
-/** The files being read or parsed right now, so the queue never asks twice. */
-const loading = new Set<string>()
+/** The files being read or parsed right now, with the handle a scroll can cancel. */
+const jobs = new Map<string, AbortController>()
 
 let renderer: THREE.WebGLRenderer | null = null
 let unavailable = false
@@ -150,26 +151,27 @@ function evict(): void {
   }
 }
 
-async function load(key: string, path: string): Promise<void> {
+async function load(key: string, path: string, signal: AbortSignal): Promise<void> {
   if (unavailable) {
     emit('status', key, 'error')
     return
   }
-  // A parse is synchronous and can be heavy, so it does not run inside a morph's
-  // frames: a file already in flight when the switch began waits for the flight to
-  // land first.
+  // A parse is heavy (and runs in a worker), so it does not run inside a morph's
+  // frames: a file already in flight when the switch began waits for the flight
+  // to land first.
   await whenNotMorphing()
-  if (disposed) return
+  if (disposed || signal.aborted) return
 
   try {
-    const result = await api.fs.readModel(path)
-    if (disposed) return
+    const result = await loadModelBlueprint(api, path, key, signal)
+    if (disposed || signal.aborted) return
     if (!result.ok) {
+      if (result.error.code === 'EABORTED') return
       failed.add(key)
       emit('status', key, 'error')
       return
     }
-    const object = await parseModel(result.data.format, result.data.bytes)
+    const object = instantiateModel(result.data)
     // The context can go away while a parse is in flight — a factory failure, a
     // lost context — and a model with nothing to draw into is a blank tile, so
     // the tile is told to keep its icon instead.
@@ -181,8 +183,9 @@ async function load(key: string, path: string): Promise<void> {
     emit('status', key, 'ready')
     evict()
   } catch {
+    if (disposed || signal.aborted) return
     failed.add(key)
-    if (!disposed) emit('status', key, 'error')
+    emit('status', key, 'error')
   }
 }
 
@@ -198,11 +201,12 @@ function pump(queue: { key: string; path: string }[]): void {
 function run(): void {
   while (running < LOAD_LIMIT && wanted.length > 0) {
     const next = wanted.shift()!
-    if (models.has(next.key) || failed.has(next.key) || loading.has(next.key)) continue
-    loading.add(next.key)
+    if (models.has(next.key) || failed.has(next.key) || jobs.has(next.key)) continue
+    const controller = new AbortController()
+    jobs.set(next.key, controller)
     running += 1
-    void load(next.key, next.path).finally(() => {
-      loading.delete(next.key)
+    void load(next.key, next.path, controller.signal).finally(() => {
+      if (jobs.get(next.key) === controller) jobs.delete(next.key)
       running -= 1
       run()
     })
@@ -219,12 +223,20 @@ function requestCells(cells: { key: string; path: string }[]): void {
     for (const cell of cells) emit('status', cell.key, 'error')
     return
   }
+  const visible = new Set(cells.map((cell) => cell.key))
+  for (const [key, controller] of jobs) {
+    if (!visible.has(key)) {
+      controller.abort()
+      jobs.delete(key)
+    }
+  }
   const queue: { key: string; path: string }[] = []
   const seen = new Set<string>()
   for (const cell of cells) {
-    if (models.has(cell.key) || failed.has(cell.key) || loading.has(cell.key) || seen.has(cell.key)) {
-      continue
-    }
+    const running = jobs.get(cell.key)
+    if (running && !running.signal.aborted) continue
+    if (running) jobs.delete(cell.key)
+    if (models.has(cell.key) || failed.has(cell.key) || seen.has(cell.key)) continue
     seen.add(cell.key)
     queue.push(cell)
   }
@@ -400,6 +412,9 @@ onBeforeUnmount(() => {
   cancelAnimationFrame(frame)
   canvasObserver?.disconnect()
   canvasObserver = null
+  for (const controller of jobs.values()) controller.abort()
+  jobs.clear()
+  wanted = []
 
   // Giving a context and every geometry back is main-thread work, and a mode morph
   // unmounts this wall at the very start of its flight — that is the leave

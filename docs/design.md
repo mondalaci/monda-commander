@@ -2817,14 +2817,27 @@ different things behind that one shape, and the split is what keeps the app hone
 about its dependencies.
 
 A **mesh** format (STL, 3MF, OBJ, PLY, glTF) *is* its triangles, so nothing external
-is needed: main reads the bytes (`fs:read-model`) and the renderer parses them itself
-through three.js (`lib/model.ts`). No system tool and no new scheme — the library
-is pure JavaScript, and Vite bundles it into the renderer on demand: the
-viewer is an async component, so three and its loaders sit in their own chunk and
-are fetched when a row really is a model, exactly as Monaco is kept out of the main
-chunk. A GLB’s embedded textures are turned into `blob:` URLs by `GLTFLoader` and
-fetched by `ImageBitmapLoader`; the renderer’s CSP allows `blob:` in `connect-src`
-(and `img-src` for the `<img>` fallback) so those embedded maps actually load. A **CAD** document
+is needed: main reads the bytes (`fs:read-model`) and the renderer parses them
+through three.js (`lib/model.ts`). Parsing runs **off the UI thread** in a small
+worker pool (`lib/modelParse.worker.ts`): every loader parses synchronously for
+most formats, and a large STL or GLB parsed on the main thread held up the next
+cursor keystroke. The worker turns the scene into a transferable *blueprint*
+(`lib/modelBlueprint.ts` — typed-array views into transferred buffers, transferred
+ImageBitmaps and precomputed bounds); instantiating the three.js wrappers when a
+viewer mounts is cheap and never walks vertices. ThreeMFLoader expects a DOM and
+an Image loader, so the worker carries a small XML DOM shim and a
+`createImageBitmap`-backed TextureLoader for its XML/textures. No system tool and
+no new scheme — the library is pure JavaScript, and Vite bundles it into the
+renderer on demand: the viewer is an async component, so three and its loaders sit
+in their own chunk and are fetched when a row really is a model, exactly as Monaco
+is kept out of the main chunk. A GLB’s embedded textures are turned into `blob:`
+URLs by `GLTFLoader` and fetched by `ImageBitmapLoader`; the renderer’s CSP allows
+`blob:` in `connect-src` (and `img-src` for the `<img>` fallback) so those embedded
+maps actually load. A parsed blueprint is cached by target + path + size/mtime and
+an in-flight load is shared between callers (footer and display); cancelling the
+last interested caller aborts the worker parse and, for a CAD file, kills the
+FreeCAD child in main (`fs:cancel-model-read`, tracked by request id), so a cursor
+passing over a folder of models leaves no stale work behind. A **CAD** document
 (STEP, IGES, FreeCAD's own `.fcstd`) is a boundary representation, and no mesh loader
 can open one; the only thing that can is a CAD kernel. So main meshes it to STL
 through FreeCAD first (`MC_FREECAD`, one conversion per file, cached by identity,
@@ -2849,8 +2862,8 @@ every shape with one.
 
 On the renderer side a model is drawn into a **canvas** rather than handed to a media
 element, so a small component owns that canvas and its scene (`ModelViewer.vue`):
-it parses the bytes, centres the model on its own bounds, frames the camera on it and
-lights it, and turns it slowly so a single still reads as a solid rather than a
+it instantiates the worker’s blueprint, centres the model on its own bounds, frames
+the camera on it and lights it, and turns it slowly so a single still reads as a solid rather than a
 silhouette — the thumbnail by turning the model itself, the enlarged view through
 `OrbitControls.autoRotate`. The two are drawn at different rates on purpose: the
 thumbnail is ambient, so it is throttled to a calm ~40fps, while the display is
@@ -2874,7 +2887,12 @@ the controls rather than turned into a folder step, exactly as a PDF's is left t
 the browser's scroll. A
 WebGL context is a scarce resource — a folder of models is stepped through quickly —
 so the component gives its context back on unmount (`dispose()` and
-`forceContextLoss()`), not merely when the page goes away.
+`forceContextLoss()`), not merely when the page goes away. While a display steps
+from one model to the next, though, it keeps the same viewer/context mounted but
+hides the old canvas immediately, shows the progress spinner while the new
+blueprint loads, and swaps the scene object in place once it is ready — creating
+and losing a context between every pair of models made a brief blank frame flash
+in the preview pane.
 
 What the display reveals off is the wrapper element around the canvas, not the canvas
 itself: `stageMedia` is a `div`, so the reveal, the travel between presentations and

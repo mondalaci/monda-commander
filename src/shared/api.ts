@@ -219,7 +219,13 @@ export interface McFsApi {
    * however the file was named. Read on the local machine only — a CAD
    * conversion runs a binary main can reach and a mesh travels the bridge whole.
    */
-  readModel(target: string): Promise<Result<ModelData>>
+  readModel(target: string, requestId?: string): Promise<Result<ModelData>>
+  /**
+   * Stop a model read that is no longer wanted — a cursor that moved off a CAD
+   * document before FreeCAD finished converting it, for instance. The request
+   * id is the one handed to `readModel`.
+   */
+  cancelModelRead(requestId: string): Promise<void>
   /**
    * Overwrite a regular text file with edited content (the editor's save).
    * Returns the resolved path that was written.
@@ -743,6 +749,6 @@ export interface McRemoteApi {
    * A remote model's bytes, or a CAD document meshed here. The copy is fetched
    * over the same connection; the renderer parses a mesh, as it does locally.
    */
-  readModel(targetId: string, path: string): Promise<Result<ModelData>>
+  readModel(targetId: string, path: string, requestId?: string): Promise<Result<ModelData>>
   onEvent(handler: (event: McRemoteEvent) => void): () => void
 }

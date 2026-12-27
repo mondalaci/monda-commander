@@ -215,7 +215,8 @@ function remoteFs(target: Target): McFsApi {
     // A model is parsed here too, and a CAD document is meshed by the local
     // FreeCAD; the bytes are fetched over the relay when the display asks.
     canRenderModel: async () => window.mc.fs.canRenderModel(),
-    readModel: async (path) => window.mc.remote.readModel(id, path),
+    readModel: async (path, requestId) => window.mc.remote.readModel(id, path, requestId),
+    cancelModelRead: async (requestId) => window.mc.fs.cancelModelRead(requestId),
     write: async (path, text) => {
       const response = await request(id, 'fs:write', { path }, new TextEncoder().encode(text))
       return toResult<string>(response)

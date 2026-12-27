@@ -159,10 +159,12 @@ src/main/quickCd.ts      quick cd directories persisted in userData/quick-cd.jso
 src/main/pdfView.ts      how a PDF display is sized — a fit (width/page) or a scale
                          of the page's own — persisted in userData/pdf-view.json;
                          IPC: pdf:view-get, pdf:view-set
-src/main/model.ts        the model reader (pure: no Electron except the two IPC
+src/main/model.ts        the model reader (pure: no Electron except the IPC
                          handlers): a mesh format's bytes read as they stand, a CAD
                          document (STEP/IGES/.fcstd) meshed to STL through FreeCAD
-                         (MC_FREECAD), probed once and cached; fs:read-model,
+                         (MC_FREECAD), probed once and cached; concurrent requests
+                         share one conversion and a cancelled request kills FreeCAD
+                         once nobody waits on it; fs:read-model, fs:cancel-model-read,
                          fs:can-render-model
 src/main/docImage.ts     a picture a document addresses by URL: fetched by main
                          (the renderer's CSP has no img-src for the web), timed,
@@ -365,9 +367,17 @@ src/renderer/src/lib/preview.ts       preview target, PlaybackClock, stage reque
 src/renderer/src/lib/pdf.ts           the shared page each PDF is on, keyed by file,
                                       plus the stacked document's layout and the one
                                       probe of its page count and page shapes
-src/renderer/src/lib/model.ts         three.js loaders: a model's bytes -> one scene
-                                      object (mesh formats), with the neutral
-                                      material a bare STL/PLY is shaded in
+src/renderer/src/lib/model.ts         model loading off the UI thread: a worker pool
+                                      parses bytes into a transferable blueprint,
+                                      cached by target+file identity and shared
+                                      between callers; a cancelled caller aborts the
+                                      IPC read/conversion and the worker parse
+src/renderer/src/lib/modelBlueprint.ts the transferable mesh/material/image blueprint
+                                      and its cheap three.js instantiation (bounds
+                                      precomputed in the worker)
+src/renderer/src/lib/modelParse.worker.ts  the parser worker: three.js loaders,
+                                      a small XML DOM for 3MF, worker texture decoding
+src/renderer/src/lib/modelSerialize.ts the parsed scene -> blueprint serializer
 src/renderer/src/lib/monaco.ts        lazy monaco import + worker wiring + language
 src/renderer/src/lib/shiki.ts         the highlighter: Shiki's theme, the Monaco
                                       bridge, and one grammar at a time
