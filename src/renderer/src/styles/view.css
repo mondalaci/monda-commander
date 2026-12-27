@@ -277,6 +277,10 @@ html.view-switching .view-tools {
  * column leaves it. Every other door — quick cd, the commit list — is answered by
  * the column's own transition, which pushes it the same way.
  */
+html.view-switching .pane-view-count {
+  view-transition-name: view-count;
+}
+
 html.view-switching .pane-view-usage {
   view-transition-name: view-usage;
 }

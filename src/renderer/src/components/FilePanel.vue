@@ -6750,6 +6750,38 @@ function onRelinkBlur(): void {
             </span>
           </button>
         </Transition>
+        <!-- How many entries the listing holds, leftward of the occupancy chip.
+             The status bar used to count them; the title carries the count now,
+             beside the reading of the filesystem they sit on. The search results
+             and the commit list already name their own count in the title, and
+             quick cd's rows are bookmarks rather than files, so the chip stands
+             down there with the occupancy chip. -->
+        <Transition name="title-slot">
+          <span
+            v-if="!quickCdMode && !findMode && !commitMode"
+            class="flex h-5 shrink-0 items-center gap-1 rounded px-1 tabular-nums text-ui-sm"
+            :class="{ 'pane-view-count': active }"
+            :title="controller.state.itemCount === 1 ? '1 item' : `${controller.state.itemCount} items`"
+            :aria-label="controller.state.itemCount === 1 ? '1 item' : `${controller.state.itemCount} items`"
+          >
+            <!-- Tally marks: four strokes with the fifth struck across them,
+                 the counting gesture itself rather than a number sign. -->
+            <svg
+              viewBox="0 0 24 24"
+              class="h-3 w-3 shrink-0"
+              fill="none"
+              stroke="currentColor"
+              stroke-width="2"
+              stroke-linecap="round"
+              stroke-linejoin="round"
+              aria-hidden="true"
+            >
+              <path d="M6 5v14M10 5v14M14 5v14M18 5v14" />
+              <path d="M3.5 18 20.5 6" />
+            </svg>
+            <span>{{ controller.state.itemCount }}</span>
+          </span>
+        </Transition>
         <!-- How full this pane's filesystem is, left of the hide icon so the two
              state chips share the title's tail; the tooltip carries the exact
              sizes and the mount point. Quick cd's rows are bookmarks on this
@@ -7820,13 +7852,11 @@ function onRelinkBlur(): void {
               <span v-if="pdfPageCount !== null">{{ pdfPageCount }}</span>
             </span>
 
-            <span v-if="quickCdMode" class="shrink-0 tabular-nums">
-              {{ controller.state.itemCount }} directories
-            </span>
-            <span v-else-if="commitMode" class="shrink-0 tabular-nums">
-              {{ controller.state.itemCount }} changed
-            </span>
-            <span v-else class="shrink-0 tabular-nums">{{ controller.state.itemCount }} items</span>
+            <!-- The cursor row's full name: the listing's name column is the
+                 first to give width up on a narrow pane, so the status bar is
+                 where a long filename can be read whole. It wraps rather than
+                 truncates, for the same reason. -->
+            <span v-if="entry" class="min-w-0 break-all">{{ entry.name }}</span>
           </div>
 
           <div class="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-0.5">
