@@ -2076,12 +2076,18 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   function moveCursor(delta: number): void {
+    // A navigation in flight still has the old directory on screen, and that
+    // listing is about to be replaced: moving its cursor would only be work
+    // the answer throws away, and a quick Enter after the move could open the
+    // wrong row. The wait freezes the cursor with the rows it is showing.
+    if (state.loading) return
     state.scrollAlign = 'nearest'
     state.animateScroll = false
     state.cursor = clampCursorTo(state.cursor + delta)
   }
 
   function movePage(direction: 1 | -1): void {
+    if (state.loading) return
     const last = state.entries.length - 1
     if (last < 0) return
 
@@ -2100,6 +2106,7 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   function moveTo(index: number): void {
+    if (state.loading) return
     state.scrollAlign = 'nearest'
     state.animateScroll = true
     state.cursor = clampCursorTo(index)
@@ -3556,6 +3563,9 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
   }
 
   async function activate(force = false): Promise<void> {
+    // The listing on screen is the one being left while its replacement is read;
+    // Enter on it must not ask for a second navigation to a stale row.
+    if (state.loading) return
     const entry = current()
     if (!entry) return
     if (refuseDeleted()) return
