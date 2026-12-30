@@ -156,8 +156,9 @@ src/main/keyBar.ts       whether the function key bar is shown, persisted in
                          userData/key-bar.json
 src/main/ipc/quickCd.ts  IPC: quickcd:get, quickcd:set
 src/main/quickCd.ts      quick cd directories persisted in userData/quick-cd.json
-src/main/pdfView.ts      how a PDF display is sized — a fit (width/page) or a scale
-                         of the page's own — persisted in userData/pdf-view.json;
+src/main/pdfView.ts      how a PDF display is sized and turned — a fit (width/page),
+                         a scale of the page's own, and quarter-turn rotation —
+                         persisted in userData/pdf-view.json;
                          IPC: pdf:view-get, pdf:view-set
 src/main/model.ts        the model reader (pure: no Electron except the IPC
                          handlers): a mesh format's bytes read as they stand, a CAD
@@ -1981,7 +1982,12 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   transport carries the fit switch — fill the box's width, or scale a whole page
   into it (`pdfView.mode`, `Alt+W`/`Alt+P`) — and a magnification (`pdfView.scale`,
   `Alt+=`/`Alt+-`, a fixed ladder of steps in `shared/pdf.ts`), with the two fit
-  buttons and the `-`/percentage/`+` group at its right end. The two are one state,
+  buttons and the `-`/percentage/`+` group at its right end. Rotation
+  (`pdfView.rotation`, `Alt+R`/`Alt+Shift+R`, and its button there) turns each
+  page's whole content box — raster, text layer and highlight — in the renderer;
+  a sideways page swaps its slot's aspect and asks for the raster at its
+  **unrotated** width (the box's height), and the paragraph-drag pointer mapping
+  is inverted through the turn. The two are one state,
   either a fit or a magnification of the box's own width: a fit keeps filling the
   box as the box changes, while a magnification chosen by hand is the same fraction
   of the width however the pane is resized. The percentage's reference is the

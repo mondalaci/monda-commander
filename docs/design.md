@@ -2447,6 +2447,16 @@ own size: a CSS pixel is not a fixed physical length, so that 100% is only as re
 as the display's scale factor, while the box's width is exactly what is on screen —
 and the label's own tooltip states it, so the number never has to be guessed at.
 
+The viewer can also turn the pages a quarter turn at a time (`Alt+R`, with
+`Alt+Shift+R` turning back, and a button at the transport's right end), and that
+rotation is part of the same remembered view state. The turn is done in the
+renderer over each page's whole content box — raster, text layer and highlight
+together — rather than by asking poppler to rasterize it again: a sideways page
+swaps its slot's aspect, and its raster is still requested at the width the page
+occupies *before* the turn (the box's height rather than its width), while the
+pointer-to-word mapping for paragraph drags is inverted through the same turn so a
+selection stays on the glyphs.
+
 The fit and the magnification are one state rather than two (`pdfView.mode` and
 `pdfView.scale`): they are two answers to the same question, and having both would
 leave a stale magnification waiting behind a fit. `+`/`-` step from the percentage

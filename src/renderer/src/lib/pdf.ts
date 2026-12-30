@@ -1,5 +1,5 @@
 import { ref } from 'vue'
-import type { PdfInfo, PixelSize } from '@shared/types'
+import type { PdfInfo, PdfRotation, PixelSize } from '@shared/types'
 import { previewKeyFor, type PreviewTarget } from './preview'
 import type { TargetApi } from './targetApi'
 
@@ -114,19 +114,28 @@ export function pdfLayoutFor(
   target: PreviewTarget | null | undefined,
   pageWidth: number,
   gap: number,
-  pad: number
+  pad: number,
+  rotation: PdfRotation = 0
 ): PdfLayout | null {
   const key = keyOf(target)
   if (key === null) return null
   const info = infos.value.get(key)
   if (!info) return null
 
+  const sideways = rotation === 90 || rotation === 270
   const fallback = info.sizes[0]
   const boxes: PdfPageBox[] = []
   let top = pad
   for (let i = 0; i < info.pages; i += 1) {
     const size = info.sizes[i] ?? fallback
-    const ratio = size && size.width > 0 ? size.height / size.width : DEFAULT_PAGE_RATIO
+    const ratio =
+      size && size.width > 0 && size.height > 0
+        ? sideways
+          ? size.width / size.height
+          : size.height / size.width
+        : sideways
+          ? 1 / DEFAULT_PAGE_RATIO
+          : DEFAULT_PAGE_RATIO
     const height = Math.max(1, Math.round(pageWidth * ratio))
     boxes.push({ top, height })
     top += height + gap

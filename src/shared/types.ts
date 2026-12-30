@@ -454,15 +454,24 @@ export interface AppearanceState {
 export type PdfFitMode = 'width' | 'page'
 
 /**
+ * A viewer's own quarter-turn rotation, clockwise from the page's stored
+ * orientation. The document's pages are turned together in the display; the file
+ * itself is never rewritten.
+ */
+export type PdfRotation = 0 | 90 | 180 | 270
+
+/**
  * How a PDF display is sized, remembered across launches and shared by every
  * display. Either a *fit* — the page keeps filling the box as the box changes, and
  * the magnification shown follows the box — or a scale of the page's own, which is
- * the same size whatever the box does.
+ * the same size whatever the box does. The rotation belongs to the same viewing
+ * state.
  */
 export interface PdfViewState {
   mode: PdfFitMode | 'free'
   /** The magnification for `free` mode: 1 is the page at its own size. */
   scale: number
+  rotation: PdfRotation
 }
 
 /**

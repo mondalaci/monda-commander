@@ -38,7 +38,7 @@ import {
   reorderQuickCd
 } from '@renderer/composables/useQuickCd'
 import { loadPaneState } from '@renderer/lib/paneState'
-import { loadPdfView, setPdfFit } from '@renderer/composables/usePdfView'
+import { loadPdfView, rotatePdf, setPdfFit } from '@renderer/composables/usePdfView'
 import { useConnectFill } from '@renderer/composables/useConnectFill'
 import { createWorkspace, type Workspace } from '@renderer/composables/useWorkspace'
 import { stopAllSizeWalks, type PaneController, type PaneEntry } from '@renderer/composables/useDirectory'
@@ -5141,7 +5141,8 @@ function onKeydown(event: KeyboardEvent): void {
   }
 
   // Alt+W and Alt+P fit a displayed PDF to the box's width or to a whole page,
-  // and Alt+=/Alt+- magnify it. They are the display's own keys — a PDF has to be
+  // Alt+=/Alt+- magnify it, and Alt+R (with Shift for the other way) turns the
+  // pages a quarter turn. They are the display's own keys — a PDF has to be
   // on screen for them to mean anything — and, claimed down here with the rest of
   // the panes' Alt keys, a real terminal keeps them (readline's Alt+W is
   // copy-region-as-kill).
@@ -5149,16 +5150,19 @@ function onKeydown(event: KeyboardEvent): void {
     event.altKey &&
     !event.ctrlKey &&
     !event.metaKey &&
-    !event.shiftKey &&
-    (event.code === 'KeyW' ||
-      event.code === 'KeyP' ||
-      event.code === 'Equal' ||
-      event.code === 'Minus')
+    ((!event.shiftKey &&
+      (event.code === 'KeyW' ||
+        event.code === 'KeyP' ||
+        event.code === 'KeyR' ||
+        event.code === 'Equal' ||
+        event.code === 'Minus')) ||
+      (event.shiftKey && event.code === 'KeyR'))
 
   if (isPdfViewKey && stageTarget.value?.kind === 'pdf') {
     consume(event)
     if (event.code === 'KeyW') void setPdfFit('width')
     else if (event.code === 'KeyP') void setPdfFit('page')
+    else if (event.code === 'KeyR') void rotatePdf(event.shiftKey ? -1 : 1)
     else {
       // The step is the *displaying* pane's, because it is the pane that knows the
       // page's own size and what the box is making of it: a fitted page's scale is

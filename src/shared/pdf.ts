@@ -1,3 +1,5 @@
+import type { PdfRotation } from './types'
+
 /**
  * Extension -> MIME for the one document format a pane renders itself. Unlike an
  * image, a PDF is not shown as its own bytes: main rasterizes a *page* of it
@@ -40,6 +42,28 @@ export const PDF_FIT_WIDTH_KEY = 'Alt+W'
 export const PDF_FIT_PAGE_KEY = 'Alt+P'
 export const PDF_ZOOM_IN_KEY = 'Alt+='
 export const PDF_ZOOM_OUT_KEY = 'Alt+-'
+export const PDF_ROTATE_KEY = 'Alt+R'
+export const PDF_ROTATE_BACK_KEY = 'Alt+Shift+R'
+
+/** The rotation button's own tooltip, naming both directions its keys take. */
+export const PDF_ROTATE_TOOLTIP =
+  'Rotate the pages clockwise (Alt+R); Shift+Alt+R turns them back.'
+
+/** A stored rotation, held to the four quarter turns. */
+export function normalizePdfRotation(value: unknown): PdfRotation {
+  if (value === 0 || value === 90 || value === 180 || value === 270) return value
+  if (typeof value === 'number' && Number.isFinite(value)) {
+    const quarter = Math.round(value / 90) * 90
+    const wrapped = ((quarter % 360) + 360) % 360
+    if (wrapped === 0 || wrapped === 90 || wrapped === 180 || wrapped === 270) return wrapped
+  }
+  return 0
+}
+
+/** The next quarter turn, clockwise for `1` and counter-clockwise for `-1`. */
+export function nextPdfRotation(rotation: PdfRotation, direction: 1 | -1 = 1): PdfRotation {
+  return normalizePdfRotation(rotation + direction * 90)
+}
 
 /**
  * The magnifications `+`/`-` step through, in the terms the percentage is read

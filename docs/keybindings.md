@@ -69,8 +69,10 @@ and `Alt+=`/`Alt+-` step the magnification to the next rung above or below the
 percentage shown, which then stays that fraction of the pane however it is resized.
 The percentage is the page's width against the pane's — the `%` label says so in
 its tooltip — so above 100% the page is wider than the pane and scrolls sideways.
-The transport's fit buttons and its `-`/percentage/`+` group are the same gestures,
-remembered across launches),
+`Alt+R` turns the pages a quarter turn clockwise (`Alt+Shift+R` turns them back),
+with the rotation button at the transport's right end; the fit, magnification and
+rotation are all remembered across launches, and the transport's fit buttons and
+its `-`/percentage/`+` group are the same gestures),
 
 `Enter` descends, or runs a file the user can run in the workspace's own shell —
 the green name is a promise, and the shell is where it is kept, shown for as long

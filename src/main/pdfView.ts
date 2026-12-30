@@ -1,16 +1,17 @@
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { app, ipcMain } from 'electron'
-import { clampPdfScale } from '@shared/pdf'
+import { clampPdfScale, normalizePdfRotation } from '@shared/pdf'
 import type { PdfViewState } from '@shared/types'
 
 /**
- * How a PDF display was last sized, kept on disk so the choice outlives the
- * window: a fit (the page keeps filling the box) or a scale of the page's own. It
- * is one answer for the whole app — every PDF display reads it — as the hide mode
- * is, and the file lives beside it in `userData`.
+ * How a PDF display was last sized and turned, kept on disk so the choice
+ * outlives the window: a fit (the page keeps filling the box), a scale of the
+ * page's own, and the viewer's quarter-turn rotation. It is one answer for the
+ * whole app — every PDF display reads it — as the hide mode is, and the file
+ * lives beside it in `userData`.
  */
-const DEFAULT_VIEW: PdfViewState = { mode: 'width', scale: 1 }
+const DEFAULT_VIEW: PdfViewState = { mode: 'width', scale: 1, rotation: 0 }
 
 /** What a state file may hold. The `fit`/`zoom` pair is the shape before the mode. */
 type StoredView = Partial<PdfViewState> & { fit?: unknown; zoom?: unknown }
@@ -45,7 +46,7 @@ export function writePdfView(view: StoredView): void {
   }
 }
 
-/** A view with only the values this build knows: a mode it has, a scale it has. */
+/** A view with only the values this build knows: a mode, a scale, a rotation. */
 function sanitizePdfView(view: StoredView | null | undefined): PdfViewState {
   const mode =
     view?.mode === 'free' || view?.mode === 'page' || view?.mode === 'width'
@@ -53,7 +54,11 @@ function sanitizePdfView(view: StoredView | null | undefined): PdfViewState {
       : view?.fit === 'page'
         ? 'page'
         : 'width'
-  return { mode, scale: clampPdfScale(view?.scale) }
+  return {
+    mode,
+    scale: clampPdfScale(view?.scale),
+    rotation: normalizePdfRotation(view?.rotation)
+  }
 }
 
 export function registerPdfViewHandlers(): void {

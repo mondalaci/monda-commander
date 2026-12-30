@@ -32,6 +32,7 @@ import {
   pdfLayoutFor,
   pdfPageCountFor,
   pdfPageFor,
+  pdfSizeFor,
   pdfSizeHintFor,
   setPdfPage,
   stepPdfPage
@@ -62,7 +63,7 @@ import ColumnDropMarker from '@renderer/components/ColumnDropMarker.vue'
 import HoldRing from '@renderer/components/HoldRing.vue'
 import PlaybackOsd from '@renderer/components/PlaybackOsd.vue'
 import { hideMode, hideToggleTick, toggleHideMode } from '@renderer/composables/useHideMode'
-import { pdfView, setPdfFit, setPdfZoom } from '@renderer/composables/usePdfView'
+import { pdfView, rotatePdf, setPdfFit, setPdfZoom } from '@renderer/composables/usePdfView'
 import { archiveDisplay, isArchivePath } from '@shared/archive'
 import { readableLocation, relativeLocation } from '@shared/find'
 import { docFormatFor, type DocFormat } from '@shared/doc'
@@ -87,6 +88,7 @@ import {
   PDF_FIT_WIDTH_KEY,
   PDF_MAX_SCALE,
   PDF_MIN_SCALE,
+  PDF_ROTATE_TOOLTIP,
   PDF_ZOOM_IN_KEY,
   PDF_ZOOM_OUT_KEY,
   PDF_ZOOM_TOOLTIP
@@ -2797,8 +2799,17 @@ const pdfBaseWidth = computed(() => {
   if (view.mode === 'free') return Math.max(120, box * view.scale)
   if (view.mode === 'width') return Math.max(200, box)
 
-  const size = pdfSizeHintFor(pdfDisplayTarget.value)
-  const aspect = size && size.height > 0 ? size.width / size.height : 612 / 792
+  const size = pdfSizeFor(pdfDisplayTarget.value, 1)
+  const sideways = view.rotation === 90 || view.rotation === 270
+  const portrait = 612 / 792
+  const aspect =
+    size && size.width > 0 && size.height > 0
+      ? sideways
+        ? size.height / size.width
+        : size.width / size.height
+      : sideways
+        ? 1 / portrait
+        : portrait
   const boxHeight = pdfViewport.value?.boxHeight ?? 600
   return Math.max(120, Math.min(box, boxHeight * aspect))
 })
@@ -2913,17 +2924,54 @@ async function zoomPdfAt(event: WheelEvent): Promise<void> {
   pdfScrollTop.value = el.scrollTop
 }
 
-/** The width the pages are rasterized at, in device pixels, on a stable step. */
-const pdfRenderWidth = computed(() => {
-  const dpr = window.devicePixelRatio || 1
-  const stepped = Math.round((pdfColumnWidth.value * dpr) / PDF_RENDER_STEP) * PDF_RENDER_STEP
-  return Math.min(PDF_RENDER_MAX, Math.max(PDF_RENDER_MIN, stepped))
-})
+/** The viewer's own quarter turn, shared with every display. */
+const pdfRotation = computed(() => pdfView.value.rotation)
+const pdfSideways = computed(() => pdfRotation.value === 90 || pdfRotation.value === 270)
 
 /** The stacked document's geometry, or null until its header has answered. */
 const pdfLayout = computed(() =>
-  pdfLayoutFor(pdfDisplayTarget.value, pdfColumnWidth.value, PDF_PAGE_GAP, PDF_PAGE_PAD)
+  pdfLayoutFor(
+    pdfDisplayTarget.value,
+    pdfColumnWidth.value,
+    PDF_PAGE_GAP,
+    PDF_PAGE_PAD,
+    pdfRotation.value
+  )
 )
+
+/**
+ * A page's unrotated width inside the display: the box's width upright, and the
+ * box's height when rotated a quarter turn, since the raster turns with it. This
+ * is what the text layer and the raster are both drawn at, before the rotation
+ * puts them where they sit.
+ */
+function pdfContentWidthFor(page: number): number {
+  if (!pdfSideways.value) return pdfColumnWidth.value
+  return pdfLayout.value?.boxes[page - 1]?.height ?? pdfColumnWidth.value
+}
+
+/** The unrotated page box, centred in its slot and turned by the view's rotation. */
+function pdfPageContentStyle(height: number): Record<string, string> {
+  const sideways = pdfSideways.value
+  return {
+    width: `${sideways ? height : pdfColumnWidth.value}px`,
+    height: `${sideways ? pdfColumnWidth.value : height}px`,
+    transform: `translate(-50%, -50%) rotate(${pdfRotation.value}deg)`
+  }
+}
+
+/**
+ * The width a page is rasterized at, in device pixels, on a stable step. It is
+ * the page's *unrotated* width, so a sideways page asks for the box's height: the
+ * raster turns with the page and must be drawn at the width it occupies before
+ * that turn.
+ */
+function pdfRenderWidthFor(page: number): number {
+  const dpr = window.devicePixelRatio || 1
+  const stepped =
+    Math.round((pdfContentWidthFor(page) * dpr) / PDF_RENDER_STEP) * PDF_RENDER_STEP
+  return Math.min(PDF_RENDER_MAX, Math.max(PDF_RENDER_MIN, stepped))
+}
 
 /** How tall the scroll box is, which is how much of the document is in view. */
 const pdfViewportHeight = computed(() => Math.max(1, pdfViewport.value?.height ?? 600))
@@ -3036,7 +3084,7 @@ async function positionPdfStage(
 /** A rendered page's cache key, so identity, page and width all have a say. */
 function pdfFrameKey(page: number): string {
   const key = previewKeyFor(pdfDisplayTarget.value)
-  return key === null ? '' : `${key}\u0000${page}\u0000${pdfRenderWidth.value}`
+  return key === null ? '' : `${key}\u0000${page}\u0000${pdfRenderWidthFor(page)}`
 }
 
 /** The raster for a page, or null while it is still on its way. */
@@ -3121,10 +3169,22 @@ function pdfWordIndexAt(layer: HTMLElement, page: number, clientX: number, clien
   if (!text || text.width <= 0 || text.words.length === 0) return null
 
   const box = layer.getBoundingClientRect()
-  if (box.width <= 0) return null
-  const scale = box.width / text.width
-  const x = (clientX - box.left) / scale
-  const y = (clientY - box.top) / scale
+  const width = layer.offsetWidth
+  if (box.width <= 0 || width <= 0) return null
+
+  // The layer may be turned by the viewer's rotation, so the pointer is mapped
+  // back through that turn and the element's centre into its own unrotated box.
+  const angle = (pdfRotation.value * Math.PI) / 180
+  const cos = Math.cos(angle)
+  const sin = Math.sin(angle)
+  const dx = clientX - (box.left + box.width / 2)
+  const dy = clientY - (box.top + box.height / 2)
+  const localX = dx * cos + dy * sin
+  const localY = -dx * sin + dy * cos
+  const height = layer.offsetHeight
+  const scale = width / text.width
+  const x = (localX + width / 2) / scale
+  const y = (localY + height / 2) / scale
 
   let best = 0
   let bestDistance = Infinity
@@ -3271,8 +3331,9 @@ function onPdfPanEnd(): void {
  */
 function pdfTextScale(page: number): number | null {
   const text = pdfTextFor(page)
-  if (text === null || text.width <= 0 || pdfColumnWidth.value <= 0) return null
-  return pdfColumnWidth.value / text.width
+  const width = pdfContentWidthFor(page)
+  if (text === null || text.width <= 0 || width <= 0) return null
+  return width / text.width
 }
 
 /** One page's share of the document selection: the words it covers, and how much
@@ -3449,7 +3510,6 @@ function pumpPdfContent(): void {
   const target = pdfDisplayTarget.value
   if (!target) return
   const source = shownStage.value?.api ?? api
-  const width = pdfRenderWidth.value
 
   for (const item of pdfVisiblePages.value) {
     if (pdfLoading.size + pdfTextLoading.size >= PDF_MAX_INFLIGHT * 2) break
@@ -3458,7 +3518,7 @@ function pumpPdfContent(): void {
     if (frameKey !== '' && !pdfFrames.value.has(frameKey) && !pdfLoading.has(frameKey)) {
       pdfLoading.add(frameKey)
       void source.fs
-        .pdfPage(target.path, item.page, width)
+        .pdfPage(target.path, item.page, pdfRenderWidthFor(item.page))
         .then((result) => {
           pdfLoading.delete(frameKey)
           if (!result.ok || frameKey !== pdfFrameKey(item.page)) return
@@ -3493,7 +3553,10 @@ function pumpPdfContent(): void {
 // The guard keeps the getter off the layout until a display actually exists:
 // before that there is no document and nothing to measure.
 watch(
-  () => (shownStage.value === null ? [] : ([pdfVisiblePages.value, pdfRenderWidth.value] as const)),
+  () =>
+    shownStage.value === null
+      ? []
+      : ([pdfVisiblePages.value, pdfColumnWidth.value, pdfRotation.value] as const),
   pumpPdfContent
 )
 
@@ -3506,7 +3569,10 @@ watch(
  * media's transform, not its scroll, so the two do not fight.
  */
 watch(
-  () => (pdfDisplayTarget.value ? pdfColumnWidth.value : 0),
+  () =>
+    pdfDisplayTarget.value
+      ? ([pdfColumnWidth.value, pdfRotation.value] as const)
+      : null,
   () => {
     const target = pdfDisplayTarget.value
     if (!target || stageState.value === 'loading') return
@@ -8080,6 +8146,7 @@ function onRelinkBlur(): void {
                     item.page,
                     item.height,
                     pdfColumnWidth,
+                    pdfRotation,
                     pdfFrameFor(item.page),
                     pdfTextFor(item.page),
                     pdfSelections.get(item.page)
@@ -8087,60 +8154,69 @@ function onRelinkBlur(): void {
                   class="relative shrink-0 overflow-hidden bg-surface-2"
                   :style="{ height: `${item.height}px`, marginBottom: `${PDF_PAGE_GAP}px` }"
                 >
-                  <img
-                    v-if="pdfFrameFor(item.page)"
-                    :src="pdfFrameFor(item.page) ?? undefined"
-                    alt=""
-                    draggable="false"
-                    class="h-full w-full object-contain"
-                  />
-
-                  <!-- What is selected, drawn where the page's own glyphs are:
-                       a band per run of words on a line, from the word boxes the
-                       text was read from rather than from the browser's highlight,
-                       which follows the invisible substitute font's line box and
-                       would sit a little low and a little wide of the words. -->
+                  <!-- The page's unrotated content box, centred in its slot and
+                       turned by the view's rotation. The raster, the highlight
+                       and the text layer all live inside it so the turn carries
+                       every one of them together. -->
                   <div
-                    v-if="pdfSelections.get(item.page)"
-                    class="pointer-events-none absolute inset-0"
+                    class="absolute left-1/2 top-1/2"
+                    :style="pdfPageContentStyle(item.height)"
                   >
-                    <span
-                      v-for="(rect, index) in pdfHighlightRects(item.page)"
-                      :key="index"
-                      class="pdf-selection absolute"
-                      :style="{
-                        left: `${rect.left}px`,
-                        top: `${rect.top}px`,
-                        width: `${rect.width}px`,
-                        height: `${rect.height}px`
-                      }"
+                    <img
+                      v-if="pdfFrameFor(item.page)"
+                      :src="pdfFrameFor(item.page) ?? undefined"
+                      alt=""
+                      draggable="false"
+                      class="h-full w-full object-contain"
                     />
-                  </div>
 
-                  <!-- The page's own text, drawn over the raster invisibly: what
-                       is seen is the picture, and what is selected is this. Each
-                       word is a span at the box `pdftotext` gave it, scaled to the
-                       width the page is drawn at, so a drag lands on the glyphs
-                       whatever the zoom — and `select-text` is what lets a
-                       selection start inside a pane that is otherwise
-                       `select-none`. The separating space is *in the expression*
-                       on purpose: the template compiler's whitespace condensing
-                       drops a trailing space written as template text, which
-                       would run every word of the copied page together. -->
-                  <div
-                    v-if="pdfTextFor(item.page)"
-                    data-pdf-text
-                    :data-page="item.page"
-                    class="absolute inset-0 select-text"
-                    @mousedown="onPdfWordsMouseDown"
-                  >
-                    <span
-                      v-for="(word, index) in pdfWordsFor(item.page)"
-                      :key="index"
-                      class="absolute cursor-text overflow-hidden whitespace-pre text-transparent"
-                      :style="pdfWordStyle(item.page, word)"
-                      >{{ word.text + ' ' }}</span
+                    <!-- What is selected, drawn where the page's own glyphs are:
+                         a band per run of words on a line, from the word boxes the
+                         text was read from rather than from the browser's highlight,
+                         which follows the invisible substitute font's line box and
+                         would sit a little low and a little wide of the words. -->
+                    <div
+                      v-if="pdfSelections.get(item.page)"
+                      class="pointer-events-none absolute inset-0"
                     >
+                      <span
+                        v-for="(rect, index) in pdfHighlightRects(item.page)"
+                        :key="index"
+                        class="pdf-selection absolute"
+                        :style="{
+                          left: `${rect.left}px`,
+                          top: `${rect.top}px`,
+                          width: `${rect.width}px`,
+                          height: `${rect.height}px`
+                        }"
+                      />
+                    </div>
+
+                    <!-- The page's own text, drawn over the raster invisibly: what
+                         is seen is the picture, and what is selected is this. Each
+                         word is a span at the box `pdftotext` gave it, scaled to the
+                         width the page is drawn at, so a drag lands on the glyphs
+                         whatever the zoom — and `select-text` is what lets a
+                         selection start inside a pane that is otherwise
+                         `select-none`. The separating space is *in the expression*
+                         on purpose: the template compiler's whitespace condensing
+                         drops a trailing space written as template text, which
+                         would run every word of the copied page together. -->
+                    <div
+                      v-if="pdfTextFor(item.page)"
+                      data-pdf-text
+                      :data-page="item.page"
+                      class="absolute inset-0 select-text"
+                      @mousedown="onPdfWordsMouseDown"
+                    >
+                      <span
+                        v-for="(word, index) in pdfWordsFor(item.page)"
+                        :key="index"
+                        class="absolute cursor-text overflow-hidden whitespace-pre text-transparent"
+                        :style="pdfWordStyle(item.page, word)"
+                        >{{ word.text + ' ' }}</span
+                      >
+                    </div>
                   </div>
                 </div>
                 <div
@@ -8339,6 +8415,32 @@ function onRelinkBlur(): void {
                   >
                     <path d="M12 5v14" />
                     <path d="M5 12h14" />
+                  </svg>
+                </button>
+
+                <!-- Turn every page a quarter turn clockwise; the state is one
+                     remembered answer for the whole app, as the fit and the
+                     magnification are, and `Alt+Shift+R` turns it back. -->
+                <span class="mx-0.5 h-4 w-px shrink-0 bg-border" aria-hidden="true" />
+                <button
+                  type="button"
+                  class="flex h-6 w-6 shrink-0 items-center justify-center rounded text-fg-dim transition-colors hover:bg-hover hover:text-fg"
+                  :title="PDF_ROTATE_TOOLTIP"
+                  aria-label="Rotate clockwise"
+                  @click="rotatePdf(1)"
+                >
+                  <svg
+                    viewBox="0 0 24 24"
+                    class="h-3.5 w-3.5"
+                    fill="none"
+                    stroke="currentColor"
+                    stroke-width="2"
+                    stroke-linecap="round"
+                    stroke-linejoin="round"
+                    aria-hidden="true"
+                  >
+                    <path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8" />
+                    <path d="M21 3v5h-5" />
                   </svg>
                 </button>
               </div>

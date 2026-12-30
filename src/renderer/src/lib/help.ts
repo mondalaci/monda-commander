@@ -2,7 +2,14 @@ import { COMMIT_KEY } from '@shared/git'
 import { EDITOR_WRAP_KEY } from '@shared/editorWrap'
 import { EDITOR_DIFF_KEY, EDITOR_DIFF_SPLIT_KEY } from '@shared/editorDiff'
 import { HIDE_MODE_KEY } from '@shared/hide'
-import { PDF_FIT_PAGE_KEY, PDF_FIT_WIDTH_KEY, PDF_ZOOM_IN_KEY, PDF_ZOOM_OUT_KEY } from '@shared/pdf'
+import {
+  PDF_FIT_PAGE_KEY,
+  PDF_FIT_WIDTH_KEY,
+  PDF_ROTATE_BACK_KEY,
+  PDF_ROTATE_KEY,
+  PDF_ZOOM_IN_KEY,
+  PDF_ZOOM_OUT_KEY
+} from '@shared/pdf'
 import { QUICK_CD_KEY } from '@shared/quickCd'
 import { TRANSFER_PILLS_LABEL } from '@shared/transfer'
 import { VIEW_MODE_KEY } from '@shared/viewMode'
@@ -200,6 +207,7 @@ function displayHints(kind: PreviewKind): HelpHint[] {
         key([PDF_FIT_WIDTH_KEY], 'fit the width'),
         key([PDF_FIT_PAGE_KEY], 'fit a whole page'),
         key([PDF_ZOOM_IN_KEY, PDF_ZOOM_OUT_KEY], 'zoom'),
+        key([PDF_ROTATE_KEY, PDF_ROTATE_BACK_KEY], 'rotate the pages'),
         key(['←', '→'], 'turn the page')
       ]
     case 'model':
