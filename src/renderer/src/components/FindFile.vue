@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import { onMounted, ref } from 'vue'
+import { expandHomePath } from '@renderer/lib/paths'
 import { injectTargetApi } from '@renderer/lib/targetContext'
 import { isArchivePath } from '@shared/archive'
 import { readableLocation } from '@shared/find'
@@ -68,7 +69,7 @@ async function resolveStart(): Promise<string | null> {
       home = ''
     }
     if (home === '') return null
-    return typed === '~' ? home : joinPath(home, typed.slice(2))
+    return expandHomePath(typed, home)
   }
   // `~user` is not a path the target API can resolve (only the running user's
   // home is known), so it is refused rather than joined to the pane as a name.

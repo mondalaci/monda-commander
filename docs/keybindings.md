@@ -422,6 +422,11 @@ directory in the pane being browsed — a dialog takes the name, which is a fold
 name or a path, relative to that pane or absolute, and the cursor lands on the
 new folder — and `F8` deletes them after confirmation, leaving the cursor on the
 row just before the one that went (the `..` row when that was the first entry). A
+leading `~` in a path field a dialog offers — the transfer destination, the extract
+destination or F7's name — expands to the acting target's home directory (`~/out`
+is `out` under it, and `~` alone is the home itself), just as it does in Find
+file's Start at; `~user` is left as typed, since only the running user's home is
+known. A
 file removed from under the cursor some other way — another program, a command at
 the prompt, the other pane — lands it on the closest row before it all the same.
 

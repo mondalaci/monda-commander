@@ -33,7 +33,7 @@ import {
 } from '@shared/viewMode'
 import type { TargetApi } from '@renderer/lib/targetApi'
 import { shouldExecute } from '@renderer/lib/executable'
-import { parentDir } from '@renderer/lib/paths'
+import { expandDialogPath, parentDir } from '@renderer/lib/paths'
 import { previewTargetFor } from '@renderer/lib/preview'
 import type {
   DirEntry,
@@ -3358,19 +3358,20 @@ export function useDirectory(side: PanelSide, options: PaneOptions): PaneControl
 
   /**
    * Make a directory inside this pane's own directory (F7). The name is what the
-   * user typed: a plain folder name, or a path — absolute, or relative to this
-   * pane, exactly as the transfer dialogs read their destination. Main refuses a
-   * name that is already there and answers the resolved directory, which the pane
-   * then re-lists onto: the cursor lands on the new folder, the way an in-place
-   * rename lands on the renamed entry. A name that cannot be made (a collision, a
-   * permission, a missing parent) surfaces through the pane's error line with the
-   * directory untouched.
+   * user typed: a plain folder name, or a path — absolute, relative to this
+   * pane, exactly as the transfer dialogs read their destination, or `~` for the
+   * target's home. Main refuses a name that is already there and answers the
+   * resolved directory, which the pane then re-lists onto: the cursor lands on
+   * the new folder, the way an in-place rename lands on the renamed entry. A name
+   * that cannot be made (a collision, a permission, a missing parent) surfaces
+   * through the pane's error line with the directory untouched.
    */
   async function createDirectory(name: string): Promise<string | null> {
     if (refuseInArchive()) return null
-    const wanted = name.trim()
-    if (!wanted || !state.path) return null
+    const typed = name.trim()
+    if (!typed || !state.path) return null
 
+    const wanted = await expandDialogPath(typed, api)
     const result = await api.fs.mkdir(state.path, wanted)
     if (!result.ok) {
       state.error = `${result.error.code}: ${result.error.message}`

@@ -1328,7 +1328,11 @@ dialog's confirm is what acts. The field is a *name*, not a destination: the pan
 the gesture was made on is where the folder goes (`activePane`), and the name is
 what to call it — while a path typed there still works, resolved by main the way
 the transfer dialogs resolve their destination (absolute as given, relative
-against the pane), so `notes` and `~/work/notes` both land where they read.
+against the pane). A dialog's path field has its leading `~` expanded against the
+acting target's home before that resolution — this machine's for a local pane, the
+host's for a remote one — so `notes`, `/tmp/notes` and `~/work/notes` all land
+where they read, while `~user` is left as typed because a target answers only for
+the running user's home.
 `fs:mkdir` is deliberately *not* recursive: the gesture is "make this directory",
 so a name that is already there is an `EEXIST` the pane reports through its notice
 rather than a success that changed nothing, and a missing parent is a real error
@@ -3937,11 +3941,12 @@ answered against the final paths.
 A relative destination is read from the archive's own place, because that is the
 place the pane is: its `..` row at the archive's root leaves to the folder holding
 the archive, so `..` typed in the dialog means that folder too, and `../x` a sibling
-of the archive. A name that would land *on* the archive file — `.`, or `sub`, which
-would be inside it — is not a folder anyone can write, so it means a folder beside
-the archive instead (`resolveExtractDestination`). The rule is one function rather
-than a special case in the dialog, so the field can be typed into the way the panes
-are navigated.
+of the archive. A leading `~` is expanded against the local home first, so `~/out`
+is an absolute folder there before that rule applies. A name that would land *on*
+the archive file — `.`, or `sub`, which would be inside it — is not a folder anyone
+can write, so it means a folder beside the archive instead
+(`resolveExtractDestination`). The rule is one function rather than a special case
+in the dialog, so the field can be typed into the way the panes are navigated.
 
 ### Compressing is a new archive, not an edit
 
@@ -4673,7 +4678,8 @@ rename, `Shift+F4` relink and `F7` mkdir are the workspace's dialogs and pane
 methods unchanged — a folder made from a save dialog's name field appears in the
 listing just as it does from a pane. `F5` copy and `F6` move have no second pane
 to put things in, so their destination field starts at the dialog's own folder,
-editable like any transfer dialog's; `F5` inside an archive extracts to the
+editable like any transfer dialog's (a leading `~` expands to the local home);
+`F5` inside an archive extracts to the
 archive's default folder, since there is no other pane to receive it either. The
 marks those gestures act on are the pane's own marks: `Insert`, `*` and `+`/`-`
 (the group mask dialog) work in the dialog too, so a marked set can be created and

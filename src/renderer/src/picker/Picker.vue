@@ -29,7 +29,7 @@ import {
   directoryChangeReason,
   resolveDirectoryTarget
 } from '@renderer/lib/directoryChange'
-import { parentDir } from '@renderer/lib/paths'
+import { expandDialogPath, parentDir } from '@renderer/lib/paths'
 import { shellQuote } from '@renderer/lib/quote'
 import { archiveDisplay, defaultExtractDir, isArchivePath, splitArchivePath } from '@shared/archive'
 import { targetHostLabel } from '@shared/target'
@@ -1046,11 +1046,12 @@ async function confirmCopy(destination: string): Promise<void> {
   copyJob.value = null
   if (job === null) return
 
+  const resolvedDestination = await expandDialogPath(destination, api)
   const task = createTransfer({
     mode: 'copy',
     entries: job.entries,
     source: job.source,
-    destination,
+    destination: resolvedDestination,
     cancellable: true,
     sourceHost: targetHostLabel(api.target),
     destHost: targetHostLabel(api.target)
@@ -1058,7 +1059,7 @@ async function confirmCopy(destination: string): Promise<void> {
 
   pane.beginSelfChange()
   try {
-    const outcome = await pane.copyEntries(destination, task.id)
+    const outcome = await pane.copyEntries(resolvedDestination, task.id)
     if (outcome.destination) task.resolvedDestination = outcome.destination
     const status = outcome.ok ? 'done' : task.stopRequested ? 'cancelled' : 'error'
     finishTransfer(task, status, pane.state.error, outcome.failed, outcome.skipped)
@@ -1087,11 +1088,12 @@ async function confirmMove(destination: string): Promise<void> {
   moveJob.value = null
   if (job === null) return
 
+  const resolvedDestination = await expandDialogPath(destination, api)
   const task = createTransfer({
     mode: 'move',
     entries: job.entries,
     source: job.source,
-    destination,
+    destination: resolvedDestination,
     cancellable: true,
     sourceHost: targetHostLabel(api.target),
     destHost: targetHostLabel(api.target)
@@ -1099,7 +1101,7 @@ async function confirmMove(destination: string): Promise<void> {
 
   pane.beginSelfChange()
   try {
-    const outcome = await pane.moveEntries(destination, task.id)
+    const outcome = await pane.moveEntries(resolvedDestination, task.id)
     if (outcome.destination) task.resolvedDestination = outcome.destination
     const status = outcome.ok ? 'done' : task.stopRequested ? 'cancelled' : 'error'
     finishTransfer(task, status, pane.state.error, outcome.failed, outcome.skipped)
@@ -1149,12 +1151,13 @@ async function confirmExtract(destination: string): Promise<void> {
   extractJob.value = null
   if (job === null) return
 
+  const destinationPath = await expandDialogPath(destination, api)
   const names = [...job.names]
   const task = createTransfer({
     mode: 'extract',
     entries: job.entries,
     source: job.source,
-    destination,
+    destination: destinationPath,
     cancellable: true,
     sourceHost: targetHostLabel(api.target),
     destHost: targetHostLabel(api.target)
@@ -1167,9 +1170,9 @@ async function confirmExtract(destination: string): Promise<void> {
       job.archive,
       job.inner,
       names,
-      destination
+      destinationPath
     )
-    task.resolvedDestination = outcome.ok ? outcome.data.destination : destination
+    task.resolvedDestination = outcome.ok ? outcome.data.destination : destinationPath
     const touched = new Set([task.resolvedDestination, parentDir(task.resolvedDestination)])
     if (touched.has(pane.state.path)) await pane.refresh()
 

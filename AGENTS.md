@@ -342,7 +342,9 @@ src/renderer/src/lib/executable.ts    runnable/green rule and `shouldExecute`
                                       (PATHEXT on Windows, an exec bit on Unix)
 src/renderer/src/lib/platform.ts      the host platform, as main reports it
 src/renderer/src/lib/paths.ts         `parentDir`: both separators, and a drive
-                                      root as its own parent
+                                      root as its own parent; the leading `~`
+                                      expansion a dialog's path field gets
+                                      against the acting target's home
 src/renderer/src/lib/quote.ts         one word quoted for the shell it is typed
                                       into (POSIX single quotes, or `%COMSPEC%`
                                       double quotes) and a directory closed

@@ -24,7 +24,7 @@ import ConnectLog from '@renderer/components/ConnectLog.vue'
 import HelpOverlay from '@renderer/components/HelpOverlay.vue'
 import AppearanceSettings from '@renderer/components/AppearanceSettings.vue'
 import { buildHelpEntries } from '@renderer/lib/help'
-import { parentDir } from '@renderer/lib/paths'
+import { expandDialogPath, parentDir } from '@renderer/lib/paths'
 import { closeDirectory, shellQuote } from '@renderer/lib/quote'
 import { isWindows } from '@renderer/lib/platform'
 import { hideMode, toggleHideMode } from '@renderer/composables/useHideMode'
@@ -2475,6 +2475,7 @@ async function confirmCopy(destination: string): Promise<void> {
   if (job === null) return
 
   const cross = crossHost(source, target)
+  const resolvedDestination = await expandDialogPath(destination, target.api)
 
   // The dialog is replaced by the transfer's own progress dialog, which is the
   // same job continued rather than a new one: a large copy has to be watchable,
@@ -2484,20 +2485,20 @@ async function confirmCopy(destination: string): Promise<void> {
     mode: 'copy',
     entries: job.entries,
     source: job.source,
-    destination,
+    destination: resolvedDestination,
     cancellable: cross || transferCancellable(source),
     sourceHost: targetHostLabel(source.api.target),
     destHost: targetHostLabel(target.api.target)
   })
 
-  const panes = transferPanes(source, target, destination)
+  const panes = transferPanes(source, target, resolvedDestination)
   for (const pane of panes) pane.beginSelfChange()
   try {
     // The handler resolves a relative destination against the destination pane
     // when the two are on different hosts (the path must mean something there),
     // and against the source pane otherwise; either way the resolved directory is
     // what a pane showing it must be compared against.
-    const outcome = await source.copyEntries(destination, task.id, target)
+    const outcome = await source.copyEntries(resolvedDestination, task.id, target)
     if (outcome.destination) task.resolvedDestination = outcome.destination
     if (outcome.destination && target.state.path === outcome.destination) await target.refresh()
     // A finished copy is `done` even if a stop was asked for a moment too late;
@@ -2539,21 +2540,22 @@ async function confirmMove(destination: string): Promise<void> {
   if (job === null) return
 
   const cross = crossHost(source, target)
+  const resolvedDestination = await expandDialogPath(destination, target.api)
 
   const task = createTransfer({
     mode: 'move',
     entries: job.entries,
     source: job.source,
-    destination,
+    destination: resolvedDestination,
     cancellable: cross || transferCancellable(source),
     sourceHost: targetHostLabel(source.api.target),
     destHost: targetHostLabel(target.api.target)
   })
 
-  const panes = transferPanes(source, target, destination)
+  const panes = transferPanes(source, target, resolvedDestination)
   for (const pane of panes) pane.beginSelfChange()
   try {
-    const outcome = await source.moveEntries(destination, task.id, target)
+    const outcome = await source.moveEntries(resolvedDestination, task.id, target)
     if (outcome.destination) task.resolvedDestination = outcome.destination
     if (outcome.destination && target.state.path === outcome.destination) await target.refresh()
     // A finished move is `done` even if a stop was asked for a moment too late.
@@ -2649,6 +2651,7 @@ async function confirmExtract(destination: string): Promise<void> {
 
   const pane = activePane.value
   const other = inactivePane.value
+  const destinationPath = await expandDialogPath(destination, pane.api)
   // The job lives in a `ref`, so its array is a Vue proxy — and a proxy cannot be
   // structured-cloned across the bridge. The names are handed over as a plain
   // array, or the invoke fails before main is ever reached.
@@ -2657,7 +2660,7 @@ async function confirmExtract(destination: string): Promise<void> {
     mode: 'extract',
     entries: job.entries,
     source: job.source,
-    destination,
+    destination: destinationPath,
     // 7z is a local child this app owns, so a stop kills it and the take-back
     // removes what it had written.
     cancellable: true,
@@ -2666,11 +2669,11 @@ async function confirmExtract(destination: string): Promise<void> {
   })
 
   const panes = [pane, other]
-  let resolved = destination
+  let resolved = destinationPath
   for (const target of panes) target.beginSelfChange()
   try {
-    const outcome = await pane.api.fs.extract(task.id, job.archive, job.inner, names, destination)
-    resolved = outcome.ok ? outcome.data.destination : destination
+    const outcome = await pane.api.fs.extract(task.id, job.archive, job.inner, names, destinationPath)
+    resolved = outcome.ok ? outcome.data.destination : destinationPath
     task.resolvedDestination = resolved
 
     const touched = new Set([resolved, parentDir(resolved)])
