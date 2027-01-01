@@ -790,9 +790,10 @@ The reasoning behind every rule here is in [`docs/design.md`](docs/design.md).
   re-list (`pendingFresh` holds the last diff, `liveFresh` what is sweeping), so a
   long copy lights the one file it is on, not every file it has already finished;
   `endSelfChange` then drops the last file and starts a 1000ms tail that covers the
-  watcher's delayed report. `App.vue` wraps the F5/F6 transfer on both panes and
-  mutes the panes at the shell's directory from a submitted command until it
-  settles.
+  watcher's delayed report. `App.vue` wraps the app's own file operations on the
+  panes as self-changes. A command typed at the prompt is deliberately not muted:
+  the shell is another program writing behind the pane's back, so what it creates
+  or rewrites sweeps on the post-command re-list.
 - **The columns sort, and can be dragged into another order.** A header click
   cycles its column: ascending if it was not the sort, otherwise ascending ⇄
   descending; the sorted header draws its direction (↓ ascending, ↑ descending)

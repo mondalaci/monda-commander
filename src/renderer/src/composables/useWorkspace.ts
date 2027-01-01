@@ -445,12 +445,16 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     }
 
     /**
-     * The command the shell was running is over: unmute the panes it could have
-     * changed, re-list them, and release whoever is waiting on it — which is a
-     * file Enter started in the shell, whose terminal is shown until it is done.
-     * A directory change that did not take is reported to the pane only after
+     * The command the shell was running is over: re-list the panes at its
+     * directory and release whoever is waiting on it — which is a file Enter
+     * started in the shell, whose terminal is shown until it is done. A
+     * directory change that did not take is reported to the pane only after
      * those re-lists have landed, so the notice it leaves is not wiped by a
      * re-list's own clearing of a stale error a moment later.
+     *
+     * The shell's writes are not a self-change: it is a program writing behind
+     * the pane's back, exactly like another terminal, so whatever it created or
+     * rewrote sweeps on the re-list.
      */
     function finishCommand(): void {
       if (!commandPending) return
@@ -466,37 +470,9 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       pendingCommand = null
       pendingCwd = null
       pendingPane = null
-      unmuteShellPanes()
       const refreshes = refreshPanelsAtShellCwd()
       resolve?.()
       void Promise.all(refreshes).then(() => reportFailedDirectoryChange(pane, command, cwd))
-    }
-
-    /**
-     * A command typed at the prompt is a change the user asked for, so the
-     * panes showing the shell's directory are marked as making it themselves:
-     * `mkdir foo` would otherwise sweep `foo` exactly like a file another
-     * program wrote. They stay quiet while the command runs and for a short
-     * tail after it, which also covers the watcher's delayed notification for
-     * the same change. This is only ever the directories the shell is actually
-     * in — a download finishing elsewhere still sweeps.
-     */
-    const shellPanes = new Set<PaneController>()
-
-    function muteShellPanes(): void {
-      const dir = shell.cwd.value
-      if (!dir) return
-      for (const pane of [left.value, right.value]) {
-        if (!paneSharesShell(pane)) continue
-        if (pane.state.path !== dir || shellPanes.has(pane)) continue
-        shellPanes.add(pane)
-        pane.beginSelfChange()
-      }
-    }
-
-    function unmuteShellPanes(): void {
-      for (const pane of shellPanes) pane.endSelfChange()
-      shellPanes.clear()
     }
 
     function noteCommandSubmitted(): void {
@@ -511,7 +487,6 @@ export function createWorkspace(id: string, label: string, target: Target): Work
       pendingCommand = shell.cwd.value ? shell.lastCommand.value : null
       pendingCwd = shell.cwd.value
       pendingPane = activePane.value
-      muteShellPanes()
       if (commandSettleTimer !== null) window.clearTimeout(commandSettleTimer)
       commandSettleTimer = window.setTimeout(() => {
         commandSettleTimer = null
@@ -577,7 +552,8 @@ export function createWorkspace(id: string, label: string, target: Target): Work
     })
 
     // A shell that dies mid-command never reaches idle, so nothing else would
-    // release the muting. Resuming on exit keeps the sweep working afterwards.
+    // finish the command, re-list the panes or release the `await`. Resuming on
+    // exit keeps all three working afterwards.
     watch(shell.started, (started) => {
       if (!started) finishCommand()
     })
@@ -591,8 +567,8 @@ export function createWorkspace(id: string, label: string, target: Target): Work
      * The command is typed into the shell's own line, exactly as Alt+Enter types
      * a name, so it echoes and reaches the history like a real command line —
      * and "a submitted command is running", the state the panes already keep to
-     * re-list and to stay quiet, is what says when it finished. `false` means
-     * the shell was busy, and nothing was run.
+     * re-list at the end, is what says when it finished. `false` means the
+     * shell was busy, and nothing was run.
      */
     async function runInShell(side: PanelSide, entry: PaneEntry): Promise<boolean | string> {
       const pane = panes[side].value

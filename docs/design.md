@@ -295,11 +295,13 @@ long copy lights the one file it is writing now rather than every file it has
 already finished — the batch would otherwise pulse together, each row's 1.6s
 window re-armed by the next file's. `endSelfChange` drops the last file and starts
 the tail. `App.vue` wraps the F5/F6 transfer on both panes (the target always
-gains entries, the source too when the destination is a relative path), and mutes
-the panes at the shell's directory from a submitted command until it finishes and
-settles — a command that writes a file slowly (a download it started) sweeps that
-file the same way. A download in another directory, or one that starts after the
-tail, still sweeps; so does `Ctrl+R`.
+gains entries, the source too when the destination is a relative path). A command
+typed at the prompt is deliberately not muted: the shell is a program writing
+behind the pane's back, exactly like another terminal, so whatever it creates or
+rewrites — a quick `touch`, or a download it started, which keeps sweeping through
+the watcher while it grows — sweeps on the post-command re-list. A download in
+another directory, or one that starts after the tail, still sweeps; so does
+`Ctrl+R`.
 
 ### The row list must contain only entries, and the notice travels
 
