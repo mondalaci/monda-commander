@@ -1430,6 +1430,18 @@ function onTileZoomKey(event: KeyboardEvent): boolean {
  */
 function onFileOperationKey(event: KeyboardEvent): boolean {
   if (event.ctrlKey || event.metaKey || event.altKey) return false
+
+  // F3 descends into a directory or `..` as it does in a workspace pane, where
+  // View falls back to Enter for a folder. The dialog has no viewer, so a file
+  // row has no F3 meaning — the key is still claimed so the browser's find-next
+  // does not run, and quick cd's bookmarks descend like any other folder.
+  if (event.key === 'F3') {
+    const entry = pane.current()
+    consume(event)
+    if (entry && (entry.isParent || entry.kind === 'directory')) activateRow()
+    return true
+  }
+
   if (pane.state.quickCd) return false
 
   switch (event.key) {

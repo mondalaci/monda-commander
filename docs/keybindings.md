@@ -563,7 +563,9 @@ folder, editable to wherever the entries should go — `Shift+F6` renames the cu
 row in place, `F7` creates a directory (the name dialog, the cursor landing on the
 new folder), `F8` deletes them after confirmation, and `Shift+F4` edits a symlink's
 target in place (`F5` inside an archive extracts the selection to that archive's
-default folder instead). `Insert` marks the cursor row and steps down, `*` marks or
+default folder instead). `F3` descends into the folder under the cursor (or the
+`..` row) just as `Enter` does; the dialog has no viewer, so it does nothing on a
+file row. `Insert` marks the cursor row and steps down, `*` marks or
 unmarks every file, and `+`/`-` open the group mask dialog; the marks are what
 `F5`/`F6`/`F8` act on. The transfer dialog, its progress, collision question, `Esc`
 stop and background pill in the dialog's header are the workspace's own. File
