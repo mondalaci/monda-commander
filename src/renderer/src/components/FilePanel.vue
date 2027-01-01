@@ -9,6 +9,7 @@ import { canMorphView, withViewTransition } from '@renderer/lib/viewTransition'
 import { playHideAnimation } from '@renderer/lib/hideAnimation'
 import { motion } from '@renderer/lib/motion'
 import {
+  dateColor,
   formatDuration,
   formatExactDate,
   formatMode,
@@ -1199,6 +1200,23 @@ function dateTitle(entry: PaneEntry, key: SortKey): string | undefined {
   if (entry.isParent || entry.absent) return undefined
   const ms = timeOf(entry, key)
   return ms == null ? undefined : formatExactDate(ms)
+}
+
+/**
+ * The recency colour a time column draws its text in (lib/format.ts), or
+ * nothing to leave the column's own colour alone — the `..` row and a blank
+ * time carry none.
+ */
+function dateColorStyle(entry: PaneEntry, key: SortKey): { color: string } | undefined {
+  if (entry.isParent || entry.absent) return undefined
+  return timestampColorStyle(timeOf(entry, key))
+}
+
+/** The same colour for a bare timestamp, as the footer's modified time reads it. */
+function timestampColorStyle(ms: number | null): { color: string } | undefined {
+  if (ms == null) return undefined
+  const color = dateColor(ms)
+  return color === null ? undefined : { color }
 }
 
 /** The millisecond timestamp a time column draws, or null for any other column. */
@@ -7663,6 +7681,7 @@ function onRelinkBlur(): void {
               v-else-if="col === 'modified' || col === 'accessed' || col === 'changed'"
               class="w-24 shrink-0 text-right tabular-nums text-fg"
               :title="dateTitle(row.entry, col)"
+              :style="dateColorStyle(row.entry, col)"
             >
               {{ dateText(row.entry, col) }}
             </span>
@@ -7956,9 +7975,12 @@ function onRelinkBlur(): void {
               <span class="tabular-nums" :style="sizeColorStyle(entry)">
                 {{ footerSizeText(entry) }}
               </span>
-              <span class="tabular-nums" :title="formatExactDate(entry.mtimeMs)">{{
-                formatRelativeDate(entry.mtimeMs)
-              }}</span>
+              <span
+                class="tabular-nums"
+                :title="formatExactDate(entry.mtimeMs)"
+                :style="timestampColorStyle(entry.mtimeMs)"
+                >{{ formatRelativeDate(entry.mtimeMs) }}</span
+              >
             </template>
 
             <!-- The marked set, which in the commit list is the staging set. -->

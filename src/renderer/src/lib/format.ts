@@ -72,7 +72,6 @@ export function sizeColor(bytes: number): string | null {
 const relativeFormatter = new Intl.RelativeTimeFormat(undefined, { numeric: 'auto' })
 
 const RELATIVE_DIVISIONS: { amount: number; unit: Intl.RelativeTimeFormatUnit }[] = [
-  { amount: 60, unit: 'second' },
   { amount: 60, unit: 'minute' },
   { amount: 24, unit: 'hour' },
   { amount: 7, unit: 'day' },
@@ -86,9 +85,18 @@ const RELATIVE_DIVISIONS: { amount: number; unit: Intl.RelativeTimeFormatUnit }[
  * month` — the listing's own sense of time, which cares about the order of
  * events rather than their exact instant. The exact timestamp is one hover
  * away (`formatExactDate`).
+ *
+ * Anything younger than a minute reads as one constant word ("now", localized
+ * through the formatter's own zero-second answer) rather than counting
+ * seconds: a freshly written file's mtime advances on every refresh, and a
+ * column ticking `3 seconds ago` → `4 seconds ago` while the row is merely
+ * still being written is noise, not information.
  */
-export function formatRelativeDate(mtimeMs: number): string {
-  let duration = (mtimeMs - Date.now()) / 1000
+export function formatRelativeDate(mtimeMs: number, nowMs: number = Date.now()): string {
+  let duration = (mtimeMs - nowMs) / 1000
+
+  if (Math.abs(duration) < 60) return relativeFormatter.format(0, 'second')
+  duration /= 60
 
   for (const { amount, unit } of RELATIVE_DIVISIONS) {
     if (Math.abs(duration) < amount) return relativeFormatter.format(Math.round(duration), unit)
@@ -96,6 +104,42 @@ export function formatRelativeDate(mtimeMs: number): string {
   }
 
   return ''
+}
+
+/**
+ * The colour bands of the date columns, newest first. The age each holds is
+ * measured in milliseconds and the hue walks from a fresh green through lime
+ * and amber to orange-red as it ages: green/yellow reads as fresh, orange as
+ * getting on, and after a month the date settles back to the column's plain
+ * text colour (`null`) because nothing is gained by shouting about old age.
+ * The bands line up with the relative date's own words (now, minutes, hours,
+ * days, weeks), so the colour names the same grain of time as the text.
+ */
+const DATE_HEAT_BANDS: { maxAgeMs: number; color: string }[] = [
+  { maxAgeMs: 60 * 1000, color: 'hsl(145 65% 55%)' },
+  { maxAgeMs: 60 * 60 * 1000, color: 'hsl(90 60% 52%)' },
+  { maxAgeMs: 24 * 60 * 60 * 1000, color: 'hsl(48 85% 58%)' },
+  { maxAgeMs: 7 * 24 * 60 * 60 * 1000, color: 'hsl(28 88% 58%)' },
+  { maxAgeMs: 30 * 24 * 60 * 60 * 1000, color: 'hsl(10 78% 58%)' }
+]
+
+/**
+ * The colour a date column draws a timestamp in, read from how old it is: the
+ * freshest entries stand out and the column cools back to its ordinary colour
+ * after a month. A future timestamp (a clock skew, a file stamped ahead) is
+ * treated as fresh rather than falling through the bands.
+ *
+ * Like `sizeColor`, it is a colour rather than a class because it is chosen
+ * per entry, from a number.
+ */
+export function dateColor(mtimeMs: number, nowMs: number = Date.now()): string | null {
+  const age = Math.max(0, nowMs - mtimeMs)
+
+  for (const band of DATE_HEAT_BANDS) {
+    if (age < band.maxAgeMs) return band.color
+  }
+
+  return null
 }
 
 const exactFormatter = new Intl.DateTimeFormat(undefined, {

@@ -28,6 +28,8 @@
     "src/main/**/*.ts",
     "src/preload/**/*.ts",
     "src/shared/**/*.ts",
+    "src/renderer/src/lib/format.ts",
+    "src/renderer/src/lib/paths.ts",
     "test/**/*.ts"
   ]
 }

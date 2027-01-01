@@ -1809,6 +1809,24 @@ number and takes the same colour. The colour rides an inline `color` on the size
 span, so it goes on reading as itself on a marked or cursored row's band, the same
 promise the runnable green makes.
 
+### The date columns read as a freshness heat
+
+The modified, accessed and changed columns colour their text by recency
+(`dateColor` in `lib/format.ts`), in bands that line up with the relative date's
+own words: green for the first minute, lime for the rest of the hour, amber for
+the rest of the day, orange for the week, orange-red for the month, and the
+column's plain colour after that. It is the size column's heat turned around in
+time: the freshest entries stand out with a glance down the column, the colour
+cools as the entry ages, and nothing shouts about a file that has been sitting
+there for months. The footer's modified time is the same timestamp under the
+cursor and takes the same colour.
+
+Anything under a minute reads as one constant word (the formatter's `now`),
+never `3 seconds ago` counting upward. A file being written has its mtime
+advance on every refresh, and a fresh row whose date ticks second by second
+reads as though the column itself were unstable; the age is still one hover
+away in the exact timestamp, seconds included.
+
 ### The status bar says whose the row is
 
 The footer's right group reads the row the way `ls -l` does — permissions, then
